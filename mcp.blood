@@ -70,7 +70,14 @@ priv fn tools_manifest_json() -> str {
     b.push_str("},")
     b.push_str("{\"name\":\"iui_validate\",\"description\":\"Validate a visual explanation JSON spec for schema, bounds, and block types without writing HTML. Pass 'strict': true to run the visual critic (math drift, donut >6 slices, KPI label length, inline height, transfer efficiency) and fail on critic warnings.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"strict\":{\"type\":\"boolean\"}}}},")
     b.push_str("{\"name\":\"iui_export\",\"description\":\"Export a visual explanation JSON spec to primary SVG ('svg'), tabular TSV ('tsv'), RFC 4180 CSV ('csv'), or Markdown ('md'). Optionally pass 'output_path' to write the output file with 0644 permissions.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"format\":{\"type\":\"string\",\"enum\":[\"svg\",\"tsv\",\"csv\",\"md\"]},\"output_path\":{\"type\":\"string\"}},\"required\":[\"format\"]}},")
-    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 34 supported visual primitives (35 type aliases including flamegraph) and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}")
+    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 34 supported visual primitives (35 type aliases including flamegraph) and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+    b.push_str("{\"name\":\"iui_state_save\",\"description\":\"Persist interactive widget state JSON atomically under the local state store (mode 0600). App-only visibility.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64},\"state\":{\"oneOf\":[{\"type\":\"object\"},{\"type\":\"string\"}]}},\"required\":[\"state_id\",\"state\"]},\"_meta\":")
+    b.push_str(mcp_app_only_meta_json())
+    b.push_str("},")
+    b.push_str("{\"name\":\"iui_state_load\",\"description\":\"Load persisted interactive widget state JSON by state_id. App-only visibility.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64}},\"required\":[\"state_id\"]},\"_meta\":")
+    b.push_str(mcp_app_only_meta_json())
+    b.push_str("},")
+    b.push_str("{\"name\":\"iui_state_read\",\"description\":\"Read persisted interactive widget state by state_id, or list all saved state_ids when omitted. Read-only.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64}}}}")
     b.push_str("]}")
     bytes_to_str(b)
 }
@@ -124,7 +131,23 @@ priv fn default_dashboard_spec() -> str {
     "{\"title\":\"Intelligent UI Dashboard\",\"eyebrow\":\"iui v0.4.0 · Side Panel\",\"subtitle\":\"34 visual primitives compiled by pure Blood with zero runtime dependencies.\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Primitives\",\"value\":\"34\",\"note\":\"35 type aliases\"},{\"label\":\"Style Presets\",\"value\":\"5\",\"note\":\"default · minimal · editorial · blueprint · high_contrast\"},{\"label\":\"Export Formats\",\"value\":\"4\",\"note\":\"svg · tsv · csv · md\"}]},{\"type\":\"alerts\",\"items\":[{\"kind\":\"info\",\"title\":\"Ready for specs\",\"text\":\"Call iui_render inline in chat or pass a spec to iui_dashboard to inspect interactive visuals here.\"}]}]}"
 }
 
-priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool) -> str needs { std.sys.Fs } {
+priv fn resolve_render_state_id(args: std.json.Cursor, spec_str: str, res: CompileResult) -> str {
+    let from_args = cur_str(args, "state_id", "")
+    if is_valid_state_id(from_args) {
+        return from_args
+    }
+    let spec_cur = std.json.Cursor.new(std.bytes.of_str(spec_str))
+    let from_spec = cur_str(spec_cur, "state_id", "")
+    if is_valid_state_id(from_spec) {
+        return from_spec
+    }
+    if res.interactive && !res.title.is_empty() {
+        return fnv1a64_hex(res.title)
+    }
+    ""
+}
+
+priv fn write_and_reply_render_with_state(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool, state_id: str) -> str needs { std.sys.Fs } {
     if !out_path.is_empty() {
         let wr = try write_text_mode644(out_path, file_html)
         if wr is .Err(std.sys.IoError { kind, .. }) {
@@ -134,6 +157,10 @@ priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, f
     let csp_tier = csp_tier_name(res.csp_tier)
     let txt = std.bytes.Bytes.with_capacity(if include_html { res.html.len() + 384 } else { 384 })
     push_render_meta_fields(mut txt, res, csp_tier, out_path)
+    if !state_id.is_empty() {
+        txt.push_str(",\"state_id\":")
+        json_escape_push(mut txt, state_id)
+    }
     if include_html {
         txt.push_str(",\"html\":")
         json_escape_push(mut txt, res.html)
@@ -142,12 +169,20 @@ priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, f
 
     let sc = std.bytes.Bytes.with_capacity(res.body_html.len() + 384)
     push_render_meta_fields(mut sc, res, csp_tier, out_path)
+    if !state_id.is_empty() {
+        sc.push_str(",\"state_id\":")
+        json_escape_push(mut sc, state_id)
+    }
     if res.body_html.len() <= 800000 {
         sc.push_str(",\"body_html\":")
         json_escape_push(mut sc, res.body_html)
     }
     sc.push_byte(125)
     mcp_tool_ok_structured(id_raw, bytes_to_str(txt), bytes_to_str(sc))
+}
+
+priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool) -> str needs { std.sys.Fs } {
+    write_and_reply_render_with_state(id_raw, res, out_path, file_html, include_html, "")
 }
 
 priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
@@ -174,7 +209,8 @@ priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.s
     } else {
         res.html.clone()
     }
-    write_and_reply_render(id_raw, res, out_path, file_html, include_html)
+    let state_id = resolve_render_state_id(args, spec_str, res)
+    write_and_reply_render_with_state(id_raw, res, out_path, file_html, include_html, state_id)
 }
 
 priv fn dispatch_dashboard(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
@@ -332,7 +368,73 @@ priv fn dispatch_validate(id_raw: str, args: std.json.Cursor) -> str {
     mcp_tool_ok(id_raw, bytes_to_str(b))
 }
 
-pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
+priv fn extract_state_json_arg(args: std.json.Cursor) -> Option<str> {
+    let .Some(sc) = cur_opt_field(args, "state") else { return .None }
+    let as_string = try sc.as_str()
+    if as_string is .Ok(s) {
+        return .Some(move s)
+    }
+    let raw = sc.raw() catch { std.json.Bad { .. } => return .None }
+    let s = std.text.from_utf8_slice(raw) catch { std.Malformed => return .None }
+    .Some(move s)
+}
+
+priv fn dispatch_state_save(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
+    let state_id = cur_str(args, "state_id", "")
+    let .Some(state_json) = extract_state_json_arg(args) else {
+        return mcp_tool_err(id_raw, "missing required 'state' object or JSON string")
+    }
+    let (ok, payload) = state_save(data_dir, state_id, state_json)
+    if !ok {
+        return mcp_tool_err(id_raw, payload)
+    }
+    mcp_tool_ok_structured(id_raw, payload, payload)
+}
+
+priv fn dispatch_state_load(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
+    let state_id = cur_str(args, "state_id", "")
+    let (ok, payload) = state_load(data_dir, state_id)
+    if !ok {
+        return mcp_tool_err(id_raw, payload)
+    }
+    if payload.contains("\"found\":false") {
+        return mcp_tool_ok_structured(id_raw, payload, payload)
+    }
+    let b = std.bytes.Bytes.with_capacity(payload.len() + 128)
+    b.push_str("{\"ok\":true,\"found\":true,\"state_id\":")
+    json_escape_push(mut b, state_id)
+    b.push_str(",\"state\":")
+    b.push_str(payload)
+    b.push_byte(125)
+    let env = bytes_to_str(b)
+    mcp_tool_ok_structured(id_raw, env, env)
+}
+
+priv fn dispatch_state_read(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
+    let state_id = cur_str(args, "state_id", "")
+    if state_id.is_empty() {
+        let listed = state_list(data_dir)
+        return mcp_tool_ok_structured(id_raw, listed, listed)
+    }
+    dispatch_state_load(id_raw, args, data_dir)
+}
+
+priv fn dispatch_tool_call(id_raw: str, params: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
+    let name = cur_str(params, "name", "")
+    let args = cur_opt_field(params, "arguments") ?? std.json.Cursor.new(std.bytes.of_str("{}"))
+    if name == "iui_render" { return dispatch_render(id_raw, args) }
+    if name == "iui_dashboard" { return dispatch_dashboard(id_raw, args) }
+    if name == "iui_open_file" { return dispatch_open_file(id_raw, args) }
+    if name == "iui_validate" { return dispatch_validate(id_raw, args) }
+    if name == "iui_export" { return dispatch_export(id_raw, args) }
+    if name == "iui_catalog" { return mcp_tool_ok(id_raw, catalog_json()) }
+    if name == "iui_state_save" { return dispatch_state_save(id_raw, args, data_dir) }
+    if name == "iui_state_load" { return dispatch_state_load(id_raw, args, data_dir) }
+    if name == "iui_state_read" { return dispatch_state_read(id_raw, args, data_dir) }
+    mcp_tool_err(id_raw, "unknown tool: ${name}")
+}
+
+pub fn handle_mcp_line_with_dir(line: str, data_dir: str) -> Option<str> needs { std.sys.Fs } {
     let trimmed = line.trim()
     if trimmed.is_empty() {
         return .None
@@ -344,10 +446,7 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
     }
     let cur = std.json.Cursor.new(raw)
     let method = cur_str(cur, "method", "")
-    if method.is_empty() {
-        return .None
-    }
-    if method == "notifications/initialized" || method.starts_with("notifications/") {
+    if method.is_empty() || method.starts_with("notifications/") {
         return .None
     }
     if method == "initialize" {
@@ -387,17 +486,13 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
         let .Some(params) = cur_opt_field(cur, "params") else {
             return .Some(mcp_error_envelope(id_raw, -32602, "missing params"))
         }
-        let name = cur_str(params, "name", "")
-        let args = cur_opt_field(params, "arguments") ?? std.json.Cursor.new(std.bytes.of_str("{}"))
-        if name == "iui_render" { return .Some(dispatch_render(id_raw, args)) }
-        if name == "iui_dashboard" { return .Some(dispatch_dashboard(id_raw, args)) }
-        if name == "iui_open_file" { return .Some(dispatch_open_file(id_raw, args)) }
-        if name == "iui_validate" { return .Some(dispatch_validate(id_raw, args)) }
-        if name == "iui_export" { return .Some(dispatch_export(id_raw, args)) }
-        if name == "iui_catalog" { return .Some(mcp_tool_ok(id_raw, catalog_json())) }
-        return .Some(mcp_tool_err(id_raw, "unknown tool: ${name}"))
+        return .Some(dispatch_tool_call(id_raw, params, data_dir))
     }
     .Some(mcp_error_envelope(id_raw, -32601, "method not found: ${method}"))
+}
+
+pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
+    handle_mcp_line_with_dir(line, "/tmp/iui-state")
 }
 
 priv fn write_mcp_reply(reply: str) needs { std.sys.Stdio } {
@@ -409,7 +504,7 @@ priv fn write_mcp_reply(reply: str) needs { std.sys.Stdio } {
     }
 }
 
-pub fn run_mcp_stdio() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn run_mcp_stdio_with_dir(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let pending = std.bytes.Bytes.with_capacity(8192)
     let chunk = std.bytes.Bytes.with_capacity(8192)
     loop () {
@@ -422,7 +517,12 @@ pub fn run_mcp_stdio() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         loop () {
             let pos = text.find_from("\n", consumed) catch { NotFound => break }
             let line = text[consumed..pos]
-            if handle_mcp_line(line) is .Some(reply) {
+            let rep = if data_dir == "/tmp/iui-state" {
+                handle_mcp_line(line)
+            } else {
+                handle_mcp_line_with_dir(line, data_dir)
+            }
+            if rep is .Some(reply) {
                 write_mcp_reply(reply)
             }
             consumed = pos + 1
@@ -438,10 +538,14 @@ pub fn run_mcp_stdio() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if !pending.is_empty() {
         let last_res = try pending.to_str()
         if last_res is .Ok(last) {
-            if handle_mcp_line(last) is .Some(reply) {
+            if handle_mcp_line_with_dir(last, data_dir) is .Some(reply) {
                 write_mcp_reply(reply)
             }
         }
     }
     0
+}
+
+pub fn run_mcp_stdio() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    run_mcp_stdio_with_dir("/tmp/iui-state")
 }

@@ -12,7 +12,11 @@ priv fn mcp_app_meta_json() -> str {
 }
 
 pub fn mcp_app_dashboard_meta_json() -> str {
-    "{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"com.google.antigravity/ui\":{\"entrypoints\":[{\"type\":\"aux_pane\",\"title\":\"Intelligent UI Dashboard\"},{\"type\":\"global\",\"title\":\"Intelligent UI\"}]}}"
+    "{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"com.google.antigravity/ui\":{\"entrypoints\":[{\"type\":\"aux_pane\",\"title\":\"Intelligent UI Dashboard\",\"hideFloatingComposer\":true},{\"type\":\"global\",\"title\":\"Intelligent UI\"}]}}"
+}
+
+pub fn mcp_app_only_meta_json() -> str {
+    "{\"ui\":{\"visibility\":[\"app\"]}}"
 }
 
 pub fn mcp_app_file_meta_json() -> str {

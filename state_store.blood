@@ -1,0 +1,241 @@
+namespace iui
+
+// Pure-Blood atomic widget state persistence for MCP interactive visuals.
+// Uses only std.sys.Fs, std.sys.AtomicFile (mode 0o600), std.sys.Env, and std.path.join
+// with zero std.os.Libc dependency so Wasm targets remain clean.
+
+pub const MAX_STATE_BYTES: u64 = 65536
+pub const MAX_STATE_FILES: u64 = 128
+
+pub fn is_valid_state_id(id: str) -> bool {
+    let n = id.len()
+    if n == 0 || n > 64 {
+        return false
+    }
+    for i in 0..n {
+        let ch = id.byte(i)
+        let is_digit = ch >= 48 && ch <= 57
+        let is_upper = ch >= 65 && ch <= 90
+        let is_lower = ch >= 97 && ch <= 122
+        let is_extra = ch == 95 || ch == 45
+        if !is_digit && !is_upper && !is_lower && !is_extra {
+            return false
+        }
+    }
+    true
+}
+
+pub fn resolve_state_dir(cli_override: str) -> str needs { std.sys.Env } {
+    let ov = cli_override.trim()
+    if !ov.is_empty() {
+        return ov
+    }
+    if std.sys.Env.var("IUI_DATA_DIR") is .Some(val) {
+        let d = val.trim()
+        if !d.is_empty() {
+            return d
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let h = home.trim()
+        if !h.is_empty() {
+            return std.path.join(h, ".local/share/iui/state")
+        }
+    }
+    "/tmp/iui-state"
+}
+
+priv fn state_file_path(data_dir: str, state_id: str) -> str {
+    std.path.join(data_dir, "${state_id}.json")
+}
+
+priv fn write_text_mode600(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 0o600)?
+    let raw = std.bytes.of_str(text)
+    f.write_all(raw.view_of()) catch {
+        err => {
+            std.sys.AtomicFile.abort(move f)
+            fail err
+        }
+    }
+    std.sys.AtomicFile.commit(move f)?
+}
+
+priv fn count_state_files(data_dir: str) -> u64 needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(data_dir) catch {
+        std.sys.IoError { .. } => return 0
+    }
+    let count: u64 = 0
+    for i in 0..entries.len() {
+        if entries[i].name.ends_with(".json") {
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn state_save(data_dir: str, state_id: str, state_json: str) -> (bool, str) needs { std.sys.Fs } {
+    if !is_valid_state_id(state_id) {
+        return (false, "invalid state_id: must be 1..64 ASCII [a-zA-Z0-9_-]")
+    }
+    if state_json.len() > MAX_STATE_BYTES {
+        return (false, "state payload exceeds maximum size of 65536 bytes")
+    }
+    if validate_full_json(std.bytes.of_str(state_json)) is .Some(err) {
+        return (false, "invalid state JSON: ${err}")
+    }
+    let mk = try std.sys.Fs.make_dir_all(data_dir)
+    if mk is .Err(std.sys.IoError { kind, .. }) {
+        return (false, "failed creating state directory ${data_dir}: ${kind}")
+    }
+    let path = state_file_path(data_dir, state_id)
+    let updated = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !updated {
+        let count = count_state_files(data_dir)
+        if count >= MAX_STATE_FILES {
+            return (false, "state store file limit reached (max 128 files)")
+        }
+    }
+    let wr = try write_text_mode600(path, state_json)
+    if wr is .Err(std.sys.IoError { kind, .. }) {
+        return (false, "failed writing state file: ${kind}")
+    }
+    let b = std.bytes.Bytes.with_capacity(192)
+    b.push_str("{\"ok\":true,\"state_id\":")
+    json_escape_push(mut b, state_id)
+    b.push_str(",\"bytes\":")
+    b.push_u64(state_json.len())
+    b.push_str(",\"updated\":")
+    b.push_str(if updated { "true" } else { "false" })
+    b.push_byte(125)
+    (true, bytes_to_str(b))
+}
+
+pub fn state_load(data_dir: str, state_id: str) -> (bool, str) needs { std.sys.Fs } {
+    if !is_valid_state_id(state_id) {
+        return (false, "invalid state_id: must be 1..64 ASCII [a-zA-Z0-9_-]")
+    }
+    let path = state_file_path(data_dir, state_id)
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !exists {
+        let b = std.bytes.Bytes.with_capacity(128)
+        b.push_str("{\"ok\":true,\"found\":false,\"state_id\":")
+        json_escape_push(mut b, state_id)
+        b.push_str(",\"state\":null}")
+        return (true, bytes_to_str(b))
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => {
+            return (false, "failed reading state file: ${kind}")
+        }
+        std.Malformed => {
+            return (false, "state file is not valid UTF-8")
+        }
+    }
+    if validate_full_json(std.bytes.of_str(text)) is .Some(err) {
+        return (false, "corrupt state JSON: ${err}")
+    }
+    (true, text)
+}
+
+pub fn state_list(data_dir: str) -> str needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(data_dir) catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return "{\"ok\":true,\"states\":[]}"
+    }
+    let entries = std.sys.Fs.list(data_dir) catch {
+        std.sys.IoError { .. } => return "{\"ok\":true,\"states\":[]}"
+    }
+    let ids = Vec.new<str>()
+    for i in 0..entries.len() {
+        let name = entries[i].name.clone()
+        if name.ends_with(".json") && name.len() > 5 {
+            let id = name[0..(name.len() - 5)].clone()
+            ids.push(id)
+        }
+    }
+    ids.sort()
+    let b = std.bytes.Bytes.with_capacity(64 + ids.len() * 24)
+    b.push_str("{\"ok\":true,\"states\":[")
+    for i in 0..ids.len() {
+        if i > 0 { b.push_byte(44) }
+        json_escape_push(mut b, ids[i])
+    }
+    b.push_str("]}")
+    bytes_to_str(b)
+}
+
+test "state_id validation rejects traversal and invalid chars" {
+    assert is_valid_state_id("widget_1-alpha")
+    assert is_valid_state_id("a")
+    assert !is_valid_state_id("")
+    assert !is_valid_state_id("../etc/passwd")
+    assert !is_valid_state_id("a/b")
+    assert !is_valid_state_id("a\\b")
+    assert !is_valid_state_id("has space")
+    assert !is_valid_state_id("a..b")
+    let too_long = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert too_long.len() == 65
+    assert !is_valid_state_id(too_long)
+}
+
+test "state_store save load overwrite and list roundtrip" {
+    provide { std.sys.MemFs } {
+        let dir = "/mem/iui-state-test"
+        let (miss_ok, miss_json) = state_load(dir, "missing_1")
+        assert miss_ok
+        assert miss_json.contains("\"found\":false")
+
+        let (bad_id_ok, _) = state_save(dir, "../escape", "{}")
+        assert !bad_id_ok
+
+        let (bad_json_ok, _) = state_save(dir, "bad_json", "{not json")
+        assert !bad_json_ok
+
+        let (ok1, res1) = state_save(dir, "demo_1", "{\"tab\":2}")
+        assert ok1
+        assert res1.contains("\"updated\":false")
+
+        let (ld_ok, ld_json) = state_load(dir, "demo_1")
+        assert ld_ok
+        assert ld_json == "{\"tab\":2}"
+
+        let (ok2, res2) = state_save(dir, "demo_1", "{\"tab\":3}")
+        assert ok2
+        assert res2.contains("\"updated\":true")
+
+        let listed = state_list(dir)
+        assert listed == "{\"ok\":true,\"states\":[\"demo_1\"]}"
+    }
+}
+
+test "mcp state tools and hideFloatingComposer metadata" {
+    provide { std.sys.MemFs } {
+        let dir = "/mem/iui-mcp-state"
+        let list = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", dir)
+        assert list is .Some(l)
+            && l.contains("\"hideFloatingComposer\":true")
+            && l.contains("iui_state_save")
+            && l.contains("iui_state_load")
+            && l.contains("iui_state_read")
+            && l.contains("\"visibility\":[\"app\"]")
+
+        let render_rep = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_render\",\"arguments\":{\"inline\":true,\"spec\":{\"title\":\"Checklist Demo\",\"blocks\":[{\"type\":\"checklist\",\"items\":[{\"title\":\"One\",\"done\":true}]}]}}}}", dir)
+        assert render_rep is .Some(rr) && rr.contains("\"state_id\":\"")
+
+        let save_rep = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_state_save\",\"arguments\":{\"state_id\":\"card_42\",\"state\":{\"checked\":[0]}}}}", dir)
+        assert save_rep is .Some(sr) && sr.contains("\"isError\":false") && sr.contains("\"state_id\":\"card_42\"")
+
+        let load_rep = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_state_load\",\"arguments\":{\"state_id\":\"card_42\"}}}", dir)
+        assert load_rep is .Some(lr) && lr.contains("\"found\":true") && lr.contains("\"checked\":[0]")
+
+        let read_list = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_state_read\",\"arguments\":{}}}", dir)
+        assert read_list is .Some(rl) && rl.contains("\"states\":[\"card_42\"]")
+
+        let read_one = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_state_read\",\"arguments\":{\"state_id\":\"card_42\"}}}", dir)
+        assert read_one is .Some(ro) && ro.contains("\"found\":true") && ro.contains("\"checked\":[0]")
+
+        let bad_save = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_state_save\",\"arguments\":{\"state_id\":\"../bad\",\"state\":{}}}}", dir)
+        assert bad_save is .Some(bs) && bs.contains("\"isError\":true")
+    }
+}
