@@ -8,7 +8,7 @@ description: Generate ChatGPT-6-grade interactive, mobile-first visual explanati
 Never improvise raw HTML/CSS layout from scratch when presenting data, comparisons, systems, calculators, or timelines. Separate **context -> compact JSON spec** from rendering by invoking `iui` (`iui_render` MCP tool or `iui render` CLI).
 
 ## Why Use `iui` Instead of Freehand HTML
-- **4-tier depth grammar:** Open ground (`--paper`) between ideas, elevated rounded cards (`--card`) for grouped controls/KPIs, nested surfaces (`--soft`), and pill troughs (`--track`).
+- **4-tier depth grammar:** Open ground (`--iui-paper`) between ideas, elevated rounded cards (`--iui-card`) for grouped controls/KPIs, nested surfaces (`--iui-soft`), and pill troughs (`--iui-track`).
 - **Math consistency:** Pass raw `before` and `after` numbers and let `iui` compute exact percentages, ratios, and splits so KPI cards never contradict chart rows.
 - **Mobile-first (`360px+`):** Zero truncation, fixed right-aligned numeric columns, responsive stacked mobile comparison cards, tactile pill sliders.
 - **Verified contrast & security:** Automatic WCAG AA/AAA ink selection on filled segments, strict HTML/URL escaping, and tiered default-deny CSP (zero network for static and offline-interactive widgets).

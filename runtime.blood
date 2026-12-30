@@ -124,7 +124,7 @@ priv fn push_gauges_js(mut b: std.bytes.Bytes) {
     b.push_str("    var title=root.querySelector('[data-dev-title]'),sub=root.querySelector('[data-dev-sub]'),st=root.querySelector('[data-dev-status]'),dp=root.querySelector('[data-dev-path]');\n")
     b.push_str("    if(title)title.textContent=d.name;if(sub)sub.textContent=d.sub;if(st)st.textContent='● '+d.status;if(dp&&d.icon)dp.setAttribute('d',d.icon);\n")
     b.push_str("    root.querySelectorAll('[data-gauge]').forEach(function(g,j){var gd=d.gauges[j];if(!gd)return;var c=g.querySelector('[data-arc]');if(c)c.setAttribute('stroke-dasharray',gd.pct+' 100');var bEl=g.querySelector('[data-gval]');if(bEl)bEl.textContent=gd.val;var sEl=g.querySelector('[data-gsub]');if(sEl)sEl.textContent=gd.sub;});\n")
-    b.push_str("    var mEl=root.querySelector('[data-meta-rows]');if(mEl&&d.meta){mEl.innerHTML=d.meta.map(function(m){return '<div class=\"iui-between\"><span class=\"iui-sub\">'+m[0]+'</span><b>'+m[1]+'</b></div>';}).join('');}\n")
+    b.push_str("    var mEl=root.querySelector('[data-meta-rows]');if(mEl&&d.meta){mEl.innerHTML=d.meta.map(function(m){return '<div class=\"iui-between\"><span class=\"iui-sub\">'+iuiEsc(m[0])+'</span><b>'+iuiEsc(m[1])+'</b></div>';}).join('');}\n")
     b.push_str("    var pVal=root.querySelector('[data-bar-val]'),pFill=root.querySelector('[data-bar-fill]');if(pVal)pVal.textContent=d.bar_val;if(pFill)pFill.style.width=d.bar_pct+'%';\n")
     b.push_str("  });});\n")
     b.push_str("});\n")
@@ -141,7 +141,7 @@ priv fn push_scatter_js(mut b: std.bytes.Bytes) {
     b.push_str("    if(guide){guide.setAttribute('x1',bestX.toFixed(1));guide.setAttribute('x2',bestX.toFixed(1));guide.style.opacity='1';}\n")
     b.push_str("    var rows=cfg.pts.filter(function(p){return Math.abs(p.sx-bestX)<1.5;});\n")
     b.push_str("    if(!rows.length){tip.hidden=true;return;}\n")
-    b.push_str("    tip.innerHTML='<div style=\"font-weight:600;margin-bottom:4px\">'+cfg.xlabel+': '+rows[0].x+'</div>'+rows.map(function(p){return '<div class=\"iui-between\" style=\"gap:12px\"><span><i class=\"iui-dot\" style=\"background:'+p.c+'\"></i>'+p.s+'</span><b>'+p.y+'</b></div>';}).join('');\n")
+    b.push_str("    tip.innerHTML='<div style=\"font-weight:600;margin-bottom:4px\">'+iuiEsc(cfg.xlabel)+': '+iuiEsc(rows[0].x)+'</div>'+rows.map(function(p){return '<div class=\"iui-between\" style=\"gap:12px\"><span><i class=\"iui-dot\" style=\"background:'+iuiEsc(p.c)+'\"></i>'+iuiEsc(p.s)+'</span><b>'+iuiEsc(p.y)+'</b></div>';}).join('');\n")
     b.push_str("    tip.hidden=false;\n")
     b.push_str("    var left=Math.min(Math.max(8,e.clientX-r.left-65),Math.max(8,r.width-155));\n")
     b.push_str("    tip.style.left=left+'px';tip.style.top='16px';\n")
@@ -219,17 +219,17 @@ priv fn push_calc_js(mut b: std.bytes.Bytes, feat: u64) {
     }
     if (feat & FEAT_CALC_COLOR) != 0 {
         b.push_str("document.querySelectorAll('[data-iui-calc=color_studio]').forEach(function(root){\n")
-        b.push_str("  var ins=root.querySelectorAll('input[type=range]'),hero=root.querySelector('[data-swatch]'),sws=root.querySelectorAll('[data-ramp]'),code=root.querySelector('code'),cpy=root.querySelector('[data-copy]');\n")
+        b.push_str("  var ins=root.querySelectorAll('input[type=range]'),hero=root.querySelector('[data-swatch]'),sws=root.querySelectorAll('[data-ramp]'),code=root.querySelector('code'),cpy=root.querySelector('[data-copy]'),cpyLbl=root.querySelector('[data-copy-lbl]');\n")
         b.push_str("  function draw(){\n")
         b.push_str("    var h=+ins[0].value,s=+ins[1].value,l=+ins[2].value;\n")
         b.push_str("    root.querySelectorAll('[data-sval]').forEach(function(el,idx){el.textContent=idx===0?(h+'°'):((idx===1?s:l)+'%');});\n")
         b.push_str("    var main='hsl('+h+', '+s+'%, '+l+'%)';\n")
-        b.push_str("    if(hero){hero.style.background=main;hero.style.color=l>62?'#09090b':'#ffffff';}\n")
+        b.push_str("    if(hero){hero.style.background=main;iuiContrast();}\n")
         b.push_str("    sws.forEach(function(sw,idx){var lv=Math.max(6,Math.min(94,l+18*(2-idx)));sw.style.background='hsl('+h+', '+s+'%, '+lv+'%)';});\n")
-        b.push_str("    if(code)code.textContent=main;if(cpy)cpy.textContent='Copy';\n")
+        b.push_str("    if(code)code.textContent=main;if(cpyLbl)cpyLbl.textContent='Copy';\n")
         b.push_str("  }\n")
         b.push_str("  ins.forEach(function(i){i.addEventListener('input',draw);});\n")
-        b.push_str("  if(cpy)cpy.addEventListener('click',function(){var txt=code?code.textContent:'';if(navigator.clipboard)navigator.clipboard.writeText(txt).then(function(){cpy.textContent='Copied';}).catch(function(){});});\n")
+        b.push_str("  if(cpy)cpy.addEventListener('click',function(){var txt=code?code.textContent:'';if(navigator.clipboard)navigator.clipboard.writeText(txt).then(function(){if(cpyLbl)cpyLbl.textContent='Copied';}).catch(function(){});});\n")
         b.push_str("});\n")
     }
 }
@@ -251,7 +251,7 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("  function draw(p){\n")
         b.push_str("    var m=cfg.criteria.length||1;\n")
         b.push_str("    var ranked=cfg.options.map(function(o){var sc=0;o.scores.forEach(function(v,j){var w=p===0?(1/m):(p-1===j?0.6:0.4/Math.max(1,m-1));sc+=v*w;});return {name:o.name,scores:o.scores,score:sc};}).sort(function(a,b){return b.score-a.score;});\n")
-        b.push_str("    if(box)box.innerHTML=ranked.map(function(r,idx){return '<div style=\"display:grid;gap:5px\"><div class=\"iui-between\"><b>'+r.name+'</b><b style=\"color:'+(idx===0?'var(--iui-green)':'inherit')+'\">'+r.score.toFixed(1)+'</b></div><div class=\"iui-xs\">'+cfg.criteria.join(' · ')+' : '+r.scores.join(' / ')+'</div><div class=\"iui-track-sm\"><div class=\"iui-fill\" style=\"width:'+Math.max(4,r.score*10).toFixed(1)+'%;background:'+(idx===0?'var(--iui-green)':'var(--iui-dim)')+'\"></div></div></div>';}).join('');\n")
+        b.push_str("    if(box)box.innerHTML=ranked.map(function(r,idx){return '<div style=\"display:grid;gap:5px\"><div class=\"iui-between\"><b>'+iuiEsc(r.name)+'</b><b style=\"color:'+(idx===0?'var(--iui-green)':'inherit')+'\">'+r.score.toFixed(1)+'</b></div><div class=\"iui-xs\">'+cfg.criteria.map(iuiEsc).join(' · ')+' : '+r.scores.map(iuiEsc).join(' / ')+'</div><div class=\"iui-track-sm\"><div class=\"iui-fill\" style=\"width:'+Math.max(4,r.score*10).toFixed(1)+'%;background:'+(idx===0?'var(--iui-green)':'var(--iui-dim)')+'\"></div></div></div>';}).join('');\n")
         b.push_str("  }\n")
         b.push_str("  tabs.forEach(function(t,idx){t.addEventListener('click',function(){tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});draw(idx);});});\n")
         b.push_str("});\n")
@@ -269,7 +269,7 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
     if (feat & FEAT_CALENDAR) != 0 {
         b.push_str("document.querySelectorAll('[data-iui-calendar]').forEach(function(root){\n")
         b.push_str("  var evs=JSON.parse(root.getAttribute('data-iui-calendar')),btns=root.querySelectorAll('.iui-day-btn'),out=root.querySelector('[data-cal-out]'),mo=root.getAttribute('data-month')||'';\n")
-        b.push_str("  btns.forEach(function(b){b.addEventListener('click',function(){var d=b.getAttribute('data-day');btns.forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});var ev=evs[d];if(out)out.innerHTML='<div class=\"iui-h3\">'+mo+' '+d+'</div>'+(ev?'<div class=\"iui-between\"><span>'+ev[0]+'</span><b>'+ev[1]+'</b></div>':'<div class=\"iui-sub\">No events scheduled</div>');});});\n")
+        b.push_str("  btns.forEach(function(b){b.addEventListener('click',function(){var d=b.getAttribute('data-day');btns.forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});var ev=evs[d];if(out)out.innerHTML='<div class=\"iui-h3\">'+iuiEsc(mo)+' '+iuiEsc(d)+'</div>'+(ev?'<div class=\"iui-between\"><span>'+iuiEsc(ev[0])+'</span><b>'+iuiEsc(ev[1])+'</b></div>':'<div class=\"iui-sub\">No events scheduled</div>');});});\n")
         b.push_str("});\n")
     }
     if (feat & FEAT_QUIZ) != 0 {
@@ -283,11 +283,12 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("document.querySelectorAll('[data-iui-skills]').forEach(function(root){\n")
         b.push_str("  var nodes=JSON.parse(root.getAttribute('data-iui-skills')),learned=new Set([nodes[0].id]);\n")
         b.push_str("  var cnt=root.querySelector('[data-sk-cnt]'),rst=root.querySelector('[data-sk-reset]');\n")
+        b.push_str("  function findBy(attr,val){var els=root.querySelectorAll('['+attr+']');for(var i=0;i<els.length;i++){if(els[i].getAttribute(attr)===val)return els[i];}return null;}\n")
         b.push_str("  function sync(){\n")
         b.push_str("    if(cnt)cnt.textContent=learned.size+'/'+nodes.length;\n")
-        b.push_str("    nodes.forEach(function(n){var on=learned.has(n.id),req=!n.parent||learned.has(n.parent);var b=root.querySelector('[data-sk-btn=\"'+n.id+'\"]');if(b){b.disabled=on||!req;b.setAttribute('aria-pressed',String(on));}var r=root.querySelector('[data-sk-bar=\"'+n.id+'\"]');if(r)r.setAttribute('fill',on?'var(--iui-green)':'var(--iui-dim)');var e=root.querySelector('[data-sk-edge=\"'+n.id+'\"]');if(e)e.setAttribute('stroke',on?'var(--iui-green)':'var(--iui-line)');});\n")
+        b.push_str("    nodes.forEach(function(n){var on=learned.has(n.id),req=!n.parent||learned.has(n.parent);var b=findBy('data-sk-btn',n.id);if(b){b.disabled=on||!req;b.setAttribute('aria-pressed',String(on));}var r=findBy('data-sk-bar',n.id);if(r)r.setAttribute('fill',on?'var(--iui-green)':'var(--iui-dim)');var e=findBy('data-sk-edge',n.id);if(e)e.setAttribute('stroke',on?'var(--iui-green)':'var(--iui-line)');});\n")
         b.push_str("  }\n")
-        b.push_str("  nodes.forEach(function(n){var b=root.querySelector('[data-sk-btn=\"'+n.id+'\"]');if(b)b.addEventListener('click',function(){learned.add(n.id);sync();});});\n")
+        b.push_str("  nodes.forEach(function(n){var b=findBy('data-sk-btn',n.id);if(b)b.addEventListener('click',function(){learned.add(n.id);sync();});});\n")
         b.push_str("  if(rst)rst.addEventListener('click',function(){learned=new Set([nodes[0].id]);sync();});\n")
         b.push_str("  sync();\n")
         b.push_str("});\n")
@@ -312,6 +313,7 @@ pub fn emit_runtime_script(features: u64) -> str {
     let b = std.bytes.Bytes.with_capacity(4096)
     b.push_str("<script>(function(){\n")
     b.push_str("document.body.classList.add('iui-live');\n")
+    b.push_str("function iuiEsc(s){return String(s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\n")
     if (features & FEAT_THEME_SYNC) != 0 {
         push_theme_sync_js(mut b)
     }

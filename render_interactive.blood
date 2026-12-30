@@ -331,19 +331,20 @@ priv fn render_calc_transfer(c: std.json.Cursor, mut ctx: RenderCtx, mut out: st
     out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Link speed\"><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\">1 GbE</button><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"iui-tab\">2.5 GbE</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\">10 GbE</button></div>")
     out.push_str("<div class=\"iui-stack-sm\">")
     out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">1 GbE</span><b data-lval>${fmt_f1(t1)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill iui-before\" data-lfill style=\"width:100%\"></div></div></div>")
-    out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">2.5 GbE</span><b data-lval>${fmt_f1(t25)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill\" data-lfill style=\"width:40%;background:var(--iui-green)\"></div></div></div>")
+    out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">2.5 GbE</span><b data-lval>${fmt_f1(t25)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill iui-before\" data-lfill style=\"width:40%;background:var(--iui-green)\"></div></div></div>")
     out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">10 GbE</span><b data-lval>${fmt_f1(t10)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill iui-before\" data-lfill style=\"width:10%\"></div></div></div>")
     out.push_str("</div><div class=\"iui-rule iui-stack-sm iui-js-only\"><div><div class=\"iui-between\"><span class=\"iui-sub\">File size</span><b data-sval>${fmt_fixed(gb, 0)} GB</b></div><input class=\"iui-range\" name=\"iui_gb\" type=\"range\" min=\"1\" max=\"200\" step=\"1\" value=\"${fmt_fixed(gb, 0)}\" aria-label=\"File size\"></div><div><div class=\"iui-between\"><span class=\"iui-sub\">Link efficiency</span><b data-sval>${fmt_fixed(eff, 0)}%</b></div><input class=\"iui-range\" name=\"iui_eff\" type=\"range\" min=\"30\" max=\"100\" step=\"1\" value=\"${fmt_fixed(eff, 0)}\" aria-label=\"Link efficiency\"></div></div></article>")
 }
 
 priv fn render_calc_color(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, FEAT_CALC_COLOR)
+    ctx_enable(mut ctx, FEAT_THEME_SYNC)
     let h = cur_u64(c, "hue", 215) % 360
     let s = std.num.min(cur_u64(c, "saturation", 65), 100)
     let l = std.num.min(cur_u64(c, "lightness", 50), 100)
-    let ink = if l > 62 { "#09090b" } else { "#ffffff" }
+    let ink = pick_ink_hsl(h, s, l)
     out.push_str("<article class=\"iui-surface iui-stack\" data-iui-calc=\"color_studio\">")
-    out.push_str("<div data-swatch style=\"background:hsl(${h}, ${s}%, ${l}%);color:${ink};border-radius:16px;padding:30px 16px;text-align:center\"><div style=\"font-size:32px;font-weight:700\">Aa</div><div style=\"font-size:13px;opacity:.9;margin-top:4px\">Dynamic accent color</div></div>")
+    out.push_str("<div data-swatch data-iui-auto-ink style=\"background:hsl(${h}, ${s}%, ${l}%);color:${ink};border-radius:16px;padding:30px 16px;text-align:center\"><div style=\"font-size:32px;font-weight:700\">Aa</div><div style=\"font-size:13px;opacity:.9;margin-top:4px\">Dynamic accent color</div></div>")
     out.push_str("<div style=\"display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;text-align:center\">")
     for i in 0..5 {
         let delta: i64 = 18 * (2 - i.to_i64())
@@ -354,7 +355,7 @@ priv fn render_calc_color(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.b
     out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Hue</span><b data-sval>${h}°</b></div><input class=\"iui-range\" name=\"iui_hue\" type=\"range\" min=\"0\" max=\"359\" value=\"${h}\" aria-label=\"Hue\"></div>")
     out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Saturation</span><b data-sval>${s}%</b></div><input class=\"iui-range\" name=\"iui_sat\" type=\"range\" min=\"0\" max=\"100\" value=\"${s}\" aria-label=\"Saturation\"></div>")
     out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Lightness</span><b data-sval>${l}%</b></div><input class=\"iui-range\" name=\"iui_lit\" type=\"range\" min=\"0\" max=\"100\" value=\"${l}\" aria-label=\"Lightness\"></div>")
-    out.push_str("</div><div class=\"iui-between\"><code style=\"font-size:13px;color:var(--iui-dim)\">hsl(${h}, ${s}%, ${l}%)</code><button type=\"button\" class=\"iui-btn iui-js-only\" data-copy>${render_icon("copy", "iui-icon")}Copy</button></div></article>")
+    out.push_str("</div><div class=\"iui-between\"><code style=\"font-size:13px;color:var(--iui-dim)\">hsl(${h}, ${s}%, ${l}%)</code><button type=\"button\" class=\"iui-btn iui-js-only\" data-copy>${render_icon("copy", "iui-icon")}<span data-copy-lbl>Copy</span></button></div></article>")
 }
 
 pub fn render_slider_calc(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {

@@ -109,13 +109,13 @@ pub fn render_decision_matrix(c: std.json.Cursor, mut ctx: RenderCtx, mut out: s
     cfg.push_str("{\"criteria\":[")
     for i in 0..criteria.len() {
         if i > 0 { cfg.push_byte(44) }
-        json_escape_push(mut cfg, html_escape(criteria[i]))
+        json_escape_push(mut cfg, criteria[i])
     }
     cfg.push_str("],\"options\":[")
     for i in 0..opt_names.len() {
         if i > 0 { cfg.push_byte(44) }
         cfg.push_str("{\"name\":")
-        json_escape_push(mut cfg, html_escape(opt_names[i]))
+        json_escape_push(mut cfg, opt_names[i])
         cfg.push_str(",\"scores\":[")
         for j in 0..opt_scores[i].len() {
             if j > 0 { cfg.push_byte(44) }
@@ -216,9 +216,9 @@ pub fn render_calendar(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
         jb.push_byte(34)
         jb.push_u64(ev_days[i])
         jb.push_str("\":[")
-        json_escape_push(mut jb, html_escape(ev_titles[i]))
+        json_escape_push(mut jb, ev_titles[i])
         jb.push_byte(44)
-        json_escape_push(mut jb, html_escape(ev_times[i]))
+        json_escape_push(mut jb, ev_times[i])
         jb.push_byte(93)
     }
     jb.push_byte(125)

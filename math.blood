@@ -136,6 +136,44 @@ pub fn pick_ink(bg_hex: str) -> str {
     "#ffffff"
 }
 
+priv fn hsl_channel(p: f64, q: f64, t_in: f64) -> f64 {
+    let t = if t_in < 0.0 {
+        t_in + 1.0
+    } else if t_in > 1.0 {
+        t_in - 1.0
+    } else {
+        t_in
+    }
+    if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t }
+    if t < 0.5 { return q }
+    if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0 }
+    p
+}
+
+priv fn linearize_unit(s: f64) -> f64 {
+    if s <= 0.03928 {
+        return s / 12.92
+    }
+    std.f64.pow((s + 0.055) / 1.055, 2.4)
+}
+
+// Exact WCAG 2.1 contrast selection for HSL backgrounds (e.g., yellow hsl(60,100%,50%) -> #09090b).
+pub fn pick_ink_hsl(h_deg: u64, s_pct: u64, l_pct: u64) -> str {
+    let h = (h_deg % 360).to_f64() / 360.0
+    let s = std.num.min(s_pct, 100).to_f64() / 100.0
+    let l = std.num.min(l_pct, 100).to_f64() / 100.0
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s }
+    let p = 2.0 * l - q
+    let r = if s <= 0.0001 { l } else { hsl_channel(p, q, h + 1.0 / 3.0) }
+    let g = if s <= 0.0001 { l } else { hsl_channel(p, q, h) }
+    let b = if s <= 0.0001 { l } else { hsl_channel(p, q, h - 1.0 / 3.0) }
+    let lum = 0.2126 * linearize_unit(r) + 0.7152 * linearize_unit(g) + 0.0722 * linearize_unit(b)
+    if lum > 0.179 {
+        return "#09090b"
+    }
+    "#ffffff"
+}
+
 @derive(Copy)
 pub struct TreemapRect {
     pub idx: u64

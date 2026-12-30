@@ -401,9 +401,9 @@ priv fn push_gauge_item_json(it: std.json.Cursor, mut jb: std.bytes.Bytes) {
             let .Some(m) = nxt else { break }
             if mi > 0 { jb.push_byte(44) }
             jb.push_byte(91)
-            json_escape_push(mut jb, html_escape(cur_str(m, "label", "")))
+            json_escape_push(mut jb, cur_str(m, "label", ""))
             jb.push_byte(44)
-            json_escape_push(mut jb, html_escape(cur_str(m, "value", "")))
+            json_escape_push(mut jb, cur_str(m, "value", ""))
             jb.push_byte(93)
             mi += 1
             continue()
@@ -561,7 +561,7 @@ priv fn build_scatter_cfg(xlabel: str, xmax: f64, s_names: Vec<str>, s_colors: V
         if i > 0 { cfg.push_byte(44) }
         let idx = pt_s[i]
         cfg.push_str("{\"s\":")
-        json_escape_push(mut cfg, html_escape(s_names[idx]))
+        json_escape_push(mut cfg, s_names[idx])
         cfg.push_str(",\"c\":")
         json_escape_push(mut cfg, s_colors[idx])
         cfg.push_str(",\"x\":${fmt_clean(pt_x[i])},\"y\":${fmt_clean(pt_y[i])},\"sx\":${fmt_f1(38.0 + (pt_x[i] / xmax) * 278.0)}}")

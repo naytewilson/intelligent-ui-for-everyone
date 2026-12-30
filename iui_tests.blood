@@ -28,6 +28,23 @@ test "wcag luminance and auto ink crossover" {
     assert pick_ink("#000000") == "#ffffff"
     let cr = wcag_contrast("#34a878", "#09090b")
     assert cr > 6.5
+    assert pick_ink_hsl(60, 100, 50) == "#09090b"
+    assert pick_ink_hsl(180, 100, 50) == "#09090b"
+    assert pick_ink_hsl(240, 100, 50) == "#ffffff"
+    assert pick_ink_hsl(215, 65, 50) == "#ffffff"
+}
+
+test "interactive dom-xss escaping, transfer bar class, and color studio wcag" {
+    let spec = "{\"title\":\"Hardened\",\"blocks\":[{\"type\":\"slider_calc\",\"preset\":\"transfer\",\"gb\":20,\"efficiency\":90},{\"type\":\"slider_calc\",\"preset\":\"color_studio\",\"hue\":60,\"saturation\":100,\"lightness\":50},{\"type\":\"calendar\",\"month\":\"May\",\"days\":30,\"start_weekday\":1,\"selected\":1,\"events\":[{\"day\":1,\"title\":\"<img src=x onerror=alert(1)>\",\"time\":\"10:00\"}]}]}"
+    let r = compile_json(spec, "")
+    assert r.ok
+    assert r.interactive
+    assert r.html.contains("function iuiEsc(")
+    assert r.html.contains("iuiEsc(ev[0])")
+    assert r.html.contains("data-copy-lbl")
+    assert r.html.contains("data-swatch data-iui-auto-ink style=\"background:hsl(60, 100%, 50%);color:#09090b;")
+    assert !r.html.contains("class=\"iui-fill\" data-lfill")
+    assert !r.html.contains("<img src=x onerror=")
 }
 
 test "squarified treemap conserves total area" {
