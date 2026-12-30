@@ -226,7 +226,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     let csv = export_tabular(tbl, .Comma)
     assert csv is .Some(c) && c.contains("Key,Val") && c.contains("beta,99")
     let md = export_markdown(tbl)
-    assert md.contains("# ExportTest") && md.contains("alpha")
+    assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
     assert cat.contains("\"version\":\"0.3.0\"") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"")

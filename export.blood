@@ -376,7 +376,11 @@ priv fn push_md_data_table(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
             let .Some(row) = nxt else { break }
             out.push_byte(124)
             for ci in 0..cols.len() {
-                out.push_str(" ${cur_str(row, cols[ci].key, "")} |")
+                let s = match cur_opt_f64(row, cols[ci].key) {
+                    .Some(v) => fmt_clean(v)
+                    .None => cur_str(row, cols[ci].key, "")
+                }
+                out.push_str(" ${s} |")
             }
             out.push_byte(10)
             ri += 1
