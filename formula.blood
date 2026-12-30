@@ -1,0 +1,603 @@
+namespace iui
+
+// Safe pure-Blood recursive-descent arithmetic evaluator and dynamic formula
+// calculator renderer. Zero external dependencies, zero FFI, zero unsafe.
+
+priv const BIT_FORMULA: u64 = 131072
+priv const MAX_FORMULA_DEPTH: u64 = 32
+priv const FORMULA_EPS: f64 = 0.000000000001
+
+priv struct FormulaVar {
+    pub name: str
+    pub val: f64
+}
+
+priv struct FormulaParser {
+    pub src: str
+    pub pos: u64
+    pub depth: u64
+    pub vars: Vec<FormulaVar>
+    pub ok: bool
+}
+
+priv struct FormulaSlider {
+    pub id: str
+    pub label: str
+    pub min: f64
+    pub max: f64
+    pub step: f64
+    pub value: f64
+    pub unit: str
+    pub prefix: str
+}
+
+priv struct FormulaOutput {
+    pub label: str
+    pub expr: str
+    pub unit: str
+    pub prefix: str
+    pub positive: bool
+}
+
+priv fn is_ws(ch: u8) -> bool {
+    ch == 32 || ch == 9 || ch == 10 || ch == 13
+}
+
+priv fn is_digit(ch: u8) -> bool {
+    ch >= 48 && ch <= 57
+}
+
+priv fn is_ident_start(ch: u8) -> bool {
+    (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
+}
+
+priv fn is_ident_char(ch: u8) -> bool {
+    is_ident_start(ch) || is_digit(ch)
+}
+
+priv fn fp_skip_ws(mut p: FormulaParser) {
+    let n = p.src.len()
+    loop () {
+        if p.pos >= n || !is_ws(p.src.byte(p.pos)) { break }
+        p.pos += 1
+        continue()
+    }
+}
+
+priv fn fp_peek(p: FormulaParser) -> u8 {
+    if p.pos < p.src.len() { p.src.byte(p.pos) } else { 0 }
+}
+
+priv fn fp_lookup_var(p: FormulaParser, name: str) -> Option<f64> {
+    for i in 0..p.vars.len() {
+        if p.vars[i].name == name {
+            return .Some(p.vars[i].val)
+        }
+    }
+    .None
+}
+
+priv fn fp_read_ident(mut p: FormulaParser) -> str {
+    let start = p.pos
+    let n = p.src.len()
+    loop () {
+        if p.pos >= n || !is_ident_char(p.src.byte(p.pos)) { break }
+        p.pos += 1
+        continue()
+    }
+    p.src[start..p.pos].clone()
+}
+
+priv fn fp_read_number(mut p: FormulaParser) -> f64 {
+    let n = p.src.len()
+    let val: f64 = 0.0
+    let seen_digit = false
+    loop () {
+        if p.pos >= n || !is_digit(p.src.byte(p.pos)) { break }
+        val = val * 10.0 + (p.src.byte(p.pos) - 48).to_f64()
+        p.pos += 1
+        seen_digit = true
+        continue()
+    }
+    if p.pos < n && p.src.byte(p.pos) == 46 {
+        p.pos += 1
+        let frac: f64 = 0.1
+        loop () {
+            if p.pos >= n || !is_digit(p.src.byte(p.pos)) { break }
+            val += (p.src.byte(p.pos) - 48).to_f64() * frac
+            frac *= 0.1
+            p.pos += 1
+            seen_digit = true
+            continue()
+        }
+    }
+    if !seen_digit {
+        p.ok = false
+        return 0.0
+    }
+    if p.pos < n && (p.src.byte(p.pos) == 101 || p.src.byte(p.pos) == 69) {
+        p.pos += 1
+        let neg_exp = false
+        if p.pos < n && p.src.byte(p.pos) == 45 {
+            neg_exp = true
+            p.pos += 1
+        } else if p.pos < n && p.src.byte(p.pos) == 43 {
+            p.pos += 1
+        }
+        let exp_val: f64 = 0.0
+        let exp_digits = false
+        loop () {
+            if p.pos >= n || !is_digit(p.src.byte(p.pos)) { break }
+            exp_val = exp_val * 10.0 + (p.src.byte(p.pos) - 48).to_f64()
+            p.pos += 1
+            exp_digits = true
+            continue()
+        }
+        if !exp_digits {
+            p.ok = false
+            return 0.0
+        }
+        let signed_exp = if neg_exp { -exp_val } else { exp_val }
+        val = val * std.f64.pow(10.0, signed_exp)
+    }
+    if !std.f64.is_finite(val) {
+        p.ok = false
+        return 0.0
+    }
+    val
+}
+
+priv fn fp_read_args(mut p: FormulaParser) -> Vec<f64> {
+    let args = Vec.new<f64>()
+    p.pos += 1 // consume '('
+    fp_skip_ws(mut p)
+    if fp_peek(p) == 41 {
+        p.pos += 1
+        return args
+    }
+    loop () {
+        if !p.ok || args.len() >= 8 {
+            p.ok = false
+            break
+        }
+        let v = fp_parse_expr(mut p)
+        args.push(v)
+        fp_skip_ws(mut p)
+        let ch = fp_peek(p)
+        if ch == 44 {
+            p.pos += 1
+            continue()
+        }
+        if ch == 41 {
+            p.pos += 1
+            break
+        }
+        p.ok = false
+        break
+    }
+    args
+}
+
+priv fn fp_apply_fn(mut p: FormulaParser, name: str, args: Vec<f64>) -> f64 {
+    let n = args.len()
+    if name == "abs" && n == 1 { return std.f64.abs(args[0]) }
+    if name == "round" && n == 1 { return std.f64.round(args[0]) }
+    if name == "floor" && n == 1 { return std.f64.floor(args[0]) }
+    if name == "ceil" && n == 1 { return std.f64.ceil(args[0]) }
+    if name == "sqrt" && n == 1 {
+        if args[0] < 0.0 { p.ok = false; return 0.0 }
+        return std.f64.sqrt(args[0])
+    }
+    if name == "log10" && n == 1 {
+        if args[0] <= 0.0 { p.ok = false; return 0.0 }
+        return std.f64.log10(args[0])
+    }
+    if name == "min" && n == 2 { return std.f64.min(args[0], args[1]) }
+    if name == "max" && n == 2 { return std.f64.max(args[0], args[1]) }
+    if name == "clamp" && n == 3 {
+        return std.f64.min(std.f64.max(args[0], args[1]), args[2])
+    }
+    p.ok = false
+    0.0
+}
+
+priv fn fp_parse_primary(mut p: FormulaParser) -> f64 {
+    if !p.ok { return 0.0 }
+    if p.depth >= MAX_FORMULA_DEPTH {
+        p.ok = false
+        return 0.0
+    }
+    p.depth += 1
+    fp_skip_ws(mut p)
+    let ch = fp_peek(p)
+    let res: f64 = 0.0
+    if ch == 40 {
+        p.pos += 1
+        res = fp_parse_expr(mut p)
+        fp_skip_ws(mut p)
+        if fp_peek(p) == 41 { p.pos += 1 } else { p.ok = false }
+    } else if is_digit(ch) || ch == 46 {
+        res = fp_read_number(mut p)
+    } else if is_ident_start(ch) {
+        let name = fp_read_ident(mut p)
+        fp_skip_ws(mut p)
+        if fp_peek(p) == 40 {
+            let args = fp_read_args(mut p)
+            res = fp_apply_fn(mut p, name, args)
+        } else {
+            let opt = fp_lookup_var(p, name)
+            if opt is .Some(v) {
+                res = v
+            } else {
+                p.ok = false
+            }
+        }
+    } else {
+        p.ok = false
+    }
+    p.depth -= 1
+    if !std.f64.is_finite(res) {
+        p.ok = false
+        return 0.0
+    }
+    res
+}
+
+priv fn fp_parse_unary(mut p: FormulaParser) -> f64 {
+    if !p.ok { return 0.0 }
+    if p.depth >= MAX_FORMULA_DEPTH {
+        p.ok = false
+        return 0.0
+    }
+    fp_skip_ws(mut p)
+    let ch = fp_peek(p)
+    if ch == 45 {
+        p.pos += 1
+        p.depth += 1
+        let v = fp_parse_unary(mut p)
+        p.depth -= 1
+        return -v
+    }
+    if ch == 43 {
+        p.pos += 1
+        p.depth += 1
+        let v = fp_parse_unary(mut p)
+        p.depth -= 1
+        return v
+    }
+    fp_parse_primary(mut p)
+}
+
+priv fn fp_parse_power(mut p: FormulaParser) -> f64 {
+    let base = fp_parse_unary(mut p)
+    fp_skip_ws(mut p)
+    if fp_peek(p) == 94 && p.ok {
+        p.pos += 1
+        p.depth += 1
+        let exp = fp_parse_power(mut p)
+        p.depth -= 1
+        let out = std.f64.pow(base, exp)
+        if !std.f64.is_finite(out) {
+            p.ok = false
+            return 0.0
+        }
+        return out
+    }
+    base
+}
+
+priv fn fp_parse_term(mut p: FormulaParser) -> f64 {
+    let acc = fp_parse_power(mut p)
+    loop () {
+        if !p.ok { break }
+        fp_skip_ws(mut p)
+        let ch = fp_peek(p)
+        if ch == 42 {
+            p.pos += 1
+            let rhs = fp_parse_power(mut p)
+            acc = acc * rhs
+            if !std.f64.is_finite(acc) { p.ok = false; break }
+            continue()
+        }
+        if ch == 47 {
+            p.pos += 1
+            let rhs = fp_parse_power(mut p)
+            if std.f64.abs(rhs) < FORMULA_EPS { p.ok = false; acc = 0.0; break }
+            acc = acc / rhs
+            if !std.f64.is_finite(acc) { p.ok = false; break }
+            continue()
+        }
+        break
+    }
+    acc
+}
+
+priv fn fp_parse_expr(mut p: FormulaParser) -> f64 {
+    let acc = fp_parse_term(mut p)
+    loop () {
+        if !p.ok { break }
+        fp_skip_ws(mut p)
+        let ch = fp_peek(p)
+        if ch == 43 {
+            p.pos += 1
+            let rhs = fp_parse_term(mut p)
+            acc = acc + rhs
+            if !std.f64.is_finite(acc) { p.ok = false; break }
+            continue()
+        }
+        if ch == 45 {
+            p.pos += 1
+            let rhs = fp_parse_term(mut p)
+            acc = acc - rhs
+            if !std.f64.is_finite(acc) { p.ok = false; break }
+            continue()
+        }
+        break
+    }
+    acc
+}
+
+priv fn eval_formula_vars(expr: str, vars: Vec<FormulaVar>) -> Option<f64> {
+    if expr.trim().is_empty() || expr.len() > 512 {
+        return .None
+    }
+    let p = FormulaParser { src: expr.clone(), pos: 0, depth: 0, vars: vars.clone(), ok: true }
+    let val = fp_parse_expr(mut p)
+    fp_skip_ws(mut p)
+    if !p.ok || p.pos != p.src.len() || !std.f64.is_finite(val) {
+        return .None
+    }
+    .Some(val)
+}
+
+priv fn fmt_formula_val(val: f64, prefix: str, unit: str) -> str {
+    let num = if prefix == "$" || unit == "$" {
+        fmt_int_commas(std.f64.round(val).to_i64())
+    } else {
+        fmt_clean(val)
+    }
+    if unit.is_empty() {
+        return "${prefix}${num}"
+    }
+    if unit == "%" {
+        return "${prefix}${num}%"
+    }
+    "${prefix}${num} ${unit}"
+}
+
+priv fn parse_formula_sliders(c: std.json.Cursor) -> Vec<FormulaSlider> {
+    let out = Vec.new<FormulaSlider>()
+    let .Some(sc) = cur_opt_field(c, "sliders") else { return out }
+    let sa = sc
+    let i: u64 = 0
+    loop () {
+        if i >= 12 { break }
+        let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "x${i}")
+        let label = cur_str(el, "label", id)
+        let mn = cur_f64(el, "min", 0.0)
+        let mx = cur_f64(el, "max", 100.0)
+        let step = cur_f64(el, "step", 1.0)
+        let val = cur_f64(el, "value", mn)
+        out.push(FormulaSlider {
+            id: id,
+            label: label,
+            min: mn,
+            max: mx,
+            step: if step > 0.0 { step } else { 1.0 },
+            value: val,
+            unit: cur_str(el, "unit", ""),
+            prefix: cur_str(el, "prefix", ""),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_formula_outputs(c: std.json.Cursor) -> Vec<FormulaOutput> {
+    let out = Vec.new<FormulaOutput>()
+    let .Some(oc) = cur_opt_field(c, "outputs") else { return out }
+    let oa = oc
+    let i: u64 = 0
+    loop () {
+        if i >= 8 { break }
+        let nxt = oa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        out.push(FormulaOutput {
+            label: cur_str(el, "label", "Result ${i + 1}"),
+            expr: cur_str(el, "expr", "0"),
+            unit: cur_str(el, "unit", ""),
+            prefix: cur_str(el, "prefix", ""),
+            positive: cur_bool(el, "positive", i == 0),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn push_formula_cfg_json(
+    sliders: Vec<FormulaSlider>,
+    outputs: Vec<FormulaOutput>,
+    has_curve: bool,
+    cx_var: str,
+    cmin: f64,
+    cmax: f64,
+    cexpr: str,
+    clabel: str,
+) -> str {
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_str("{\"sliders\":[")
+    for i in 0..sliders.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, sliders[i].id)
+        jb.push_str(",\"label\":")
+        json_escape_push(mut jb, sliders[i].label)
+        jb.push_str(",\"min\":${fmt_f2(sliders[i].min)},\"max\":${fmt_f2(sliders[i].max)},\"step\":${fmt_f2(sliders[i].step)},\"value\":${fmt_f2(sliders[i].value)},\"unit\":")
+        json_escape_push(mut jb, sliders[i].unit)
+        jb.push_str(",\"prefix\":")
+        json_escape_push(mut jb, sliders[i].prefix)
+        jb.push_byte(125)
+    }
+    jb.push_str("],\"outputs\":[")
+    for i in 0..outputs.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"label\":")
+        json_escape_push(mut jb, outputs[i].label)
+        jb.push_str(",\"expr\":")
+        json_escape_push(mut jb, outputs[i].expr)
+        jb.push_str(",\"unit\":")
+        json_escape_push(mut jb, outputs[i].unit)
+        jb.push_str(",\"prefix\":")
+        json_escape_push(mut jb, outputs[i].prefix)
+        jb.push_str(",\"positive\":")
+        jb.push_str(if outputs[i].positive { "true" } else { "false" })
+        jb.push_byte(125)
+    }
+    jb.push_byte(93)
+    if has_curve {
+        jb.push_str(",\"curve\":{\"x_var\":")
+        json_escape_push(mut jb, cx_var)
+        jb.push_str(",\"min\":${fmt_f2(cmin)},\"max\":${fmt_f2(cmax)},\"expr\":")
+        json_escape_push(mut jb, cexpr)
+        jb.push_str(",\"label\":")
+        json_escape_push(mut jb, clabel)
+        jb.push_byte(125)
+    }
+    jb.push_byte(125)
+    bytes_to_str(jb)
+}
+
+priv fn render_formula_curve_svg(
+    base_vars: Vec<FormulaVar>,
+    cx_var: str,
+    cmin: f64,
+    cmax: f64,
+    cexpr: str,
+    clabel: str,
+    mut out: std.bytes.Bytes,
+) {
+    let steps: u64 = 24
+    let ys = Vec.new<f64>()
+    let span = cmax - cmin
+    if std.f64.abs(span) < FORMULA_EPS { return }
+    let lo: f64 = 1000000000000.0
+    let hi: f64 = -1000000000000.0
+    for s in 0..=steps {
+        let xv = cmin + (s.to_f64() / steps.to_f64()) * span
+        let vlist = Vec.new<FormulaVar>()
+        let replaced = false
+        for k in 0..base_vars.len() {
+            if base_vars[k].name == cx_var {
+                vlist.push(FormulaVar { name: base_vars[k].name.clone(), val: xv })
+                replaced = true
+            } else {
+                vlist.push(FormulaVar { name: base_vars[k].name.clone(), val: base_vars[k].val })
+            }
+        }
+        if !replaced {
+            vlist.push(FormulaVar { name: cx_var.clone(), val: xv })
+        }
+        let yv = match eval_formula_vars(cexpr, vlist) {
+            .Some(v) => v
+            .None => 0.0
+        }
+        if yv < lo { lo = yv }
+        if yv > hi { hi = yv }
+        ys.push(yv)
+    }
+    let yspan = hi - lo
+    let denom = if yspan < FORMULA_EPS { 1.0 } else { yspan }
+    let pts = std.bytes.Bytes.with_capacity(384)
+    for s in 0..ys.len() {
+        if s > 0 { pts.push_byte(32) }
+        let px = 22.0 + (s.to_f64() / steps.to_f64()) * 296.0
+        let py = 132.0 - ((ys[s] - lo) / denom) * 102.0
+        pts.push_str(fmt_f1(px))
+        pts.push_byte(44)
+        pts.push_str(fmt_f1(py))
+    }
+    let lbl = if clabel.is_empty() { cx_var } else { clabel }
+    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 340 154\" role=\"img\" aria-label=\"${html_escape(lbl)}\">")
+    out.push_str("<text x=\"22\" y=\"15\">${html_escape(lbl)} · ${fmt_clean(lo)} to ${fmt_clean(hi)}</text>")
+    out.push_str("<line x1=\"22\" y1=\"30\" x2=\"318\" y2=\"30\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.6\"/>")
+    out.push_str("<line x1=\"22\" y1=\"81\" x2=\"318\" y2=\"81\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.45\"/>")
+    out.push_str("<line x1=\"22\" y1=\"132\" x2=\"318\" y2=\"132\" stroke=\"var(--iui-line)\"/>")
+    out.push_str("<polyline data-formula-curve points=\"${bytes_to_str(pts)}\" fill=\"none\" stroke=\"var(--iui-blue)\" stroke-width=\"2.5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
+    out.push_str("<text x=\"22\" y=\"148\">${fmt_clean(cmin)}</text><text x=\"318\" y=\"148\" text-anchor=\"end\">${fmt_clean(cmax)}</text></svg>")
+}
+
+pub fn render_calc_formula(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, BIT_FORMULA)
+    let title = html_escape(cur_str(c, "title", "Formula calculator"))
+    let sliders = parse_formula_sliders(c)
+    let outputs = parse_formula_outputs(c)
+    let has_curve = false
+    let cx_var = ""
+    let cmin: f64 = 0.0
+    let cmax: f64 = 100.0
+    let cexpr = ""
+    let clabel = ""
+    if cur_opt_field(c, "curve") is .Some(cv) {
+        cx_var = cur_str(cv, "x_var", "")
+        cmin = cur_f64(cv, "min", 0.0)
+        cmax = cur_f64(cv, "max", 100.0)
+        cexpr = cur_str(cv, "expr", "")
+        clabel = cur_str(cv, "label", "")
+        if !cx_var.is_empty() && !cexpr.is_empty() && cmax > cmin {
+            has_curve = true
+        }
+    }
+
+    let vars = Vec.new<FormulaVar>()
+    for i in 0..sliders.len() {
+        vars.push(FormulaVar { name: sliders[i].id.clone(), val: sliders[i].value })
+    }
+    let cfg_s = push_formula_cfg_json(sliders, outputs, has_curve, cx_var, cmin, cmax, cexpr, clabel)
+    let fid = ctx_next_id(mut ctx, "fcalc")
+
+    out.push_str("<article id=\"${fid}\" class=\"iui-surface iui-stack\" data-iui-formula=\"${html_escape(cfg_s)}\">")
+    out.push_str("<h3 class=\"iui-h3\">${title}</h3>")
+
+    if outputs.len() > 0 {
+        let grid_cls = if outputs.len() >= 3 { "iui-trio" } else if outputs.len() == 2 { "iui-pair" } else { "iui-stack-sm" }
+        out.push_str("<div class=\"${grid_cls}\" aria-live=\"polite\">")
+        for i in 0..outputs.len() {
+            let vlist = Vec.new<FormulaVar>()
+            for k in 0..vars.len() {
+                vlist.push(FormulaVar { name: vars[k].name.clone(), val: vars[k].val })
+            }
+            let txt = match eval_formula_vars(outputs[i].expr, vlist) {
+                .Some(v) => fmt_formula_val(v, outputs[i].prefix, outputs[i].unit)
+                .None => "—"
+            }
+            let cls = if outputs[i].positive { "iui-num iui-pos" } else { "iui-num" }
+            out.push_str("<div><div class=\"iui-xs\">${html_escape(outputs[i].label)}</div><b class=\"${cls}\" style=\"font-size:clamp(20px,5vw,26px);margin:4px 0 0\" data-formula-out=\"${i}\">${html_escape(txt)}</b></div>")
+        }
+        out.push_str("</div>")
+    }
+
+    if has_curve {
+        let vcopy = Vec.new<FormulaVar>()
+        for k in 0..vars.len() {
+            vcopy.push(FormulaVar { name: vars[k].name.clone(), val: vars[k].val })
+        }
+        render_formula_curve_svg(vcopy, cx_var, cmin, cmax, cexpr, clabel, mut out)
+    }
+
+    if sliders.len() > 0 {
+        out.push_str("<div class=\"iui-rule iui-stack-sm iui-js-only\">")
+        for i in 0..sliders.len() {
+            let s = sliders[i]
+            let sval_txt = fmt_formula_val(s.value, s.prefix, s.unit)
+            let sname = html_escape(s.id)
+            out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">${html_escape(s.label)}</span><b data-formula-sval=\"${sname}\">${html_escape(sval_txt)}</b></div>")
+            out.push_str("<input class=\"iui-range\" type=\"range\" data-formula-var=\"${sname}\" name=\"iui_f_${sname}\" min=\"${fmt_f2(s.min)}\" max=\"${fmt_f2(s.max)}\" step=\"${fmt_f2(s.step)}\" value=\"${fmt_f2(s.value)}\" aria-label=\"${html_escape(s.label)}\"></div>")
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("</article>")
+}

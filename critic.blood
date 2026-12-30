@@ -1,0 +1,168 @@
+namespace iui
+
+// Visual quality critic checking cross-block math consistency, slice density,
+// KPI label length, inline height budgets, and calculator parameter ranges.
+
+priv struct CriticKpiMetric {
+    pub label: str
+    pub before: f64
+    pub after: f64
+}
+
+priv struct CriticState {
+    pub kpis: Vec<CriticKpiMetric>
+    pub bars: Vec<CriticKpiMetric>
+    pub est_height_px: u64
+    pub warnings: Vec<str>
+}
+
+priv fn count_json_elems(arr_cur: std.json.Cursor, cap: u64) -> u64 {
+    let a = arr_cur
+    let n: u64 = 0
+    loop () {
+        if n >= cap { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(_) = nxt else { break }
+        n += 1
+        continue()
+    }
+    n
+}
+
+priv fn critic_block_height(kind: str) -> u64 {
+    if kind == "kpi_grid" { return 150 }
+    if kind == "bar_compare" { return 220 }
+    if kind == "line_chart" || kind == "scatter" || kind == "orbit_sim" { return 260 }
+    if kind == "donut" || kind == "radial_gauges" { return 240 }
+    if kind == "storage_treemap" || kind == "topology" || kind == "chip_floorplan" { return 260 }
+    if kind == "slider_calc" || kind == "calc_formula" { return 280 }
+    if kind == "data_table" || kind == "waterfall" || kind == "flamegraph" || kind == "sequence" { return 260 }
+    if kind == "distribution" || kind == "code_diff" { return 220 }
+    160
+}
+
+priv fn critic_inspect_kpi(blk: std.json.Cursor, mut st: CriticState) {
+    let .Some(items) = cur_opt_field(blk, "items") else { return }
+    let a = items
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let label = cur_str(it, "label", "")
+        if label.len() > 48 {
+            st.warnings.push("critic: KPI label exceeds 48 chars (${label.len()}): ${label[0..32]}...")
+        }
+        if cur_opt_f64(it, "before") is .Some(bv) {
+            if cur_opt_f64(it, "after") is .Some(av) {
+                st.kpis.push(CriticKpiMetric { label: label.lower(), before: bv, after: av })
+            }
+        }
+        i += 1
+        continue()
+    }
+}
+
+priv fn critic_inspect_bars(blk: std.json.Cursor, mut st: CriticState) {
+    let .Some(rows) = cur_opt_field(blk, "rows") else { return }
+    let a = rows
+    let i: u64 = 0
+    loop () {
+        if i >= 64 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(r) = nxt else { break }
+        let title = cur_str(r, "title", cur_str(r, "label", ""))
+        let bv = cur_f64(r, "before", 0.0)
+        let av = cur_f64(r, "after", 0.0)
+        st.bars.push(CriticKpiMetric { label: title.lower(), before: bv, after: av })
+        i += 1
+        continue()
+    }
+}
+
+priv fn critic_inspect_block(blk: std.json.Cursor, mut st: CriticState) {
+    let kind = cur_str(blk, "type", "")
+    st.est_height_px += critic_block_height(kind)
+    if kind == "kpi_grid" {
+        critic_inspect_kpi(blk, mut st)
+    } else if kind == "bar_compare" {
+        critic_inspect_bars(blk, mut st)
+    } else if kind == "donut" {
+        if cur_opt_field(blk, "slices") is .Some(sc) {
+            let n = count_json_elems(sc, 32)
+            if n > 6 {
+                st.warnings.push("critic: donut has ${n} slices (>6); group tail slices into Other")
+            }
+        }
+    } else if kind == "slider_calc" {
+        if cur_str(blk, "preset", "") == "transfer" {
+            let eff = cur_f64(blk, "efficiency", 90.0)
+            if eff <= 0.0 {
+                st.warnings.push("critic: transfer efficiency <= 0 (${fmt_clean(eff)}%); division-by-zero risk")
+            }
+        }
+    }
+}
+
+priv fn critic_walk_blocks(b_cur: std.json.Cursor, mut st: CriticState) {
+    let ba = b_cur
+    let i: u64 = 0
+    loop () {
+        if i >= 120 { break }
+        let nxt = ba.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(blk) = nxt else { break }
+        critic_inspect_block(blk, mut st)
+        i += 1
+        continue()
+    }
+}
+
+priv fn critic_check_drift(mut st: CriticState) {
+    for i in 0..st.kpis.len() {
+        let k = st.kpis[i]
+        for j in 0..st.bars.len() {
+            let b = st.bars[j]
+            if !k.label.is_empty() && k.label == b.label {
+                let db = std.f64.abs(k.before - b.before)
+                let da = std.f64.abs(k.after - b.after)
+                if db > 0.01 || da > 0.01 {
+                    st.warnings.push("critic: cross-block math drift on '${k.label}' (kpi ${fmt_clean(k.before)}->${fmt_clean(k.after)} vs bar ${fmt_clean(b.before)}->${fmt_clean(b.after)})")
+                }
+            }
+        }
+    }
+}
+
+pub fn run_visual_critic(src: str, layout: LayoutMode) -> Vec<str> {
+    let st = CriticState {
+        kpis: Vec.new<CriticKpiMetric>(),
+        bars: Vec.new<CriticKpiMetric>(),
+        est_height_px: 0,
+        warnings: Vec.new<str>(),
+    }
+    let cur = std.json.Cursor.new(std.bytes.of_str(src))
+    if cur_opt_field(cur, "sections") is .Some(sc) {
+        let sa = sc
+        let si: u64 = 0
+        loop () {
+            if si >= 40 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(sec) = nxt else { break }
+            if cur_opt_field(sec, "blocks") is .Some(bc) {
+                critic_walk_blocks(bc, mut st)
+            }
+            si += 1
+            continue()
+        }
+    }
+    if cur_opt_field(cur, "blocks") is .Some(bc) {
+        critic_walk_blocks(bc, mut st)
+    }
+    critic_check_drift(mut st)
+    if layout is .Inline {
+        if st.est_height_px > 450 {
+            st.warnings.push("critic: estimated inline height ~${st.est_height_px}px (>450px); prefer MCP App inline view over <agent-embed>")
+        }
+    }
+    st.warnings
+}

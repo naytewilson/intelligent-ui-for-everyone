@@ -1,0 +1,441 @@
+namespace iui
+
+// Portable exporters: primary SVG extraction, RFC 4180 CSV / TSV tabular export,
+// and Markdown summary fallback.
+
+@derive(Copy)
+pub enum Delim {
+    Tab
+    Comma
+}
+
+priv fn delim_str(delim: Delim) -> str {
+    match delim {
+        .Tab => "\t"
+        .Comma => ","
+    }
+}
+
+priv fn find_substr_from(hay: str, needle: str, start: u64) -> Option<u64> {
+    let hlen = hay.len()
+    let nlen = needle.len()
+    if nlen == 0 || start + nlen > hlen {
+        return .None
+    }
+    let last = hlen - nlen
+    for i in start..=last {
+        let matched = for j in 0..nlen {
+            if hay.byte(i + j) != needle.byte(j) {
+                break false
+            }
+        } else {
+            true
+        }
+        if matched {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn ensure_svg_xmlns(svg: str) -> str {
+    if svg.contains("xmlns=") {
+        return svg.clone()
+    }
+    let opt_gt = find_substr_from(svg, ">", 0)
+    let .Some(gt) = opt_gt else { return svg.clone() }
+    let head = svg[0..gt]
+    let tail = svg[gt..svg.len()]
+    "${head} xmlns=\"http://www.w3.org/2000/svg\"${tail}"
+}
+
+pub fn export_primary_svg(html: str) -> Option<str> {
+    let pos: u64 = 0
+    let fallback: Option<str> = .None
+    loop () {
+        let opt_s = find_substr_from(html, "<svg", pos)
+        let .Some(s) = opt_s else { break }
+        let opt_e = find_substr_from(html, "</svg>", s)
+        let .Some(e) = opt_e else { break }
+        let end_pos = e + 6
+        let frag = html[s..end_pos].clone()
+        let is_icon = frag.contains("iui-icon") || frag.contains("iui-select-chev")
+        if !is_icon && frag.len() >= 100 {
+            return .Some(ensure_svg_xmlns(frag))
+        }
+        if fallback is .None && !is_icon {
+            fallback = .Some(ensure_svg_xmlns(frag))
+        }
+        pos = end_pos
+        continue()
+    }
+    fallback
+}
+
+priv fn push_cell(mut out: std.bytes.Bytes, raw: str, delim: Delim) {
+    match delim {
+        .Tab => {
+            for i in 0..raw.len() {
+                let ch = raw.byte(i)
+                if ch == 9 || ch == 10 || ch == 13 {
+                    out.push_byte(32)
+                } else {
+                    out.push_byte(ch)
+                }
+            }
+        }
+        .Comma => {
+            let needs_quote = raw.contains(",") || raw.contains("\"") || raw.contains("\n") || raw.contains("\r")
+            if !needs_quote {
+                out.push_str(raw)
+                return
+            }
+            out.push_byte(34)
+            for i in 0..raw.len() {
+                let ch = raw.byte(i)
+                if ch == 34 {
+                    out.push_byte(34)
+                    out.push_byte(34)
+                } else {
+                    out.push_byte(ch)
+                }
+            }
+            out.push_byte(34)
+        }
+    }
+}
+
+priv fn push_row(mut out: std.bytes.Bytes, cells: Vec<str>, delim: Delim) {
+    let sep = delim_str(delim)
+    for i in 0..cells.len() {
+        if i > 0 { out.push_str(sep) }
+        push_cell(mut out, cells[i], delim)
+    }
+    out.push_byte(10)
+}
+
+priv fn export_bar_compare_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let .Some(rows) = cur_opt_field(blk, "rows") else { return false }
+    let hdr = Vec.new<str>()
+    hdr.push("label")
+    hdr.push("group")
+    hdr.push("before")
+    hdr.push("after")
+    hdr.push("unit")
+    push_row(mut out, hdr, delim)
+    let a = rows
+    let i: u64 = 0
+    loop () {
+        if i >= 120 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(r) = nxt else { break }
+        let row = Vec.new<str>()
+        row.push(cur_str(r, "title", cur_str(r, "label", "")))
+        row.push(cur_str(r, "group", ""))
+        row.push(fmt_clean(cur_f64(r, "before", 0.0)))
+        row.push(fmt_clean(cur_f64(r, "after", 0.0)))
+        row.push(cur_str(r, "unit", ""))
+        push_row(mut out, row, delim)
+        i += 1
+        continue()
+    }
+    i > 0
+}
+
+priv fn export_kpi_grid_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let .Some(items) = cur_opt_field(blk, "items") else { return false }
+    let hdr = Vec.new<str>()
+    hdr.push("label")
+    hdr.push("value")
+    hdr.push("before")
+    hdr.push("after")
+    hdr.push("unit")
+    push_row(mut out, hdr, delim)
+    let a = items
+    let i: u64 = 0
+    loop () {
+        if i >= 64 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let row = Vec.new<str>()
+        row.push(cur_str(it, "label", ""))
+        row.push(cur_str(it, "value", cur_str(it, "hero", "")))
+        row.push(match cur_opt_f64(it, "before") { .Some(v) => fmt_clean(v), .None => "" })
+        row.push(match cur_opt_f64(it, "after") { .Some(v) => fmt_clean(v), .None => "" })
+        row.push(cur_str(it, "unit", ""))
+        push_row(mut out, row, delim)
+        i += 1
+        continue()
+    }
+    i > 0
+}
+
+priv fn export_data_table_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let .Some(cols_c) = cur_opt_field(blk, "columns") else { return false }
+    let keys = Vec.new<str>()
+    let hdr = Vec.new<str>()
+    let ca = cols_c
+    let ci: u64 = 0
+    loop () {
+        if ci >= 24 { break }
+        let nxt = ca.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(col) = nxt else { break }
+        let k = cur_str(col, "key", "c${ci}")
+        keys.push(k.clone())
+        hdr.push(cur_str(col, "label", k))
+        ci += 1
+        continue()
+    }
+    if keys.len() == 0 { return false }
+    push_row(mut out, hdr, delim)
+    let .Some(rows_c) = cur_opt_field(blk, "rows") else { return true }
+    let ra = rows_c
+    let ri: u64 = 0
+    loop () {
+        if ri >= 250 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(r) = nxt else { break }
+        let row = Vec.new<str>()
+        for k in 0..keys.len() {
+            let opt_n = cur_opt_f64(r, keys[k])
+            let s = match opt_n {
+                .Some(v) => fmt_clean(v)
+                .None => cur_str(r, keys[k], "")
+            }
+            row.push(s)
+        }
+        push_row(mut out, row, delim)
+        ri += 1
+        continue()
+    }
+    true
+}
+
+priv fn export_labeled_values_tab(blk: std.json.Cursor, arr_key: str, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let .Some(arr) = cur_opt_field(blk, arr_key) else { return false }
+    let hdr = Vec.new<str>()
+    hdr.push("label")
+    hdr.push("value")
+    hdr.push("unit")
+    push_row(mut out, hdr, delim)
+    let unit = cur_str(blk, "unit", "")
+    let a = arr
+    let i: u64 = 0
+    loop () {
+        if i >= 64 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let row = Vec.new<str>()
+        row.push(cur_str(el, "label", "Item ${i + 1}"))
+        row.push(fmt_clean(cur_f64(el, "value", 0.0)))
+        row.push(unit.clone())
+        push_row(mut out, row, delim)
+        i += 1
+        continue()
+    }
+    i > 0
+}
+
+priv fn export_line_chart_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let labels = cur_str_vec(blk, "labels")
+    let s_names = Vec.new<str>()
+    let s_vals = Vec.new<Vec<f64>>()
+    if cur_opt_field(blk, "series") is .Some(sc) {
+        let sa = sc
+        let i: u64 = 0
+        loop () {
+            if i >= 12 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(s) = nxt else { break }
+            s_names.push(cur_str(s, "name", "Series ${i + 1}"))
+            s_vals.push(cur_f64_vec(s, "values"))
+            i += 1
+            continue()
+        }
+    }
+    if s_names.len() == 0 { return false }
+    let n_pts = labels.len()
+    for i in 0..s_vals.len() {
+        if s_vals[i].len() > n_pts { n_pts = s_vals[i].len() }
+    }
+    let hdr = Vec.new<str>()
+    hdr.push("label")
+    for i in 0..s_names.len() { hdr.push(s_names[i].clone()) }
+    push_row(mut out, hdr, delim)
+    for p in 0..n_pts {
+        let row = Vec.new<str>()
+        row.push(if p < labels.len() { labels[p].clone() } else { "${p + 1}" })
+        for s in 0..s_vals.len() {
+            row.push(if p < s_vals[s].len() { fmt_clean(s_vals[s][p]) } else { "" })
+        }
+        push_row(mut out, row, delim)
+    }
+    n_pts > 0
+}
+
+priv fn export_decision_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let criteria = cur_str_vec(blk, "criteria")
+    let .Some(oc) = cur_opt_field(blk, "options") else { return false }
+    let hdr = Vec.new<str>()
+    hdr.push("option")
+    for i in 0..criteria.len() { hdr.push(criteria[i].clone()) }
+    push_row(mut out, hdr, delim)
+    let oa = oc
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = oa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(o) = nxt else { break }
+        let scores = cur_f64_vec(o, "scores")
+        let row = Vec.new<str>()
+        row.push(cur_str(o, "name", "Option ${i + 1}"))
+        for j in 0..scores.len() { row.push(fmt_clean(scores[j])) }
+        push_row(mut out, row, delim)
+        i += 1
+        continue()
+    }
+    i > 0
+}
+
+priv fn try_export_block_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let kind = cur_str(blk, "type", "")
+    if kind == "bar_compare" { return export_bar_compare_tab(blk, delim, mut out) }
+    if kind == "kpi_grid" { return export_kpi_grid_tab(blk, delim, mut out) }
+    if kind == "data_table" { return export_data_table_tab(blk, delim, mut out) }
+    if kind == "donut" { return export_labeled_values_tab(blk, "slices", delim, mut out) }
+    if kind == "storage_treemap" { return export_labeled_values_tab(blk, "items", delim, mut out) }
+    if kind == "line_chart" { return export_line_chart_tab(blk, delim, mut out) }
+    if kind == "decision_matrix" { return export_decision_tab(blk, delim, mut out) }
+    false
+}
+
+priv fn export_blocks_tab(bc: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let ba = bc
+    let i: u64 = 0
+    loop () {
+        if i >= 120 { break }
+        let nxt = ba.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(blk) = nxt else { break }
+        if try_export_block_tab(blk, delim, mut out) {
+            return true
+        }
+        i += 1
+        continue()
+    }
+    false
+}
+
+pub fn export_tabular(src: str, delim: Delim) -> Option<str> {
+    let cur = std.json.Cursor.new(std.bytes.of_str(src))
+    let out = std.bytes.Bytes.with_capacity(512)
+    if cur_opt_field(cur, "sections") is .Some(sc) {
+        let sa = sc
+        let si: u64 = 0
+        loop () {
+            if si >= 40 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(sec) = nxt else { break }
+            if cur_opt_field(sec, "blocks") is .Some(bc) {
+                if export_blocks_tab(bc, delim, mut out) {
+                    return .Some(bytes_to_str(out))
+                }
+            }
+            si += 1
+            continue()
+        }
+    }
+    if cur_opt_field(cur, "blocks") is .Some(bc) {
+        if export_blocks_tab(bc, delim, mut out) {
+            return .Some(bytes_to_str(out))
+        }
+    }
+    .None
+}
+
+priv fn push_md_block(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let kind = cur_str(blk, "type", "")
+    let title = cur_str(blk, "title", "")
+    if !title.is_empty() {
+        out.push_str("### ${title}\n\n")
+    }
+    if kind == "kpi_grid" {
+        if cur_opt_field(blk, "items") is .Some(ic) {
+            out.push_str("| Metric | Value |\n| --- | --- |\n")
+            let ia = ic
+            let i: u64 = 0
+            loop () {
+                if i >= 24 { break }
+                let nxt = ia.next_elem() catch { std.json.Bad { .. } => break }
+                let .Some(it) = nxt else { break }
+                let v = cur_str(it, "value", cur_str(it, "hero", ""))
+                out.push_str("| ${cur_str(it, "label", "")} | ${v} |\n")
+                i += 1
+                continue()
+            }
+            out.push_byte(10)
+        }
+    } else if kind == "bar_compare" {
+        if cur_opt_field(blk, "rows") is .Some(rc) {
+            out.push_str("| Item | Before | After | Unit |\n| --- | ---: | ---: | --- |\n")
+            let ra = rc
+            let i: u64 = 0
+            loop () {
+                if i >= 64 { break }
+                let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+                let .Some(r) = nxt else { break }
+                out.push_str("| ${cur_str(r, "title", cur_str(r, "label", ""))} | ${fmt_clean(cur_f64(r, "before", 0.0))} | ${fmt_clean(cur_f64(r, "after", 0.0))} | ${cur_str(r, "unit", "")} |\n")
+                i += 1
+                continue()
+            }
+            out.push_byte(10)
+        }
+    } else {
+        out.push_str("_Block: ${kind}_\n\n")
+    }
+}
+
+priv fn push_md_blocks(bc: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let ba = bc
+    let bi: u64 = 0
+    loop () {
+        if bi >= 120 { break }
+        let bnxt = ba.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(blk) = bnxt else { break }
+        push_md_block(blk, mut out)
+        bi += 1
+        continue()
+    }
+}
+
+pub fn export_markdown(src: str) -> str {
+    let cur = std.json.Cursor.new(std.bytes.of_str(src))
+    let out = std.bytes.Bytes.with_capacity(512)
+    let title = cur_str(cur, "title", "Visual Summary")
+    let sub = cur_str(cur, "subtitle", "")
+    out.push_str("# ${title}\n\n")
+    if !sub.is_empty() {
+        out.push_str("${sub}\n\n")
+    }
+    if cur_opt_field(cur, "sections") is .Some(sc) {
+        let sa = sc
+        let si: u64 = 0
+        loop () {
+            if si >= 40 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(sec) = nxt else { break }
+            let st = cur_str(sec, "title", "")
+            if !st.is_empty() {
+                out.push_str("## ${st}\n\n")
+            }
+            if cur_opt_field(sec, "blocks") is .Some(bc) {
+                push_md_blocks(bc, mut out)
+            }
+            si += 1
+            continue()
+        }
+    }
+    if cur_opt_field(cur, "blocks") is .Some(bc) {
+        push_md_blocks(bc, mut out)
+    }
+    bytes_to_str(out)
+}
