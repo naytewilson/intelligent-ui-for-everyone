@@ -1,0 +1,114 @@
+namespace iui
+
+// Native Blood test suite for math reconciliation, WCAG contrast, squarified
+// treemap geometry, XSS escaping, tiered CSP, HTML compilation, and MCP stdio.
+
+test "math reconciliation and zero guards" {
+    let red = pct_reduction(66.33, 6.80)
+    assert fmt_f1(red) == "89.7"
+    let ratio = ratio_factor(66.33, 6.80)
+    assert fmt_f1(ratio) == "9.8"
+    assert pct_reduction(0.0, 10.0) == 0.0
+    assert ratio_factor(10.0, 0.0) == 0.0
+    assert bar_pct(0.1, 100.0) == 1.5
+    assert bar_pct(0.0, 100.0) == 0.0
+    assert bar_pct(150.0, 100.0) == 100.0
+    assert nice_max(1127.0) == 1200.0
+    assert fmt_int_commas(170619) == "170,619"
+    assert fmt_int_commas(-1234567) == "-1,234,567"
+}
+
+test "wcag luminance and auto ink crossover" {
+    assert pick_ink("#34a878") == "#09090b"
+    assert pick_ink("#5488cf") == "#09090b"
+    assert pick_ink("#8871bf") == "#09090b"
+    assert pick_ink("#34c759") == "#09090b"
+    assert pick_ink("#15803d") == "#ffffff"
+    assert pick_ink("#1d4ed8") == "#ffffff"
+    assert pick_ink("#000000") == "#ffffff"
+    let cr = wcag_contrast("#34a878", "#09090b")
+    assert cr > 6.5
+}
+
+test "squarified treemap conserves total area" {
+    let vals: Vec<f64> = [320.0, 180.0, 120.0, 62.0, 318.0]
+    let rects = squarify_treemap(vals, 340.0, 210.0)
+    assert rects.len() == 5
+    let area_sum: f64 = 0.0
+    for i in 0..rects.len() {
+        assert rects[i].w > 0.0
+        assert rects[i].h > 0.0
+        assert rects[i].x >= -0.01
+        assert rects[i].y >= -0.01
+        assert rects[i].x + rects[i].w <= 340.1
+        assert rects[i].y + rects[i].h <= 210.1
+        area_sum += rects[i].w * rects[i].h
+    }
+    assert std.f64.abs(area_sum - 340.0 * 210.0) < 1.0
+}
+
+test "xss escaping and url sanitization" {
+    let esc = html_escape("<script>alert(\"x\" & 'y')</script>")
+    assert !esc.contains("<script>")
+    assert esc.contains("&lt;script&gt;")
+    assert esc.contains("&quot;x&quot;")
+    assert esc.contains("&amp;")
+    assert !is_safe_url("javascript:alert(1)")
+    assert !is_safe_url("data:text/html,<script>")
+    assert !is_safe_url("../secret.png")
+    assert is_safe_url("https://example.com/photo.jpg")
+    assert is_safe_url("data:image/png;base64,AAAA")
+}
+
+test "tiered csp strict static vs offline interactive vs remote images" {
+    let static_spec = "{\"title\":\"Static\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"RAM\",\"before\":66.33,\"after\":6.80,\"unit\":\"MiB\"}]}]}"
+    let r1 = compile_json(static_spec, "")
+    assert r1.ok
+    assert !r1.interactive
+    assert !r1.remote_images
+    assert !r1.html.contains("script-src")
+    assert !r1.html.contains("https:")
+    assert !r1.html.contains(":root")
+    assert r1.html.contains("−89.7%")
+    assert r1.html.contains("6.80 MiB")
+
+    let inter_spec = "{\"title\":\"Interactive\",\"blocks\":[{\"type\":\"checklist\",\"items\":[{\"title\":\"Step 1\",\"done\":true}]}]}"
+    let r2 = compile_json(inter_spec, "")
+    assert r2.ok
+    assert r2.interactive
+    assert r2.html.contains("script-src 'unsafe-inline'")
+    assert !r2.html.contains("https:")
+
+    let img_spec = "{\"title\":\"Editorial\",\"blocks\":[{\"type\":\"editorial\",\"mosaic\":[{\"image\":\"https://example.com/a.jpg\",\"alt\":\"A\"},{\"image\":\"javascript:alert(1)\",\"alt\":\"Bad\"}]}]}"
+    let r3 = compile_json(img_spec, "")
+    assert r3.ok
+    assert r3.remote_images
+    assert r3.html.contains("img-src data: https: http:")
+    assert !r3.html.contains("javascript:alert")
+}
+
+test "mcp stdio protocol roundtrip" {
+    provide { std.sys.MemFs } {
+        let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
+        assert init_rep is .Some(s) && s.contains("\"protocolVersion\":\"2026-07-28\"") && s.contains("\"name\":\"iui\"")
+
+        let notif = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        assert notif is .None
+
+        let ping = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}")
+        assert ping is .Some(p) && p.contains("\"result\":{}")
+
+        let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}")
+        assert list is .Some(l) && l.contains("iui_render") && l.contains("iui_validate") && l.contains("iui_catalog")
+
+        let render_req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_render\",\"arguments\":{\"spec\":{\"title\":\"Test\",\"blocks\":[{\"type\":\"alerts\",\"items\":[{\"kind\":\"success\",\"title\":\"OK\",\"body\":\"All good\"}]}]}}}}"
+        let rendered = handle_mcp_line(render_req)
+        assert rendered is .Some(r) && r.contains("\"isError\":false") && r.contains("strict-static")
+
+        let bad_json = handle_mcp_line("{broken")
+        assert bad_json is .Some(bj) && bj.contains("-32700")
+
+        let bad_tool = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\",\"arguments\":{}}}")
+        assert bad_tool is .Some(bt) && bt.contains("\"isError\":true")
+    }
+}

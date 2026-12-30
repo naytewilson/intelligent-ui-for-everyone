@@ -1,0 +1,149 @@
+namespace iui
+
+// Intelligent UI for Everyone (iui) CLI entrypoint.
+
+priv fn print_out(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(std.bytes.of_str(s)) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("iui: stdout error: ${kind}")
+        }
+    }
+}
+
+priv fn usage_text() -> str {
+    "iui 0.1.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json] [-o out.html] [--theme auto|dark|light]\n  iui validate [spec.json]\n  iui catalog\n  iui mcp\n  iui version\n"
+}
+
+priv fn read_input_source(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if !path.is_empty() && path != "-" {
+        return std.sys.Fs.read_text(path)?
+    }
+    let all = std.bytes.Bytes.with_capacity(8192)
+    let chunk = std.bytes.Bytes.with_capacity(4096)
+    loop () {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0 { break }
+        all.push_bytes(chunk.view_of())
+        continue()
+    }
+    all.to_str()?
+}
+
+priv fn cmd_render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let input_path = ""
+    let output_path = ""
+    let theme = ""
+    let i: u64 = 1
+    loop () {
+        if i >= args.len() { break }
+        let a = args[i].clone()
+        if (a == "-o" || a == "--out") && i + 1 < args.len() {
+            output_path = args[i + 1].clone()
+            i += 2
+            continue()
+        }
+        if a == "--theme" && i + 1 < args.len() {
+            theme = args[i + 1].clone()
+            i += 2
+            continue()
+        }
+        if input_path.is_empty() {
+            input_path = a
+        }
+        i += 1
+        continue()
+    }
+    let src = read_input_source(input_path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("iui render: read error: ${kind}")
+            return 1
+        }
+        std.Malformed => {
+            std.sys.Stdio.eprintln("iui render: input is not valid UTF-8")
+            return 1
+        }
+    }
+    let res = compile_json(src, theme)
+    if !res.ok {
+        std.sys.Stdio.eprintln("iui render: ${res.error}")
+        return 1
+    }
+    for w in 0..res.warnings.len() {
+        std.sys.Stdio.eprintln("iui warning: ${res.warnings[w]}")
+    }
+    if !output_path.is_empty() {
+        let wr = try std.sys.write_text(output_path, res.html)
+        if wr is .Err(std.sys.IoError { kind, .. }) {
+            std.sys.Stdio.eprintln("iui render: write error (${output_path}): ${kind}")
+            return 1
+        }
+        return 0
+    }
+    print_out(res.html)
+    0
+}
+
+priv fn cmd_validate(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let input_path = if args.len() > 1 { args[1].clone() } else { "" }
+    let src = read_input_source(input_path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("iui validate: read error: ${kind}")
+            return 1
+        }
+        std.Malformed => {
+            std.sys.Stdio.eprintln("iui validate: input is not valid UTF-8")
+            return 1
+        }
+    }
+    let res = compile_json(src, "")
+    if !res.ok {
+        print_out("{\"ok\":false,\"error\":${json_escape(res.error)}}\n")
+        return 1
+    }
+    let b = std.bytes.Bytes.with_capacity(256)
+    b.push_str("{\"ok\":true,\"blocks\":")
+    b.push_u64(res.block_count)
+    b.push_str(",\"interactive\":")
+    b.push_str(if res.interactive { "true" } else { "false" })
+    b.push_str(",\"warnings\":")
+    b.push_u64(res.warnings.len())
+    b.push_str("}\n")
+    print_out(bytes_to_str(b))
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            print_out(usage_text())
+            return 0
+        }
+        let cmd = args[0].clone()
+        if cmd == "render" {
+            return cmd_render(args)
+        }
+        if cmd == "validate" {
+            return cmd_validate(args)
+        }
+        if cmd == "catalog" {
+            print_out("${catalog_json()}\n")
+            return 0
+        }
+        if cmd == "mcp" {
+            return run_mcp_stdio()
+        }
+        if cmd == "version" || cmd == "--version" || cmd == "-V" {
+            print_out("iui 0.1.0\n")
+            return 0
+        }
+        if cmd == "help" || cmd == "--help" || cmd == "-h" {
+            print_out(usage_text())
+            return 0
+        }
+        std.sys.Stdio.eprintln("iui: unknown subcommand '${cmd}'")
+        std.sys.Stdio.eprintln(usage_text())
+        2
+    }
+}

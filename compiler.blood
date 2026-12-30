@@ -1,0 +1,248 @@
+namespace iui
+
+// Top-level scene-spec validator, dispatcher, and self-contained HTML assembler.
+
+pub struct CompileResult {
+    pub ok: bool
+    pub html: str
+    pub error: str
+    pub warnings: Vec<str>
+    pub block_count: u64
+    pub interactive: bool
+    pub remote_images: bool
+    pub csp_tier: CspTier
+}
+
+priv fn fail_result(msg: str) -> CompileResult {
+    CompileResult {
+        ok: false,
+        html: "",
+        error: msg.clone(),
+        warnings: Vec.new<str>(),
+        block_count: 0,
+        interactive: false,
+        remote_images: false,
+        csp_tier: .StrictStatic,
+    }
+}
+
+priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
+    let kind = cur_str(blk, "type", "")
+    if kind == "kpi_grid" { render_kpi_grid(blk, mut out); return true }
+    if kind == "bar_compare" { render_bar_compare(blk, mut ctx, mut out); return true }
+    if kind == "line_chart" { render_line_chart(blk, mut ctx, mut out); return true }
+    if kind == "radial_gauges" { render_radial_gauges(blk, mut ctx, mut out); return true }
+    if kind == "donut" { render_donut(blk, mut out); return true }
+    if kind == "scatter" { render_scatter(blk, mut ctx, mut out); return true }
+    if kind == "heatmap" { render_heatmap(blk, mut out); return true }
+    if kind == "storage_treemap" { render_storage_treemap(blk, mut ctx, mut out); return true }
+    if kind == "efficiency_bar" { render_efficiency_bar(blk, mut ctx, mut out); return true }
+    if kind == "topology" { render_topology(blk, mut ctx, mut out); return true }
+    if kind == "chip_floorplan" { render_chip_floorplan(blk, mut out); return true }
+    if kind == "slider_calc" { render_slider_calc(blk, mut ctx, mut out); return true }
+    if kind == "checklist" { render_checklist(blk, mut ctx, mut out); return true }
+    if kind == "kanban" { render_kanban(blk, mut out); return true }
+    if kind == "gantt" { render_gantt(blk, mut out); return true }
+    if kind == "timeline" { render_timeline(blk, mut out); return true }
+    if kind == "stepper" { render_stepper(blk, mut ctx, mut out); return true }
+    if kind == "product_compare" { render_product_compare(blk, mut ctx, mut out); return true }
+    if kind == "decision_matrix" { render_decision_matrix(blk, mut ctx, mut out); return true }
+    if kind == "directory" { render_directory(blk, mut ctx, mut out); return true }
+    if kind == "calendar" { render_calendar(blk, mut ctx, mut out); return true }
+    if kind == "quiz" { render_quiz(blk, mut ctx, mut out); return true }
+    if kind == "orbit_sim" { render_orbit_sim(blk, mut ctx, mut out); return true }
+    if kind == "editorial" { render_editorial(blk, mut ctx, mut out); return true }
+    if kind == "hud_card" { render_hud_card(blk, mut out); return true }
+    if kind == "skill_tree" { render_skill_tree(blk, mut ctx, mut out); return true }
+    if kind == "accordion" { render_accordion(blk, mut out); return true }
+    if kind == "alerts" { render_alerts(blk, mut out); return true }
+    if kind == "specimen" { render_specimen(blk, mut out); return true }
+    ctx.warnings.push("unknown block type: ${kind}")
+    false
+}
+
+priv fn validate_full_json(raw_bytes: [u8]) -> Option<str> {
+    let cur = std.json.Cursor.new(raw_bytes)
+    let ok = try {
+        cur.skip_value()?
+        cur.at_end()
+    }
+    match ok {
+        .Ok(done) => if done { .None } else { .Some("trailing tokens after JSON document") }
+        .Err(std.json.Bad { .. }) => .Some("malformed JSON input")
+    }
+}
+
+priv fn render_block_list(b_cur: std.json.Cursor, mut ctx: RenderCtx, mut body: std.bytes.Bytes, mut block_count: u64) {
+    let ba = b_cur
+    loop () {
+        if block_count >= 120 {
+            ctx.warnings.push("block cap (120) reached; remaining blocks omitted")
+            break
+        }
+        let bnxt = ba.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(blk) = bnxt else { break }
+        if render_block(blk, mut ctx, mut body) {
+            block_count += 1
+        }
+        continue()
+    }
+}
+
+priv fn render_sections(sec_cur: std.json.Cursor, mut ctx: RenderCtx, mut body: std.bytes.Bytes, mut block_count: u64) {
+    let sa = sec_cur
+    let si: u64 = 0
+    loop () {
+        if si >= 40 {
+            ctx.warnings.push("section cap (40) reached; remaining sections omitted")
+            break
+        }
+        let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(sec) = nxt else { break }
+        body.push_str("<section class=\"iui-section\">")
+        let stitle = cur_str(sec, "title", "")
+        let ssub = cur_str(sec, "subtitle", "")
+        if !stitle.is_empty() {
+            body.push_str("<div><h2 class=\"iui-h2\">${html_escape(stitle)}</h2>")
+            if !ssub.is_empty() {
+                body.push_str("<p class=\"iui-sub\" style=\"margin-top:4px\">${html_escape(ssub)}</p>")
+            }
+            body.push_str("</div>")
+        }
+        if cur_opt_field(sec, "blocks") is .Some(b_cur) {
+            render_block_list(b_cur, mut ctx, mut body, mut block_count)
+        }
+        body.push_str("</section>")
+        si += 1
+        continue()
+    }
+}
+
+priv fn pick_csp_tier(has_script: bool, has_remote: bool) -> CspTier {
+    if has_script && has_remote {
+        return .InteractiveRemoteImages
+    }
+    if has_script {
+        return .OfflineInteractive
+    }
+    if has_remote {
+        return .StaticRemoteImages
+    }
+    .StrictStatic
+}
+
+pub fn compile_json(src: str, theme_override: str) -> CompileResult {
+    let trimmed = src.trim()
+    if trimmed.is_empty() {
+        return fail_result("empty JSON input")
+    }
+    if trimmed.len() > 2097152 {
+        return fail_result("spec exceeds 2 MiB size cap")
+    }
+    let raw = std.bytes.of_str(trimmed)
+    if validate_full_json(raw) is .Some(err) {
+        return fail_result(err)
+    }
+    let root = std.json.Cursor.new(raw)
+    let root_kind = root.kind() catch { std.json.Bad { .. } => return fail_result("unreadable JSON root") }
+    if root_kind != std.json.Kind.Object {
+        return fail_result("JSON root must be an object")
+    }
+
+    let title = cur_str(root, "title", "Visual Explanation")
+    let eyebrow = cur_str(root, "eyebrow", "")
+    let subtitle = cur_str(root, "subtitle", "")
+    let footnote = cur_str(root, "footnote", "")
+    let theme = if !theme_override.is_empty() { theme_override.clone() } else { cur_str(root, "theme", "auto") }
+
+    let ctx = ctx_new()
+    let body = std.bytes.Bytes.with_capacity(8192)
+    let block_count: u64 = 0
+
+    body.push_str("<main class=\"iui-root\"><header class=\"iui-header\">")
+    if !eyebrow.is_empty() {
+        body.push_str("<div class=\"iui-eyebrow\">${html_escape(eyebrow)}</div>")
+    }
+    body.push_str("<h1 class=\"iui-h1\">${html_escape(title)}</h1>")
+    if !subtitle.is_empty() {
+        body.push_str("<p class=\"iui-sub\">${html_escape(subtitle)}</p>")
+    }
+    body.push_str("</header>")
+
+    if cur_opt_field(root, "sections") is .Some(sec_cur) {
+        render_sections(sec_cur, mut ctx, mut body, mut block_count)
+    } else if cur_opt_field(root, "blocks") is .Some(top_blocks) {
+        body.push_str("<section class=\"iui-section\">")
+        render_block_list(top_blocks, mut ctx, mut body, mut block_count)
+        body.push_str("</section>")
+    } else {
+        return fail_result("spec must contain 'sections' or 'blocks'")
+    }
+
+    if !footnote.is_empty() {
+        body.push_str("<footer class=\"iui-foot\">${html_escape(footnote)}</footer>")
+    }
+    body.push_str("</main>")
+
+    let has_script = ctx.features != 0
+    let tier = pick_csp_tier(has_script, ctx.has_remote_images)
+    let doc = std.bytes.Bytes.with_capacity(body.len() + 10240)
+    doc.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
+    doc.push_str(csp_meta(tier))
+    doc.push_str("\n<title>${html_escape(title)}</title>\n<style>\n")
+    doc.push_str(stylesheet_css(theme))
+    doc.push_str("</style>\n</head>\n<body>\n")
+    doc.push_bytes(body.view_of())
+    if has_script {
+        doc.push_str("\n")
+        doc.push_str(emit_runtime_script(ctx.features))
+    }
+    doc.push_str("\n</body>\n</html>\n")
+
+    CompileResult {
+        ok: true,
+        html: bytes_to_str(doc),
+        error: "",
+        warnings: ctx.warnings,
+        block_count: block_count,
+        interactive: has_script,
+        remote_images: ctx.has_remote_images,
+        csp_tier: tier,
+    }
+}
+
+pub fn catalog_json() -> str {
+    let b = std.bytes.Bytes.with_capacity(4096)
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.1.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
+    b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
+    b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag and slider scrubbing\"},")
+    b.push_str("{\"type\":\"radial_gauges\",\"use\":\"Host/system telemetry monitor with tabs, status badge, round-cap ring gauges, and storage bar\"},")
+    b.push_str("{\"type\":\"donut\",\"use\":\"Segmented SVG donut distribution chart with 3-column vertical-bar legend\"},")
+    b.push_str("{\"type\":\"scatter\",\"use\":\"Multi-series X/Y scatter plot with interactive crosshair tooltip\"},")
+    b.push_str("{\"type\":\"heatmap\",\"use\":\"Row-by-column intensity matrix\"},")
+    b.push_str("{\"type\":\"storage_treemap\",\"use\":\"Multi-segment capacity bar plus algorithmic area-proportional squarified treemap\"},")
+    b.push_str("{\"type\":\"efficiency_bar\",\"use\":\"Retained vs. recovered full-width efficiency bar with takeaway\"},")
+    b.push_str("{\"type\":\"topology\",\"use\":\"Dot-grid architecture diagram with multi-layer tinted nodes, orthogonal connectors, and optional recovery split\"},")
+    b.push_str("{\"type\":\"chip_floorplan\",\"use\":\"Conceptual SoC / subsystem block floorplan\"},")
+    b.push_str("{\"type\":\"slider_calc\",\"use\":\"Interactive slider calculators & simulators: preset=compound|projectile|transfer|color_studio\"},")
+    b.push_str("{\"type\":\"checklist\",\"use\":\"Interactive milestone checklist with live strikethrough progress bar\"},")
+    b.push_str("{\"type\":\"kanban\",\"use\":\"Horizontal-scroll Kanban columns with inverted ticket surfaces\"},")
+    b.push_str("{\"type\":\"gantt\",\"use\":\"Multi-week delivery schedule chart with dashed current marker\"},")
+    b.push_str("{\"type\":\"timeline\",\"use\":\"Vertical status timeline with timestamps\"},")
+    b.push_str("{\"type\":\"stepper\",\"use\":\"Stepped visual learning widget: mode=lunar|steps\"},")
+    b.push_str("{\"type\":\"product_compare\",\"use\":\"Side-by-side product hero cards with mobile-safe responsive spec rows\"},")
+    b.push_str("{\"type\":\"decision_matrix\",\"use\":\"Weighted priority tabs dynamically re-ranking scored options\"},")
+    b.push_str("{\"type\":\"directory\",\"use\":\"Live search and category-filtered directory with empty-state reset\"},")
+    b.push_str("{\"type\":\"calendar\",\"use\":\"Interactive month calendar with event dots and selected-day details\"},")
+    b.push_str("{\"type\":\"quiz\",\"use\":\"Interactive multiple-choice knowledge check with explanation\"},")
+    b.push_str("{\"type\":\"orbit_sim\",\"use\":\"Animated orbital motion SVG with play/pause and speed slider\"},")
+    b.push_str("{\"type\":\"editorial\",\"use\":\"1+2 bento mosaic, split image+spec feature cards, and horizontal swipe gallery\"},")
+    b.push_str("{\"type\":\"hud_card\",\"use\":\"Themed profile/character HUD with XP bar, 3-up stats, and 4-slot equipment grid\"},")
+    b.push_str("{\"type\":\"skill_tree\",\"use\":\"Interactive dependency-gated SVG skill tree\"},")
+    b.push_str("{\"type\":\"accordion\",\"use\":\"Collapsible technical documentation sections\"},")
+    b.push_str("{\"type\":\"alerts\",\"use\":\"Semantic success/warning/error/info cards plus optional empty state\"},")
+    b.push_str("{\"type\":\"specimen\",\"use\":\"Typography scale, code block, and semantic color palette specimen\"}")
+    b.push_str("]}")
+    bytes_to_str(b)
+}

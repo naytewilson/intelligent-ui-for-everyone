@@ -1,0 +1,637 @@
+namespace iui
+
+// Architecture diagrams, calculators/simulators, project trackers, and steppers.
+
+priv fn render_topo_card(n: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let title = html_escape(cur_str(n, "title", ""))
+    let sub = cur_str(n, "subtitle", "")
+    let val = cur_str(n, "value", "")
+    let delta = cur_str(n, "delta", "")
+    let icon = cur_str(n, "icon", "")
+    let accent = cur_str(n, "color", "")
+    let active = cur_bool(n, "active", false)
+    let style = if !accent.is_empty() {
+        let col = sanitize_color(accent, "#588bd9")
+        "border-color:color-mix(in srgb,${col} 55%,var(--iui-line));background:color-mix(in srgb,${col} 12%,var(--iui-card))"
+    } else {
+        ""
+    }
+    out.push_str("<div class=\"iui-topo-node\" style=\"${style}\">")
+    if active {
+        out.push_str("<span style=\"width:7px;height:7px;border-radius:999px;background:var(--iui-green);display:inline-block\"></span>")
+    }
+    if !icon.is_empty() {
+        out.push_str("<div style=\"width:32px;height:32px;color:var(--iui-ink)\">${render_icon(icon, "iui-svg")}</div>")
+    }
+    out.push_str("<div style=\"font-weight:600;font-size:14px\">${title}</div>")
+    if !sub.is_empty() {
+        out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
+    }
+    if !val.is_empty() {
+        out.push_str("<div style=\"font-weight:700;font-size:18px;margin-top:2px\">${html_escape(val)}</div>")
+    }
+    if !delta.is_empty() {
+        out.push_str("<div class=\"iui-xs iui-pos\">${html_escape(delta)}</div>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn push_connector_svg(n_children: u64, merge: bool, mut out: std.bytes.Bytes) {
+    if n_children <= 1 {
+        out.push_str("<svg style=\"width:100%;height:24px;display:block\" viewBox=\"0 0 400 24\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path d=\"M200 0V24\" fill=\"none\" stroke=\"var(--iui-line)\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/></svg>")
+        return
+    }
+    let left_x: f64 = 400.0 / (2.0 * n_children.to_f64())
+    let right_x: f64 = 400.0 - left_x
+    out.push_str("<svg style=\"width:100%;height:32px;display:block\" viewBox=\"0 0 400 32\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path d=\"")
+    if merge {
+        out.push_str("M${fmt_f1(left_x)} 16H${fmt_f1(right_x)} M200 16V32")
+        for i in 0..n_children {
+            let cx = left_x + i.to_f64() * (400.0 / n_children.to_f64())
+            out.push_str(" M${fmt_f1(cx)} 0V16")
+        }
+    } else {
+        out.push_str("M200 0V16 M${fmt_f1(left_x)} 16H${fmt_f1(right_x)}")
+        for i in 0..n_children {
+            let cx = left_x + i.to_f64() * (400.0 / n_children.to_f64())
+            out.push_str(" M${fmt_f1(cx)} 16V32")
+        }
+    }
+    out.push_str("\" fill=\"none\" stroke=\"var(--iui-line)\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/></svg>")
+}
+
+priv fn render_topo_split(split_cur: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_THEME_SYNC)
+    let label = html_escape(cur_str(split_cur, "label", "Contribution"))
+    let unit = html_escape(cur_str(split_cur, "unit", ""))
+    let .Some(items_cur) = cur_opt_field(split_cur, "items") else { return }
+    let names = Vec.new<str>()
+    let vals = Vec.new<f64>()
+    let cols = Vec.new<str>()
+    let total: f64 = 0.0
+    let arr = items_cur
+    let idx: u64 = 0
+    loop () {
+        if idx >= 6 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let v = std.f64.max(0.0, cur_f64(it, "value", 0.0))
+        names.push(cur_str(it, "label", "Part ${idx + 1}"))
+        vals.push(v)
+        cols.push(sanitize_color(cur_str(it, "color", ""), palette_hex(idx)))
+        total += v
+        idx += 1
+        continue()
+    }
+    if total <= 0.0 { return }
+    out.push_str("<div class=\"iui-rule iui-stack-sm\"><div class=\"iui-sub\">${label}</div><div class=\"iui-segbar\">")
+    for i in 0..vals.len() {
+        let pct = (vals[i] / total) * 100.0
+        let ink = pick_ink(cols[i])
+        out.push_str("<div class=\"iui-seg\" data-iui-auto-ink style=\"width:${fmt_f2(pct)}%;background:${cols[i]};color:${ink}\">${fmt_f1(pct)}%</div>")
+    }
+    out.push_str("</div><div class=\"iui-pair\">")
+    for i in 0..vals.len() {
+        out.push_str("<div><div class=\"iui-xs\"><i class=\"iui-dot\" style=\"background:${cols[i]}\"></i>${html_escape(names[i])}</div><div style=\"font-weight:700;font-size:16px;margin-top:2px\">${fmt_f2(vals[i])} ${unit}</div></div>")
+    }
+    out.push_str("</div></div>")
+}
+
+priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, mut out: std.bytes.Bytes) -> u64 {
+    let nodes = Vec.new<std.json.Cursor>()
+    let na = layer
+    let ni: u64 = 0
+    loop () {
+        if ni >= 4 { break }
+        let nn = na.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(nd) = nn else { break }
+        nodes.push(nd)
+        ni += 1
+        continue()
+    }
+    let cur_n = nodes.len()
+    if cur_n == 0 {
+        return prev_n
+    }
+    if li > 0 {
+        if prev_n == 1 && cur_n > 1 {
+            push_connector_svg(cur_n, false, mut out)
+        } else if prev_n > 1 && cur_n == 1 {
+            push_connector_svg(prev_n, true, mut out)
+        } else {
+            push_connector_svg(1, false, mut out)
+        }
+    }
+    if cur_n == 1 {
+        out.push_str("<div style=\"max-width:240px;margin:0 auto\">")
+        render_topo_card(nodes[0], mut out)
+        out.push_str("</div>")
+    } else {
+        let gcls = if cur_n == 2 { "iui-pair" } else { "iui-trio" }
+        out.push_str("<div class=\"${gcls}\">")
+        for k in 0..cur_n {
+            render_topo_card(nodes[k], mut out)
+        }
+        out.push_str("</div>")
+    }
+    cur_n
+}
+
+pub fn render_topology(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let title = cur_str(c, "title", "")
+    let sub = cur_str(c, "subtitle", "")
+    let dotgrid = cur_bool(c, "dot_grid", true)
+    let foot_left = cur_str(c, "footer_left", "")
+    let foot_right = cur_str(c, "footer_right", "")
+    let cls = if dotgrid { "iui-surface iui-stack iui-dotgrid" } else { "iui-surface iui-stack" }
+    out.push_str("<article class=\"${cls}\">")
+    if !title.is_empty() {
+        out.push_str("<div><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+        if !sub.is_empty() { out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>") }
+        out.push_str("</div>")
+    }
+    out.push_str("<div>")
+    if cur_opt_field(c, "layers") is .Some(l_cur) {
+        let la = l_cur
+        let prev_n: u64 = 0
+        let li: u64 = 0
+        loop () {
+            if li >= 8 { break }
+            let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(layer) = nxt else { break }
+            prev_n = render_topo_layer(layer, li, prev_n, mut out)
+            li += 1
+            continue()
+        }
+    }
+    out.push_str("</div>")
+    if cur_opt_field(c, "split") is .Some(sp) {
+        render_topo_split(sp, mut ctx, mut out)
+    }
+    if !foot_left.is_empty() || !foot_right.is_empty() {
+        out.push_str("<div class=\"iui-between iui-xs\"><span><i class=\"iui-dot\" style=\"background:var(--iui-green)\"></i>${html_escape(foot_left)}</span><span>${html_escape(foot_right)}</span></div>")
+    }
+    out.push_str("</article>")
+}
+
+pub fn render_chip_floorplan(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let title = html_escape(cur_str(c, "title", "System-on-Chip"))
+    let note = html_escape(cur_str(c, "note", "Conceptual functional block layout"))
+    let footer = html_escape(cur_str(c, "footer", "Unified memory fabric"))
+    let blocks = Vec.new<(str, u64, str)>()
+    if cur_opt_field(c, "blocks") is .Some(b_cur) {
+        let ba = b_cur
+        let bi: u64 = 0
+        loop () {
+            if bi >= 6 { break }
+            let nxt = ba.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(bk) = nxt else { break }
+            blocks.push((
+                cur_str(bk, "name", "Block ${bi + 1}"),
+                std.num.min(cur_u64(bk, "cores", 6), 8),
+                sanitize_color(cur_str(bk, "color", ""), palette_hex(bi)),
+            ))
+            bi += 1
+            continue()
+        }
+    }
+    if blocks.len() == 0 { return }
+    let rows = (blocks.len() + 1) / 2
+    let svg_h = rows.to_f64() * 88.0 + 58.0
+    out.push_str("<article class=\"iui-surface iui-stack-sm\"><h3 class=\"iui-h3\">${title}</h3><svg class=\"iui-svg\" viewBox=\"0 0 340 ${fmt_f1(svg_h)}\" role=\"img\" aria-label=\"${title}\">")
+    for i in 0..blocks.len() {
+        let (name, cores, col) = blocks[i]
+        let bx: f64 = if i % 2 == 0 { 4.0 } else { 175.0 }
+        let by: f64 = (i / 2).to_f64() * 88.0
+        out.push_str("<rect x=\"${fmt_f1(bx)}\" y=\"${fmt_f1(by)}\" width=\"161\" height=\"78\" rx=\"10\" fill=\"var(--iui-soft)\" stroke=\"var(--iui-line)\"/>")
+        out.push_str("<text x=\"${fmt_f1(bx + 80.5)}\" y=\"${fmt_f1(by + 22.0)}\" text-anchor=\"middle\" style=\"fill:var(--iui-ink);font-weight:600\">${html_escape(name)}</text>")
+        if cores > 0 {
+            let cw = (138.0 - (cores - 1).to_f64() * 4.0) / cores.to_f64()
+            for j in 0..cores {
+                let cx = bx + 11.5 + j.to_f64() * (cw + 4.0)
+                out.push_str("<rect x=\"${fmt_f1(cx)}\" y=\"${fmt_f1(by + 36.0)}\" width=\"${fmt_f1(cw)}\" height=\"28\" rx=\"4\" fill=\"${col}\"/>")
+            }
+        }
+    }
+    let fy = rows.to_f64() * 88.0
+    out.push_str("<rect x=\"4\" y=\"${fmt_f1(fy)}\" width=\"332\" height=\"48\" rx=\"10\" fill=\"var(--iui-soft)\" stroke=\"var(--iui-line)\"/><text x=\"170\" y=\"${fmt_f1(fy + 28.0)}\" text-anchor=\"middle\" style=\"fill:var(--iui-ink);font-weight:600\">${footer}</text></svg><div class=\"iui-xs\">${note}</div></article>")
+}
+
+priv fn render_calc_compound(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_CALC_COMPOUND)
+    let base = cur_f64(c, "start", 10000.0)
+    let monthly = cur_f64(c, "monthly", 250.0)
+    let years = std.num.clamp(cur_u64(c, "years", 20), 1, 50)
+    let rate = cur_f64(c, "rate", 7.0)
+    let total = base
+    let paid = base
+    let months = years * 12
+    let totals = Vec.new<f64>()
+    let paids = Vec.new<f64>()
+    totals.push(base)
+    paids.push(base)
+    for m in 1..=months {
+        let _ = m
+        total = total * (1.0 + rate / 1200.0) + monthly
+        paid += monthly
+        totals.push(total)
+        paids.push(paid)
+    }
+    let mx = std.f64.max(1.0, total)
+    let pts_t = std.bytes.Bytes.with_capacity(512)
+    let pts_p = std.bytes.Bytes.with_capacity(512)
+    let step = std.num.max(1, months / 48)
+    let i: u64 = 0
+    loop () {
+        if i > months { break }
+        if i > 0 {
+            pts_t.push_byte(32)
+            pts_p.push_byte(32)
+        }
+        let x = 14.0 + 312.0 * i.to_f64() / months.to_f64()
+        pts_t.push_str("${fmt_f1(x)},${fmt_f1(132.0 - 118.0 * totals[i] / mx)}")
+        pts_p.push_str("${fmt_f1(x)},${fmt_f1(132.0 - 118.0 * paids[i] / mx)}")
+        if i == months { break }
+        i = std.num.min(months, i + step)
+        continue()
+    }
+    let tp = bytes_to_str(pts_t)
+    let pp = bytes_to_str(pts_p)
+
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-calc=\"compound\">")
+    out.push_str("<div><div class=\"iui-sub\">Projected portfolio value</div><b class=\"iui-num iui-pos\" data-hero>$$${fmt_int_commas(std.f64.round(total).to_i64())}</b></div>")
+    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 340 152\" role=\"img\" aria-label=\"Compound growth projection\">")
+    for g in 0..4 {
+        let gy = 132.0 - (g.to_f64() / 3.0) * 118.0
+        out.push_str("<line x1=\"14\" y1=\"${fmt_f1(gy)}\" x2=\"326\" y2=\"${fmt_f1(gy)}\" stroke=\"var(--iui-line)\" stroke-dasharray=\"2 4\"/>")
+    }
+    out.push_str("<polygon data-path-area points=\"14,132 ${tp} 326,132\" fill=\"var(--iui-green)\" opacity=\"0.14\"/>")
+    out.push_str("<polyline data-path-paid points=\"${pp}\" fill=\"none\" stroke=\"var(--iui-dim)\" stroke-width=\"2\" stroke-dasharray=\"4 4\"/>")
+    out.push_str("<polyline data-path-total points=\"${tp}\" fill=\"none\" stroke=\"var(--iui-green)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"/>")
+    out.push_str("<text x=\"14\" y=\"148\">0y</text><text x=\"326\" y=\"148\" text-anchor=\"end\" data-yr-end>${years}y</text></svg>")
+    out.push_str("<div class=\"iui-pair\"><div><div class=\"iui-xs\">Total contributions</div><b style=\"font-size:18px\" data-contrib>$$${fmt_int_commas(std.f64.round(paid).to_i64())}</b></div><div><div class=\"iui-xs\">Estimated growth</div><b class=\"iui-pos\" style=\"font-size:18px\" data-growth>$$${fmt_int_commas(std.f64.round(total - paid).to_i64())}</b></div></div>")
+    out.push_str("<div class=\"iui-rule iui-stack-sm iui-js-only\">")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Starting balance</span><b data-sval>$$${fmt_int_commas(std.f64.round(base).to_i64())}</b></div><input class=\"iui-range\" name=\"iui_start\" type=\"range\" min=\"0\" max=\"50000\" step=\"1000\" value=\"${fmt_fixed(base, 0)}\" aria-label=\"Starting balance\"></div>")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Monthly contribution</span><b data-sval>$$${fmt_int_commas(std.f64.round(monthly).to_i64())}</b></div><input class=\"iui-range\" name=\"iui_monthly\" type=\"range\" min=\"0\" max=\"2000\" step=\"50\" value=\"${fmt_fixed(monthly, 0)}\" aria-label=\"Monthly contribution\"></div>")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Investment period</span><b data-sval>${years} years</b></div><input class=\"iui-range\" name=\"iui_years\" type=\"range\" min=\"1\" max=\"40\" step=\"1\" value=\"${years}\" aria-label=\"Investment period\"></div>")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Annual return</span><b data-sval>${fmt_clean(rate)}%</b></div><input class=\"iui-range\" name=\"iui_rate\" type=\"range\" min=\"0\" max=\"12\" step=\"0.5\" value=\"${fmt_clean(rate)}\" aria-label=\"Annual return\"></div>")
+    out.push_str("<div><button type=\"button\" class=\"iui-btn\" data-reset>Reset assumptions</button></div>")
+    out.push_str("</div><div class=\"iui-xs\">Hypothetical constant monthly compounding. Excludes taxes, inflation, and fees.</div></article>")
+}
+
+priv fn render_calc_projectile(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_CALC_PROJECTILE)
+    let angle = cur_f64(c, "angle", 45.0)
+    let speed = cur_f64(c, "speed", 30.0)
+    let g: f64 = 9.81
+    let rad = angle * std.f64.PI / 180.0
+    let t = 2.0 * speed * std.f64.sin(rad) / g
+    let d = t * speed * std.f64.cos(rad)
+    let h = g * t * t / 8.0
+    let sc = std.f64.min(300.0 / std.f64.max(0.1, d), 125.0 / std.f64.max(0.1, h))
+    let pts = std.bytes.Bytes.with_capacity(512)
+    for i in 0..=40 {
+        if i > 0 { pts.push_byte(32) }
+        let u = i.to_f64() / 40.0
+        pts.push_str("${fmt_f1(18.0 + sc * d * u)},${fmt_f1(146.0 - sc * 4.0 * h * u * (1.0 - u))}")
+    }
+    let vx = 18.0 + 44.0 * std.f64.cos(rad)
+    let vy = 146.0 - 44.0 * std.f64.sin(rad)
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-calc=\"projectile\">")
+    out.push_str("<h3 class=\"iui-h3\">${html_escape(cur_str(c, "title", "Projectile trajectory"))}</h3>")
+    out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Gravity preset\"><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"iui-tab\" data-g=\"9.81\">Earth</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\" data-g=\"1.62\">Moon</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\" data-g=\"3.71\">Mars</button></div>")
+    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 340 166\" role=\"img\" aria-label=\"Projectile trajectory\">")
+    out.push_str("<text x=\"18\" y=\"13\">Height (m) · auto-scaled</text>")
+    for gx in 0..5 {
+        let x = 18.0 + gx.to_f64() * 75.0
+        out.push_str("<line x1=\"${fmt_f1(x)}\" y1=\"20\" x2=\"${fmt_f1(x)}\" y2=\"146\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.55\"/>")
+    }
+    for gy in 0..4 {
+        let y = 20.0 + gy.to_f64() * 42.0
+        out.push_str("<line x1=\"18\" y1=\"${fmt_f1(y)}\" x2=\"318\" y2=\"${fmt_f1(y)}\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.55\"/>")
+    }
+    out.push_str("<polyline data-curve points=\"${bytes_to_str(pts)}\" fill=\"none\" stroke=\"var(--iui-blue)\" stroke-width=\"2.5\" stroke-linejoin=\"round\"/>")
+    out.push_str("<line data-vec x1=\"18\" y1=\"146\" x2=\"${fmt_f1(vx)}\" y2=\"${fmt_f1(vy)}\" stroke=\"var(--iui-green)\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>")
+    out.push_str("<circle cx=\"18\" cy=\"146\" r=\"4\" fill=\"var(--iui-green)\"/>")
+    out.push_str("<text data-albl x=\"38\" y=\"138\" style=\"fill:var(--iui-green)\">${fmt_fixed(angle, 0)}°</text>")
+    out.push_str("<text x=\"170\" y=\"162\" text-anchor=\"middle\">Horizontal distance (m)</text></svg>")
+    out.push_str("<div class=\"iui-trio\"><div><div class=\"iui-xs\">Range</div><b style=\"font-size:18px\" data-range>${fmt_f1(d)} m</b></div><div><div class=\"iui-xs\">Peak</div><b style=\"font-size:18px\" data-peak>${fmt_f1(h)} m</b></div><div><div class=\"iui-xs\">Flight</div><b style=\"font-size:18px\" data-flight>${fmt_f1(t)} s</b></div></div>")
+    out.push_str("<div class=\"iui-rule iui-stack-sm iui-js-only\"><div><div class=\"iui-between\"><span class=\"iui-sub\">Launch angle</span><b data-sval>${fmt_fixed(angle, 0)}°</b></div><input class=\"iui-range\" name=\"iui_angle\" type=\"range\" min=\"5\" max=\"85\" step=\"1\" value=\"${fmt_fixed(angle, 0)}\" aria-label=\"Launch angle\"></div><div><div class=\"iui-between\"><span class=\"iui-sub\">Initial velocity</span><b data-sval>${fmt_fixed(speed, 0)} m/s</b></div><input class=\"iui-range\" name=\"iui_speed\" type=\"range\" min=\"5\" max=\"80\" step=\"1\" value=\"${fmt_fixed(speed, 0)}\" aria-label=\"Initial velocity\"></div></div><div class=\"iui-xs\">Idealized motion without air resistance.</div></article>")
+}
+
+priv fn render_calc_transfer(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_CALC_TRANSFER)
+    let gb = cur_f64(c, "gb", 20.0)
+    let eff = cur_f64(c, "efficiency", 90.0)
+    let t1 = gb * 800.0 / (1.0 * eff)
+    let t25 = gb * 800.0 / (2.5 * eff)
+    let t10 = gb * 800.0 / (10.0 * eff)
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-calc=\"transfer\">")
+    out.push_str("<div><div class=\"iui-sub\">Transfer duration</div><b class=\"iui-num iui-pos\" data-hero>${fmt_f1(t25)} s</b><div class=\"iui-xs\" data-rate>${fmt_f1(2.5 * eff * 1.25)} MB/s effective</div></div>")
+    out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Link speed\"><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\">1 GbE</button><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"iui-tab\">2.5 GbE</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\">10 GbE</button></div>")
+    out.push_str("<div class=\"iui-stack-sm\">")
+    out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">1 GbE</span><b data-lval>${fmt_f1(t1)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill iui-before\" data-lfill style=\"width:100%\"></div></div></div>")
+    out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">2.5 GbE</span><b data-lval>${fmt_f1(t25)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill\" data-lfill style=\"width:40%;background:var(--iui-green)\"></div></div></div>")
+    out.push_str("<div data-link-row><div class=\"iui-between\"><span class=\"iui-sub\">10 GbE</span><b data-lval>${fmt_f1(t10)} s</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill iui-before\" data-lfill style=\"width:10%\"></div></div></div>")
+    out.push_str("</div><div class=\"iui-rule iui-stack-sm iui-js-only\"><div><div class=\"iui-between\"><span class=\"iui-sub\">File size</span><b data-sval>${fmt_fixed(gb, 0)} GB</b></div><input class=\"iui-range\" name=\"iui_gb\" type=\"range\" min=\"1\" max=\"200\" step=\"1\" value=\"${fmt_fixed(gb, 0)}\" aria-label=\"File size\"></div><div><div class=\"iui-between\"><span class=\"iui-sub\">Link efficiency</span><b data-sval>${fmt_fixed(eff, 0)}%</b></div><input class=\"iui-range\" name=\"iui_eff\" type=\"range\" min=\"30\" max=\"100\" step=\"1\" value=\"${fmt_fixed(eff, 0)}\" aria-label=\"Link efficiency\"></div></div></article>")
+}
+
+priv fn render_calc_color(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_CALC_COLOR)
+    let h = cur_u64(c, "hue", 215) % 360
+    let s = std.num.min(cur_u64(c, "saturation", 65), 100)
+    let l = std.num.min(cur_u64(c, "lightness", 50), 100)
+    let ink = if l > 62 { "#09090b" } else { "#ffffff" }
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-calc=\"color_studio\">")
+    out.push_str("<div data-swatch style=\"background:hsl(${h}, ${s}%, ${l}%);color:${ink};border-radius:16px;padding:30px 16px;text-align:center\"><div style=\"font-size:32px;font-weight:700\">Aa</div><div style=\"font-size:13px;opacity:.9;margin-top:4px\">Dynamic accent color</div></div>")
+    out.push_str("<div style=\"display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;text-align:center\">")
+    for i in 0..5 {
+        let delta: i64 = 18 * (2 - i.to_i64())
+        let lv = std.num.clamp(l.to_i64() + delta, 6, 94)
+        out.push_str("<div><div data-ramp style=\"aspect-ratio:1;border-radius:10px;background:hsl(${h}, ${s}%, ${lv}%)\"></div><div class=\"iui-xs\" style=\"margin-top:5px\">${(i + 1) * 100}</div></div>")
+    }
+    out.push_str("</div><div class=\"iui-stack-sm iui-js-only\">")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Hue</span><b data-sval>${h}°</b></div><input class=\"iui-range\" name=\"iui_hue\" type=\"range\" min=\"0\" max=\"359\" value=\"${h}\" aria-label=\"Hue\"></div>")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Saturation</span><b data-sval>${s}%</b></div><input class=\"iui-range\" name=\"iui_sat\" type=\"range\" min=\"0\" max=\"100\" value=\"${s}\" aria-label=\"Saturation\"></div>")
+    out.push_str("<div><div class=\"iui-between\"><span class=\"iui-sub\">Lightness</span><b data-sval>${l}%</b></div><input class=\"iui-range\" name=\"iui_lit\" type=\"range\" min=\"0\" max=\"100\" value=\"${l}\" aria-label=\"Lightness\"></div>")
+    out.push_str("</div><div class=\"iui-between\"><code style=\"font-size:13px;color:var(--iui-dim)\">hsl(${h}, ${s}%, ${l}%)</code><button type=\"button\" class=\"iui-btn iui-js-only\" data-copy>${render_icon("copy", "iui-icon")}Copy</button></div></article>")
+}
+
+pub fn render_slider_calc(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let preset = cur_str(c, "preset", "compound")
+    if preset == "projectile" {
+        render_calc_projectile(c, mut ctx, mut out)
+    } else if preset == "transfer" {
+        render_calc_transfer(c, mut ctx, mut out)
+    } else if preset == "color_studio" {
+        render_calc_color(c, mut ctx, mut out)
+    } else {
+        render_calc_compound(c, mut ctx, mut out)
+    }
+}
+
+pub fn render_checklist(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_CHECKLIST)
+    let title = html_escape(cur_str(c, "title", "Milestones"))
+    let subtitle = html_escape(cur_str(c, "subtitle", "Milestone completion"))
+    let titles = Vec.new<str>()
+    let cats = Vec.new<str>()
+    let dones = Vec.new<bool>()
+    let done_cnt: u64 = 0
+    if cur_opt_field(c, "items") is .Some(it_cur) {
+        let arr = it_cur
+        let i: u64 = 0
+        loop () {
+            if i >= 32 { break }
+            let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(it) = nxt else { break }
+            let d = cur_bool(it, "done", false)
+            if d { done_cnt += 1 }
+            titles.push(cur_str(it, "title", "Task ${i + 1}"))
+            cats.push(cur_str(it, "category", ""))
+            dones.push(d)
+            i += 1
+            continue()
+        }
+    }
+    let total = titles.len()
+    let pct: f64 = if total > 0 { done_cnt.to_f64() / total.to_f64() * 100.0 } else { 0.0 }
+    let rem = total - done_cnt
+
+    out.push_str("<article class=\"iui-surface iui-stack-sm\" data-iui-checklist>")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3>${render_icon("folder", "iui-icon")}</div>")
+    out.push_str("<div class=\"iui-between\"><span class=\"iui-sub\">${subtitle}</span><b data-count>${done_cnt}/${total}</b></div>")
+    out.push_str("<div class=\"iui-track-sm\"><div class=\"iui-fill\" data-fill style=\"width:${fmt_f1(pct)}%;background:var(--iui-green)\"></div></div>")
+    out.push_str("<div style=\"margin-top:4px\">")
+    for i in 0..total {
+        let ds = if dones[i] { "true" } else { "false" }
+        let mark = if dones[i] { "✓" } else { "" }
+        out.push_str("<div class=\"iui-check-item\" role=\"checkbox\" tabindex=\"0\" aria-checked=\"${ds}\" data-done=\"${ds}\"><span class=\"iui-check-box\">${mark}</span><div><div class=\"iui-check-title\" style=\"font-weight:500\">${html_escape(titles[i])}</div>")
+        if !cats[i].is_empty() {
+            out.push_str("<div class=\"iui-xs\">${html_escape(cats[i])}</div>")
+        }
+        out.push_str("</div></div>")
+    }
+    let rem_txt = if rem == 0 {
+        "All milestones completed"
+    } else if rem == 1 {
+        "1 milestone remaining"
+    } else {
+        "${rem} milestones remaining"
+    }
+    out.push_str("</div><div class=\"iui-xs\" data-rem>${rem_txt}</div></article>")
+}
+
+pub fn render_kanban(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(cols_cur) = cur_opt_field(c, "columns") else { return }
+    out.push_str("<div class=\"iui-board\" tabindex=\"0\" aria-label=\"Kanban board\">")
+    let arr = cols_cur
+    let ci: u64 = 0
+    loop () {
+        if ci >= 8 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(col) = nxt else { break }
+        let name = html_escape(cur_str(col, "name", "Column"))
+        let color = sanitize_color(cur_str(col, "color", ""), palette_hex(ci))
+        let ink = pick_ink(color)
+        let cards = Vec.new<(str, str, str)>()
+        if cur_opt_field(col, "cards") is .Some(cc) {
+            let ca = cc
+            let ki: u64 = 0
+            loop () {
+                if ki >= 16 { break }
+                let cn = ca.next_elem() catch { std.json.Bad { .. } => break }
+                let .Some(card) = cn else { break }
+                cards.push((
+                    cur_str(card, "id", ""),
+                    cur_str(card, "title", ""),
+                    cur_str(card, "assignee", "A"),
+                ))
+                ki += 1
+                continue()
+            }
+        }
+        out.push_str("<div class=\"iui-lane\"><div class=\"iui-between\"><span><i class=\"iui-dot\" style=\"background:${color}\"></i><b>${name}</b></span><span class=\"iui-xs\">${cards.len()}</span></div>")
+        for k in 0..cards.len() {
+            let (cid, ctitle, owner) = cards[k]
+            out.push_str("<div class=\"iui-ticket\"><span class=\"iui-xs\">${html_escape(cid)}</span><div style=\"font-weight:500\">${html_escape(ctitle)}</div><div class=\"iui-between\">${render_icon("branch", "iui-icon")}<span class=\"iui-avatar\" style=\"background:${color};color:${ink}\">${html_escape(owner)}</span></div></div>")
+        }
+        out.push_str("</div>")
+        ci += 1
+        continue()
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_gantt(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let cols = cur_str_vec(c, "columns")
+    let n_cols = if cols.len() > 0 { cols.len() } else { 7 }
+    let cur_marker = cur_opt_f64(c, "current")
+    let caption = cur_str(c, "caption", "")
+    let names = Vec.new<str>()
+    let starts = Vec.new<f64>()
+    let spans = Vec.new<f64>()
+    let tcols = Vec.new<str>()
+    if cur_opt_field(c, "tasks") is .Some(t_cur) {
+        let ta = t_cur
+        let ti: u64 = 0
+        loop () {
+            if ti >= 16 { break }
+            let nxt = ta.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(tk) = nxt else { break }
+            names.push(cur_str(tk, "name", "Phase ${ti + 1}"))
+            starts.push(cur_f64(tk, "start", 0.0))
+            spans.push(std.f64.max(0.25, cur_f64(tk, "span", 1.0)))
+            tcols.push(sanitize_color(cur_str(tk, "color", ""), palette_hex(ti)))
+            ti += 1
+            continue()
+        }
+    }
+    if names.len() == 0 { return }
+    let x0: f64 = 104.0
+    let xw: f64 = 228.0
+    let cw = xw / n_cols.to_f64()
+    let svg_h = 26.0 + names.len().to_f64() * 26.0
+    out.push_str("<article class=\"iui-surface iui-stack-sm\"><svg class=\"iui-svg\" viewBox=\"0 0 340 ${fmt_f1(svg_h)}\" role=\"img\" aria-label=\"Schedule Gantt chart\">")
+    for j in 0..n_cols {
+        let gx = x0 + j.to_f64() * cw
+        let lb = if j < cols.len() { html_escape(cols[j]) } else { "W${j + 1}" }
+        out.push_str("<line x1=\"${fmt_f1(gx)}\" y1=\"18\" x2=\"${fmt_f1(gx)}\" y2=\"${fmt_f1(svg_h - 4.0)}\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.5\"/>")
+        out.push_str("<text x=\"${fmt_f1(gx + cw / 2.0)}\" y=\"12\" text-anchor=\"middle\">${lb}</text>")
+    }
+    for i in 0..names.len() {
+        let y = 24.0 + i.to_f64() * 26.0
+        let bx = x0 + starts[i] * cw
+        let bw = std.f64.max(10.0, spans[i] * cw - 3.0)
+        out.push_str("<text x=\"4\" y=\"${fmt_f1(y + 12.0)}\" style=\"fill:var(--iui-ink)\">${html_escape(names[i])}</text>")
+        out.push_str("<rect x=\"${fmt_f1(bx)}\" y=\"${fmt_f1(y)}\" width=\"${fmt_f1(bw)}\" height=\"16\" rx=\"5\" fill=\"${tcols[i]}\"/>")
+    }
+    if cur_marker is .Some(cm) {
+        let mx = x0 + cm * cw
+        out.push_str("<line x1=\"${fmt_f1(mx)}\" y1=\"18\" x2=\"${fmt_f1(mx)}\" y2=\"${fmt_f1(svg_h - 4.0)}\" stroke=\"var(--iui-amber)\" stroke-width=\"1.5\" stroke-dasharray=\"3 3\"/>")
+    }
+    out.push_str("</svg>")
+    if !caption.is_empty() {
+        out.push_str("<div class=\"iui-xs\">${html_escape(caption)}</div>")
+    }
+    out.push_str("</article>")
+}
+
+pub fn render_timeline(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(it_cur) = cur_opt_field(c, "items") else { return }
+    out.push_str("<article class=\"iui-surface\">")
+    let arr = it_cur
+    let i: u64 = 0
+    loop () {
+        if i >= 20 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let st = cur_str(it, "status", "pending")
+        let title = html_escape(cur_str(it, "title", ""))
+        let time_s = html_escape(cur_str(it, "time", ""))
+        let detail = html_escape(cur_str(it, "detail", ""))
+        let sym = if st == "done" {
+            "<span class=\"iui-pos\">✓</span>"
+        } else if st == "active" {
+            "<span style=\"color:var(--iui-blue)\">◐</span>"
+        } else {
+            "<span class=\"iui-dim\">○</span>"
+        }
+        out.push_str("<div class=\"iui-timeline-item\"><div class=\"iui-between\"><span>${sym} <b>${title}</b></span><span class=\"iui-xs\">${time_s}</span></div><div class=\"iui-xs\">${detail}</div></div>")
+        i += 1
+        continue()
+    }
+    out.push_str("</article>")
+}
+
+priv fn render_lunar_stepper(title: str, mut out: std.bytes.Bytes) {
+    let names = ["New moon", "Waxing crescent", "First quarter", "Waxing gibbous", "Full moon", "Waning gibbous", "Last quarter", "Waning crescent"]
+    let descs = [
+        "The illuminated side faces away from Earth.",
+        "A thin sunlit sliver appears on the right limb.",
+        "Half of the near face is illuminated as the moon reaches 90°.",
+        "More than half the disk glows bright as it nears opposition.",
+        "Earth sits between the Sun and Moon; the full face is lit.",
+        "Illumination begins receding from the right edge.",
+        "Half of the near face remains lit on the left limb.",
+        "A final delicate crescent fades before the next new moon.",
+    ]
+    let jb = std.bytes.Bytes.with_capacity(1024)
+    jb.push_byte(91)
+    for i in 0..8 {
+        if i > 0 { jb.push_byte(44) }
+        let ang = std.f64.PI - i.to_f64() * (std.f64.PI / 4.0)
+        let cx = 180.0 + 78.0 * std.f64.cos(ang)
+        let cy = 100.0 - 70.0 * std.f64.sin(ang)
+        jb.push_str("{\"title\":")
+        json_escape_push(mut jb, names[i])
+        jb.push_str(",\"desc\":")
+        json_escape_push(mut jb, descs[i])
+        jb.push_str(",\"cx\":${fmt_f1(cx)},\"cy\":${fmt_f1(cy)}}")
+    }
+    jb.push_byte(93)
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-stepper=\"${html_escape(bytes_to_str(jb))}\"><h3 class=\"iui-h3\">${title}</h3>")
+    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 340 200\" style=\"border-radius:14px;background:#0e1726\" role=\"img\" aria-label=\"${title}\">")
+    out.push_str("<text x=\"14\" y=\"68\" style=\"fill:#d6b86e;font-size:9px;letter-spacing:1px\">SUNLIGHT</text><line x1=\"14\" y1=\"84\" x2=\"48\" y2=\"84\" stroke=\"#d6b86e\" stroke-width=\"1.5\"/><line x1=\"14\" y1=\"100\" x2=\"48\" y2=\"100\" stroke=\"#d6b86e\" stroke-width=\"1.5\"/><line x1=\"14\" y1=\"116\" x2=\"48\" y2=\"116\" stroke=\"#d6b86e\" stroke-width=\"1.5\"/><ellipse cx=\"180\" cy=\"100\" rx=\"78\" ry=\"70\" fill=\"none\" stroke=\"#394863\" stroke-dasharray=\"3 4\"/><circle cx=\"180\" cy=\"100\" r=\"24\" fill=\"#3f73c2\"/><path d=\"M166 90q10-8 18 2t8 16q-10 8-18-2z M186 84q8 2 10 10l-8 4z\" fill=\"#6db477\"/><text x=\"180\" y=\"138\" text-anchor=\"middle\" style=\"fill:#9eb0cc;font-size:9px;letter-spacing:1px\">EARTH</text>")
+    for i in 0..8 {
+        let ang = std.f64.PI - i.to_f64() * (std.f64.PI / 4.0)
+        let cx = 180.0 + 78.0 * std.f64.cos(ang)
+        let cy = 100.0 - 70.0 * std.f64.sin(ang)
+        let lit = (1.0 - std.f64.cos(i.to_f64() * std.f64.PI / 4.0)) / 2.0
+        out.push_str("<circle cx=\"${fmt_f1(cx)}\" cy=\"${fmt_f1(cy)}\" r=\"12\" fill=\"#243146\" stroke=\"#4b5c78\" stroke-width=\"1\"/>")
+        if lit > 0.95 {
+            out.push_str("<circle cx=\"${fmt_f1(cx)}\" cy=\"${fmt_f1(cy)}\" r=\"11.5\" fill=\"#f0ead8\"/>")
+        } else if lit > 0.05 {
+            let sweep: u64 = if i <= 4 { 1 } else { 0 }
+            let rx_t = std.f64.abs(1.0 - 2.0 * lit) * 11.5
+            let s2: u64 = if lit > 0.5 { sweep } else { 1 - sweep }
+            out.push_str("<path d=\"M${fmt_f1(cx)} ${fmt_f1(cy - 11.5)} A11.5 11.5 0 0 ${sweep} ${fmt_f1(cx)} ${fmt_f1(cy + 11.5)} A${fmt_f1(rx_t)} 11.5 0 0 ${s2} ${fmt_f1(cx)} ${fmt_f1(cy - 11.5)} Z\" fill=\"#f0ead8\"/>")
+        }
+    }
+    out.push_str("<circle data-active-ring cx=\"102.0\" cy=\"100.0\" r=\"16.5\" fill=\"none\" stroke=\"#e2c06d\" stroke-width=\"2\"/></svg>")
+    out.push_str("<div class=\"iui-between\"><button type=\"button\" class=\"iui-btn iui-js-only\" data-prev aria-label=\"Previous phase\">←</button><div style=\"text-align:center\"><b data-stitle style=\"font-size:17px\">New moon</b><div class=\"iui-xs\" data-scount>Phase 1 of 8</div></div><button type=\"button\" class=\"iui-btn iui-js-only\" data-next aria-label=\"Next phase\">→</button></div><input class=\"iui-range iui-js-only\" name=\"iui_phase\" type=\"range\" min=\"0\" max=\"7\" step=\"1\" value=\"0\" aria-label=\"Lunar phase\"><div class=\"iui-sub\" data-sdesc>The illuminated side faces away from Earth.</div></article>")
+}
+
+priv fn render_custom_stepper(c: std.json.Cursor, title: str, mut out: std.bytes.Bytes) {
+    let steps_jb = std.bytes.Bytes.with_capacity(512)
+    steps_jb.push_byte(91)
+    let first_t = ""
+    let first_d = ""
+    let n_steps: u64 = 0
+    if cur_opt_field(c, "steps") is .Some(st_cur) {
+        let sa = st_cur
+        loop () {
+            if n_steps >= 16 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(s) = nxt else { break }
+            let st = cur_str(s, "title", "Step ${n_steps + 1}")
+            let sd = cur_str(s, "desc", "")
+            if n_steps == 0 {
+                first_t = st.clone()
+                first_d = sd.clone()
+            }
+            if n_steps > 0 { steps_jb.push_byte(44) }
+            steps_jb.push_str("{\"title\":")
+            json_escape_push(mut steps_jb, st)
+            steps_jb.push_str(",\"desc\":")
+            json_escape_push(mut steps_jb, sd)
+            steps_jb.push_byte(125)
+            n_steps += 1
+            continue()
+        }
+    }
+    steps_jb.push_byte(93)
+    if n_steps == 0 { return }
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-stepper=\"${html_escape(bytes_to_str(steps_jb))}\"><h3 class=\"iui-h3\">${title}</h3><div class=\"iui-between\"><button type=\"button\" class=\"iui-btn iui-js-only\" data-prev>←</button><div style=\"text-align:center\"><b data-stitle style=\"font-size:17px\">${html_escape(first_t)}</b><div class=\"iui-xs\" data-scount>Phase 1 of ${n_steps}</div></div><button type=\"button\" class=\"iui-btn iui-js-only\" data-next>→</button></div><input class=\"iui-range iui-js-only\" name=\"iui_step\" type=\"range\" min=\"0\" max=\"${n_steps - 1}\" step=\"1\" value=\"0\" aria-label=\"Step\"><div class=\"iui-sub\" data-sdesc>${html_escape(first_d)}</div></article>")
+}
+
+pub fn render_stepper(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_STEPPER)
+    let mode = cur_str(c, "mode", "lunar")
+    let title = html_escape(cur_str(c, "title", "The lunar cycle"))
+    if mode == "lunar" {
+        render_lunar_stepper(title, mut out)
+    } else {
+        render_custom_stepper(c, title, mut out)
+    }
+}

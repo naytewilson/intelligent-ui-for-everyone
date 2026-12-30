@@ -1,0 +1,281 @@
+namespace iui
+
+// Pure math, engineering truth reconciliation, WCAG 2.1 contrast, nice ticks,
+// and area-proportional squarified treemap geometry.
+
+pub fn pct_change(before: f64, after: f64) -> f64 {
+    if std.f64.abs(before) < 0.0000001 {
+        return 0.0
+    }
+    ((after - before) / before) * 100.0
+}
+
+pub fn pct_reduction(before: f64, after: f64) -> f64 {
+    if std.f64.abs(before) < 0.0000001 {
+        return 0.0
+    }
+    ((before - after) / before) * 100.0
+}
+
+pub fn ratio_factor(before: f64, after: f64) -> f64 {
+    if std.f64.abs(after) < 0.0000001 {
+        return 0.0
+    }
+    before / after
+}
+
+pub fn bar_pct(val: f64, max_val: f64) -> f64 {
+    if max_val <= 0.0 || val <= 0.0 {
+        return 0.0
+    }
+    let raw = (val / max_val) * 100.0
+    if raw > 100.0 {
+        return 100.0
+    }
+    if raw < 1.5 {
+        return 1.5
+    }
+    raw
+}
+
+pub fn nice_max(raw_max: f64) -> f64 {
+    if raw_max <= 0.0 || !std.f64.is_finite(raw_max) {
+        return 10.0
+    }
+    let exp = std.f64.floor(std.f64.log10(raw_max))
+    let mag = std.f64.pow(10.0, exp)
+    let norm = raw_max / mag
+    let nice: f64 = if norm <= 1.0 {
+        1.0
+    } else if norm <= 1.2 {
+        1.2
+    } else if norm <= 1.5 {
+        1.5
+    } else if norm <= 2.0 {
+        2.0
+    } else if norm <= 2.5 {
+        2.5
+    } else if norm <= 3.0 {
+        3.0
+    } else if norm <= 4.0 {
+        4.0
+    } else if norm <= 5.0 {
+        5.0
+    } else if norm <= 6.0 {
+        6.0
+    } else if norm <= 8.0 {
+        8.0
+    } else {
+        10.0
+    }
+    nice * mag
+}
+
+priv fn hex_nibble(ch: u8) -> u64 {
+    if ch >= 48 && ch <= 57 {
+        return (ch - 48).to_u64()
+    }
+    if ch >= 65 && ch <= 70 {
+        return (ch - 55).to_u64()
+    }
+    if ch >= 97 && ch <= 102 {
+        return (ch - 87).to_u64()
+    }
+    0
+}
+
+priv fn linearize_channel(c8: u64) -> f64 {
+    let s = c8.to_f64() / 255.0
+    if s <= 0.03928 {
+        return s / 12.92
+    }
+    std.f64.pow((s + 0.055) / 1.055, 2.4)
+}
+
+pub fn hex_luminance(hex: str) -> Option<f64> {
+    if !is_hex_color(hex) {
+        return .None
+    }
+    let r: u64 = if hex.len() == 4 {
+        hex_nibble(hex.byte(1)) * 17
+    } else {
+        hex_nibble(hex.byte(1)) * 16 + hex_nibble(hex.byte(2))
+    }
+    let g: u64 = if hex.len() == 4 {
+        hex_nibble(hex.byte(2)) * 17
+    } else {
+        hex_nibble(hex.byte(3)) * 16 + hex_nibble(hex.byte(4))
+    }
+    let b: u64 = if hex.len() == 4 {
+        hex_nibble(hex.byte(3)) * 17
+    } else {
+        hex_nibble(hex.byte(5)) * 16 + hex_nibble(hex.byte(6))
+    }
+    let lum = 0.2126 * linearize_channel(r) + 0.7152 * linearize_channel(g) + 0.0722 * linearize_channel(b)
+    .Some(lum)
+}
+
+pub fn wcag_contrast(hex_a: str, hex_b: str) -> f64 {
+    let .Some(la) = hex_luminance(hex_a) else { return 1.0 }
+    let .Some(lb) = hex_luminance(hex_b) else { return 1.0 }
+    let hi = std.f64.max(la, lb)
+    let lo = std.f64.min(la, lb)
+    (hi + 0.05) / (lo + 0.05)
+}
+
+// Maximizes exact WCAG 2.1 contrast ratio between #09090b and #ffffff.
+pub fn pick_ink(bg_hex: str) -> str {
+    if !is_hex_color(bg_hex) {
+        return "#ffffff"
+    }
+    let dark_cr = wcag_contrast(bg_hex, "#09090b")
+    let light_cr = wcag_contrast(bg_hex, "#ffffff")
+    if dark_cr >= light_cr {
+        return "#09090b"
+    }
+    "#ffffff"
+}
+
+@derive(Copy)
+pub struct TreemapRect {
+    pub idx: u64
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+@derive(Copy)
+priv struct TreemapItem {
+    pub idx: u64
+    pub area: f64
+}
+
+priv fn sort_items_desc(mut items: Vec<TreemapItem>) {
+    let n = items.len()
+    for i in 0..n {
+        let best = i
+        for j in (i + 1)..n {
+            if items[j].area > items[best].area {
+                best = j
+            }
+        }
+        if best != i {
+            let tmp_idx = items[i].idx
+            let tmp_area = items[i].area
+            items[i] = TreemapItem { idx: items[best].idx, area: items[best].area }
+            items[best] = TreemapItem { idx: tmp_idx, area: tmp_area }
+        }
+    }
+}
+
+priv fn worst_aspect(items: Vec<TreemapItem>, start: u64, end: u64, short_side: f64) -> f64 {
+    if start >= end || short_side <= 0.0001 {
+        return 1000000000.0
+    }
+    let sum: f64 = 0.0
+    let max_a: f64 = 0.0
+    let min_a: f64 = 1000000000000.0
+    for i in start..end {
+        let a = items[i].area
+        sum += a
+        if a > max_a { max_a = a }
+        if a < min_a { min_a = a }
+    }
+    if min_a <= 0.000001 || sum <= 0.000001 {
+        return 1000000000.0
+    }
+    let s2 = short_side * short_side
+    let r1 = (s2 * max_a) / (sum * sum)
+    let r2 = (sum * sum) / (s2 * min_a)
+    std.f64.max(r1, r2)
+}
+
+priv fn layout_strip(
+    items: Vec<TreemapItem>,
+    start: u64,
+    end: u64,
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    rh: f64,
+    mut out: Vec<TreemapRect>,
+) -> (f64, f64, f64, f64) {
+    let strip_area: f64 = 0.0
+    for i in start..end {
+        strip_area += items[i].area
+    }
+    if rw >= rh {
+        let strip_w = if rh > 0.0001 { strip_area / rh } else { 0.0 }
+        let cy = ry
+        for i in start..end {
+            let ih = if strip_w > 0.0001 { items[i].area / strip_w } else { 0.0 }
+            out.push(TreemapRect { idx: items[i].idx, x: rx, y: cy, w: strip_w, h: ih })
+            cy += ih
+        }
+        return (rx + strip_w, ry, std.f64.max(0.0, rw - strip_w), rh)
+    }
+    let strip_h = if rw > 0.0001 { strip_area / rw } else { 0.0 }
+    let cx = rx
+    for i in start..end {
+        let iw = if strip_h > 0.0001 { items[i].area / strip_h } else { 0.0 }
+        out.push(TreemapRect { idx: items[i].idx, x: cx, y: ry, w: iw, h: strip_h })
+        cx += iw
+    }
+    (rx, ry + strip_h, rw, std.f64.max(0.0, rh - strip_h))
+}
+
+pub fn squarify_treemap(values: Vec<f64>, width: f64, height: f64) -> Vec<TreemapRect> {
+    let out = Vec.new<TreemapRect>()
+    let total: f64 = 0.0
+    for i in 0..values.len() {
+        if values[i] > 0.0 {
+            total += values[i]
+        }
+    }
+    if total <= 0.0 || width <= 0.0 || height <= 0.0 {
+        return out
+    }
+    let total_area = width * height
+    let items = Vec.new<TreemapItem>()
+    for i in 0..values.len() {
+        if values[i] > 0.0 {
+            items.push(TreemapItem { idx: i, area: (values[i] / total) * total_area })
+        }
+    }
+    sort_items_desc(mut items)
+    let rx: f64 = 0.0
+    let ry: f64 = 0.0
+    let rw = width
+    let rh = height
+    let pos: u64 = 0
+    let n = items.len()
+    loop () {
+        if pos >= n {
+            break
+        }
+        let short_side = std.f64.min(rw, rh)
+        let end = pos + 1
+        let best_w = worst_aspect(items, pos, end, short_side)
+        loop () {
+            if end >= n {
+                break
+            }
+            let cand = worst_aspect(items, pos, end + 1, short_side)
+            if cand <= best_w {
+                best_w = cand
+                end += 1
+                continue()
+            }
+            break
+        }
+        let (nx, ny, nw, nh) = layout_strip(items, pos, end, rx, ry, rw, rh, mut out)
+        rx = nx
+        ry = ny
+        rw = nw
+        rh = nh
+        pos = end
+        continue()
+    }
+    out
+}

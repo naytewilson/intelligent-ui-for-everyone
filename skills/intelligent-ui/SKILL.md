@@ -1,0 +1,41 @@
+---
+name: intelligent-ui
+description: Generate ChatGPT-6-grade interactive, mobile-first visual explanations from conversation context using the `iui` Blood compiler (MCP or CLI). Use whenever a user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, timeline, decision matrix, or visual summary instead of writing raw HTML/CSS by hand.
+---
+
+# Intelligent UI for Everyone (`iui`)
+
+Never improvise raw HTML/CSS layout from scratch when presenting data, comparisons, systems, calculators, or timelines. Separate **context -> compact JSON spec** from rendering by invoking `iui` (`iui_render` MCP tool or `iui render` CLI).
+
+## Why Use `iui` Instead of Freehand HTML
+- **4-tier depth grammar:** Open ground (`--paper`) between ideas, elevated rounded cards (`--card`) for grouped controls/KPIs, nested surfaces (`--soft`), and pill troughs (`--track`).
+- **Math consistency:** Pass raw `before` and `after` numbers and let `iui` compute exact percentages, ratios, and splits so KPI cards never contradict chart rows.
+- **Mobile-first (`360px+`):** Zero truncation, fixed right-aligned numeric columns, responsive stacked mobile comparison cards, tactile pill sliders.
+- **Verified contrast & security:** Automatic WCAG AA/AAA ink selection on filled segments, strict HTML/URL escaping, and tiered default-deny CSP (zero network for static and offline-interactive widgets).
+- **Adaptive theming:** Honors Antigravity's injected theme tokens (`--background`, `--card`, `--border`, `--foreground`, `--muted-foreground`, `--success`, `--chart-*`) with `light-dark(...)` standalone fallbacks.
+
+## Component Selection Rules
+
+Choose the smallest set of primitives that makes the user's answer obvious in 2 seconds:
+
+| User Context / Question | Pick These `block.type` Values |
+|---|---|
+| Before/after benchmarks, RAM/CPU/latency wins | `kpi_grid` (`before`/`after`) + `bar_compare` + `topology` (`split`) + `efficiency_bar` |
+| Live host / cluster status | `radial_gauges` + `kpi_grid` (`sparkline`) |
+| Time-series trends | `line_chart` (pointer-drag + slider scrub) |
+| Shares, budgets, disk usage | `donut` or `storage_treemap` (true area-proportional squarified treemap) |
+| Tradeoffs / XY correlation | `scatter` (crosshair tooltip) or `decision_matrix` (weighted priority tabs) |
+| System architecture / data flow | `topology` (dot-grid + tinted layers) or `chip_floorplan` |
+| "What if I change X?" | `slider_calc` (`compound`, `projectile`, `transfer`, `color_studio`) |
+| Project status / roadmap | `checklist` + `kanban` + `gantt` + `timeline` |
+| Teaching a multi-step concept | `stepper` (`lunar` or custom `steps`) + `quiz` + `accordion` |
+| Comparing 2 products/options | `product_compare` (never clips on mobile) |
+| Moodboards / visual direction | `editorial` (1+2 mosaic, split cards, swipe gallery) |
+| Searchable inventory | `directory` + `alerts` |
+
+## Execution Workflow
+
+1. **Extract exact context:** Never invent numbers. Mark illustrative data explicitly in `subtitle` or `footnote`. If comparing across measurement methodologies (e.g., macOS `vmmap` vs. Linux `PSS + Swap`), state it in `footnote`.
+2. **Call `iui_catalog`** if you need a quick refresher on block fields.
+3. **Call `iui_render`** (MCP) with `{ spec: { title, subtitle, sections: [...] }, output_path: "<artifact_path>/visual.html" }` — or run `iui render spec.json -o visual.html` via CLI.
+4. **Present the artifact:** In Antigravity, create/link the standalone `.html` artifact (for multi-section dashboards) or embed inline (`<= 450px` single-widget views only). Never duplicate the whole dashboard as a redundant Markdown wall in chat.

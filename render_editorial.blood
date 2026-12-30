@@ -1,0 +1,538 @@
+namespace iui
+
+// Comparison tables, decision matrices, search directories, calendars, quizzes,
+// orbital animations, editorial layouts, HUD cards, skill trees, accordions, alerts.
+
+priv fn procedural_scene_svg(seed: u64, sky: str, hill: str) -> str {
+    let sun_x = 180.0 - (seed % 5).to_f64() * 24.0
+    let b = std.bytes.Bytes.with_capacity(1024)
+    b.push_str("<svg viewBox=\"0 0 240 180\" preserveAspectRatio=\"xMidYMid slice\" aria-hidden=\"true\"><rect width=\"240\" height=\"180\" fill=\"${sky}\"/><circle cx=\"${fmt_f1(sun_x)}\" cy=\"50\" r=\"24\" fill=\"#fff0c9\"/>")
+    for layer in 0..4 {
+        let base_y = 86.0 + layer.to_f64() * 22.0
+        let op = 0.28 + layer.to_f64() * 0.20
+        b.push_str("<polygon points=\"0,180")
+        for step in 0..=24 {
+            let x = step.to_f64() * 10.0
+            let phase = step.to_f64() * 0.45 + seed.to_f64() * 1.1 + layer.to_f64() * 0.9
+            let y = base_y + std.f64.sin(phase) * 16.0 + std.f64.cos(phase * 1.9) * 7.0
+            b.push_str(" ${fmt_f1(x)},${fmt_f1(y)}")
+        }
+        b.push_str(" 240,180\" fill=\"${hill}\" opacity=\"${fmt_f2(op)}\"/>")
+    }
+    b.push_str("</svg>")
+    bytes_to_str(b)
+}
+
+priv fn render_media_slot(url: str, alt: str, seed: u64, sky: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    if is_safe_url(url) {
+        if is_remote_url(url) {
+            ctx.has_remote_images = true
+        }
+        out.push_str("<img src=\"${html_escape(url.trim())}\" alt=\"${html_escape(alt)}\" loading=\"lazy\">")
+    } else {
+        out.push_str(procedural_scene_svg(seed, sky, "#142438"))
+    }
+}
+
+pub fn render_product_compare(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let left_name = html_escape(cur_str(c, "left_name", "Option A"))
+    let left_sub = html_escape(cur_str(c, "left_subtitle", ""))
+    let right_name = html_escape(cur_str(c, "right_name", "Option B"))
+    let right_sub = html_escape(cur_str(c, "right_subtitle", ""))
+    let left_img = cur_str(c, "left_image", "")
+    let right_img = cur_str(c, "right_image", "")
+    let note = cur_str(c, "note", "")
+
+    out.push_str("<div class=\"iui-stack\">")
+    out.push_str("<div class=\"iui-pair\">")
+    out.push_str("<div class=\"iui-stack-sm\"><div class=\"iui-surface\" style=\"padding:16px;text-align:center\">")
+    if is_safe_url(left_img) {
+        render_media_slot(left_img, left_name, 0, "#588bd9", mut ctx, mut out)
+    } else {
+        out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 200 130\" aria-hidden=\"true\"><rect x=\"24\" y=\"54\" width=\"152\" height=\"50\" rx=\"12\" fill=\"#8a909a\"/><rect x=\"24\" y=\"40\" width=\"152\" height=\"50\" rx=\"12\" fill=\"#d6dae2\"/><circle cx=\"156\" cy=\"96\" r=\"2.5\" fill=\"#fff\"/></svg>")
+    }
+    out.push_str("</div><div><h3 class=\"iui-h3\">${left_name}</h3><div class=\"iui-xs\">${left_sub}</div></div></div>")
+
+    out.push_str("<div class=\"iui-stack-sm\"><div class=\"iui-surface\" style=\"padding:16px;text-align:center\">")
+    if is_safe_url(right_img) {
+        render_media_slot(right_img, right_name, 1, "#29ab80", mut ctx, mut out)
+    } else {
+        out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 200 130\" aria-hidden=\"true\"><rect x=\"62\" y=\"6\" width=\"76\" height=\"118\" rx=\"8\" fill=\"#23262b\" stroke=\"#444852\"/><rect x=\"70\" y=\"18\" width=\"8\" height=\"8\" rx=\"2\" fill=\"#6ba3f8\"/><rect x=\"70\" y=\"44\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/><rect x=\"70\" y=\"54\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/><rect x=\"70\" y=\"64\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/><rect x=\"70\" y=\"74\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/><rect x=\"70\" y=\"84\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/><rect x=\"70\" y=\"94\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/><rect x=\"70\" y=\"104\" width=\"60\" height=\"3\" rx=\"1.5\" fill=\"#4b4f58\"/></svg>")
+    }
+    out.push_str("</div><div><h3 class=\"iui-h3\">${right_name}</h3><div class=\"iui-xs\">${right_sub}</div></div></div>")
+    out.push_str("</div>")
+
+    out.push_str("<div><div class=\"iui-spec-row iui-spec-head\"><span>Characteristic</span><span>${left_name}</span><span>${right_name}</span></div>")
+    if cur_opt_field(c, "rows") is .Some(r_cur) {
+        let ra = r_cur
+        let i: u64 = 0
+        loop () {
+            if i >= 24 { break }
+            let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(r) = nxt else { break }
+            let k = html_escape(cur_str(r, "label", ""))
+            let lv = html_escape(cur_str(r, "left", ""))
+            let rv = html_escape(cur_str(r, "right", ""))
+            out.push_str("<div class=\"iui-spec-row\"><b style=\"color:var(--iui-ink)\">${k}</b><span class=\"iui-spec-cell\" data-col=\"${left_name}\">${lv}</span><span class=\"iui-spec-cell\" data-col=\"${right_name}\">${rv}</span></div>")
+            i += 1
+            continue()
+        }
+    }
+    out.push_str("</div>")
+    if !note.is_empty() {
+        out.push_str("<div class=\"iui-xs\">${html_escape(note)}</div>")
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_decision_matrix(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_DECISION)
+    let criteria = cur_str_vec(c, "criteria")
+    let opt_names = Vec.new<str>()
+    let opt_scores = Vec.new<Vec<f64>>()
+    if cur_opt_field(c, "options") is .Some(o_cur) {
+        let oa = o_cur
+        let i: u64 = 0
+        loop () {
+            if i >= 12 { break }
+            let nxt = oa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(o) = nxt else { break }
+            opt_names.push(cur_str(o, "name", "Option ${i + 1}"))
+            opt_scores.push(cur_f64_vec(o, "scores"))
+            i += 1
+            continue()
+        }
+    }
+    if opt_names.len() == 0 { return }
+
+    let cfg = std.bytes.Bytes.with_capacity(512)
+    cfg.push_str("{\"criteria\":[")
+    for i in 0..criteria.len() {
+        if i > 0 { cfg.push_byte(44) }
+        json_escape_push(mut cfg, html_escape(criteria[i]))
+    }
+    cfg.push_str("],\"options\":[")
+    for i in 0..opt_names.len() {
+        if i > 0 { cfg.push_byte(44) }
+        cfg.push_str("{\"name\":")
+        json_escape_push(mut cfg, html_escape(opt_names[i]))
+        cfg.push_str(",\"scores\":[")
+        for j in 0..opt_scores[i].len() {
+            if j > 0 { cfg.push_byte(44) }
+            cfg.push_str(fmt_clean(opt_scores[i][j]))
+        }
+        cfg.push_str("]}")
+    }
+    cfg.push_str("]}")
+
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-decision=\"${html_escape(bytes_to_str(cfg))}\">")
+    out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Priority weighting\"><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"iui-tab\">Balanced</button>")
+    for i in 0..criteria.len() {
+        out.push_str("<button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\">${html_escape(criteria[i])}</button>")
+    }
+    out.push_str("</div><div class=\"iui-stack-sm\" data-rank-box>")
+    let crit_joined = std.text.join(criteria, " · ")
+    let m: f64 = if criteria.len() > 0 { criteria.len().to_f64() } else { 1.0 }
+    for i in 0..opt_names.len() {
+        let sum: f64 = 0.0
+        let sc_strs = Vec.new<str>()
+        for j in 0..opt_scores[i].len() {
+            sum += opt_scores[i][j]
+            sc_strs.push(fmt_clean(opt_scores[i][j]))
+        }
+        let avg = sum / m
+        let bar_col = if i == 0 { "var(--iui-green)" } else { "var(--iui-dim)" }
+        out.push_str("<div style=\"display:grid;gap:5px\"><div class=\"iui-between\"><b>${html_escape(opt_names[i])}</b><b style=\"color:${bar_col}\">${fmt_f1(avg)}</b></div><div class=\"iui-xs\">${html_escape(crit_joined)} : ${std.text.join(sc_strs, " / ")}</div><div class=\"iui-track-sm\"><div class=\"iui-fill\" style=\"width:${fmt_f1(bar_pct(avg, 10.0))}%;background:${bar_col}\"></div></div></div>")
+    }
+    out.push_str("</div><div class=\"iui-xs\">Scores out of 10. Balanced uses equal weights; selecting a priority assigns it 60% weight.</div></article>")
+}
+
+pub fn render_directory(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_DIRECTORY)
+    let placeholder = html_escape(cur_str(c, "placeholder", "Search…"))
+    let cats = cur_str_vec(c, "categories")
+    let names = Vec.new<str>()
+    let item_cats = Vec.new<str>()
+    let details = Vec.new<str>()
+    let badges = Vec.new<str>()
+    if cur_opt_field(c, "items") is .Some(it_cur) {
+        let arr = it_cur
+        let i: u64 = 0
+        loop () {
+            if i >= 64 { break }
+            let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(it) = nxt else { break }
+            names.push(cur_str(it, "name", ""))
+            item_cats.push(cur_str(it, "category", "General"))
+            details.push(cur_str(it, "detail", ""))
+            badges.push(cur_str(it, "badge", "✓"))
+            i += 1
+            continue()
+        }
+    }
+    out.push_str("<article class=\"iui-surface iui-stack-sm\" data-iui-directory>")
+    out.push_str("<input class=\"iui-search iui-js-only\" name=\"iui_search\" type=\"search\" placeholder=\"${placeholder}\" aria-label=\"${placeholder}\">")
+    if cats.len() > 0 {
+        out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Category filter\"><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"iui-tab\" data-cat=\"All\">All</button>")
+        for i in 0..cats.len() {
+            out.push_str("<button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"iui-tab\" data-cat=\"${html_escape(cats[i])}\">${html_escape(cats[i])}</button>")
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("<div class=\"iui-xs\" data-dir-count>${names.len()} items</div><div>")
+    for i in 0..names.len() {
+        out.push_str("<div class=\"iui-rule\" style=\"padding:10px 0\" data-dir-item data-cat=\"${html_escape(item_cats[i])}\"><div class=\"iui-between\"><b>${html_escape(names[i])}</b><span class=\"iui-pos\">${html_escape(badges[i])}</span></div><div class=\"iui-xs\">${html_escape(item_cats[i])} · ${html_escape(details[i])}</div></div>")
+    }
+    out.push_str("</div><div data-dir-empty hidden style=\"text-align:center;padding:12px 0\" class=\"iui-stack-sm\"><div class=\"iui-sub\">No matching items</div><div><button type=\"button\" class=\"iui-btn\" data-dir-clear>Clear filters</button></div></div></article>")
+}
+
+pub fn render_calendar(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_CALENDAR)
+    let month = cur_str(c, "month", "December 2026")
+    let days = std.num.clamp(cur_u64(c, "days", 31), 28, 31)
+    let offset = cur_u64(c, "start_weekday", 2) % 7
+    let selected = std.num.clamp(cur_u64(c, "selected", 16), 1, days)
+    let ev_days = Vec.new<u64>()
+    let ev_titles = Vec.new<str>()
+    let ev_times = Vec.new<str>()
+    if cur_opt_field(c, "events") is .Some(ec) {
+        let ea = ec
+        let i: u64 = 0
+        loop () {
+            if i >= 31 { break }
+            let nxt = ea.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(e) = nxt else { break }
+            ev_days.push(cur_u64(e, "day", 1))
+            ev_titles.push(cur_str(e, "title", "Event"))
+            ev_times.push(cur_str(e, "time", ""))
+            i += 1
+            continue()
+        }
+    }
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_byte(123)
+    for i in 0..ev_days.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_byte(34)
+        jb.push_u64(ev_days[i])
+        jb.push_str("\":[")
+        json_escape_push(mut jb, html_escape(ev_titles[i]))
+        jb.push_byte(44)
+        json_escape_push(mut jb, html_escape(ev_times[i]))
+        jb.push_byte(93)
+    }
+    jb.push_byte(125)
+
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-calendar=\"${html_escape(bytes_to_str(jb))}\" data-month=\"${html_escape(month)}\">")
+    out.push_str("<h3 class=\"iui-h3\">${html_escape(month)}</h3><div class=\"iui-week\"><span class=\"iui-xs\">S</span><span class=\"iui-xs\">M</span><span class=\"iui-xs\">T</span><span class=\"iui-xs\">W</span><span class=\"iui-xs\">T</span><span class=\"iui-xs\">F</span><span class=\"iui-xs\">S</span>")
+    for _ in 0..offset {
+        out.push_str("<span></span>")
+    }
+    let sel_title = ""
+    let sel_time = ""
+    for d in 1..=days {
+        let has_ev = false
+        for k in 0..ev_days.len() {
+            if ev_days[k] == d {
+                has_ev = true
+                if d == selected {
+                    sel_title = ev_titles[k].clone()
+                    sel_time = ev_times[k].clone()
+                }
+            }
+        }
+        let pressed = if d == selected { "true" } else { "false" }
+        let dot = if has_ev { "<span style=\"font-size:10px;line-height:1\">•</span>" } else { "<span style=\"font-size:10px;line-height:1;opacity:0\">•</span>" }
+        out.push_str("<button type=\"button\" class=\"iui-day-btn\" data-day=\"${d}\" aria-pressed=\"${pressed}\"><span>${d}</span>${dot}</button>")
+    }
+    out.push_str("</div><div class=\"iui-rule iui-stack-sm\" data-cal-out><div class=\"iui-h3\">${html_escape(month)} ${selected}</div>")
+    if !sel_title.is_empty() {
+        out.push_str("<div class=\"iui-between\"><span>${html_escape(sel_title)}</span><b>${html_escape(sel_time)}</b></div>")
+    } else {
+        out.push_str("<div class=\"iui-sub\">No events scheduled</div>")
+    }
+    out.push_str("</div></article>")
+}
+
+pub fn render_quiz(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_QUIZ)
+    let qid = ctx_next_id(mut ctx, "quiz")
+    let question = html_escape(cur_str(c, "question", ""))
+    let answer = html_escape(cur_str(c, "answer", ""))
+    let explain = html_escape(cur_str(c, "explanation", ""))
+    let choices = cur_str_vec(c, "choices")
+    out.push_str("<article class=\"iui-surface iui-stack-sm\" data-iui-quiz data-answer=\"${answer}\" data-explain=\"${explain}\">")
+    out.push_str("<h3 class=\"iui-h3\">${question}</h3><div>")
+    for i in 0..choices.len() {
+        let ch = html_escape(choices[i])
+        out.push_str("<label class=\"iui-rule\" style=\"display:flex;align-items:center;gap:10px;padding:10px 0;cursor:pointer\"><input type=\"radio\" name=\"${qid}\" value=\"${ch}\"><span>${ch}</span></label>")
+    }
+    out.push_str("</div><div class=\"iui-between\"><button type=\"button\" class=\"iui-btn iui-js-only\" data-check disabled>Check answer</button><span class=\"iui-xs\" data-qout></span></div></article>")
+}
+
+pub fn render_orbit_sim(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_ORBIT)
+    let title = html_escape(cur_str(c, "title", "Orbital motion"))
+    let note = html_escape(cur_str(c, "note", "Schematic orbital illustration · respects prefers-reduced-motion"))
+    out.push_str("<article class=\"iui-surface iui-stack-sm\" data-iui-orbit><h3 class=\"iui-h3\">${title}</h3>")
+    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 340 228\" style=\"border-radius:14px;background:#0e1726\" role=\"img\" aria-label=\"${title}\">")
+    for i in 0..36 {
+        let sx = (i * 83 + 17) % 336
+        let sy = (i * 47 + 11) % 224
+        out.push_str("<circle cx=\"${sx}\" cy=\"${sy}\" r=\"0.9\" fill=\"#fff\" opacity=\"0.6\"/>")
+    }
+    out.push_str("<circle cx=\"170\" cy=\"114\" r=\"16\" fill=\"#f9c268\"/>")
+    out.push_str("<ellipse cx=\"170\" cy=\"114\" rx=\"46\" ry=\"30\" fill=\"none\" stroke=\"#41506e\"/><circle data-planet data-rx=\"46\" data-ry=\"30\" data-w=\"1.6\" cx=\"216\" cy=\"114\" r=\"5.5\" fill=\"#588bd9\"/>")
+    out.push_str("<ellipse cx=\"170\" cy=\"114\" rx=\"84\" ry=\"54\" fill=\"none\" stroke=\"#41506e\"/><circle data-planet data-rx=\"84\" data-ry=\"54\" data-w=\"1.0\" cx=\"254\" cy=\"114\" r=\"6.5\" fill=\"#9370ce\"/>")
+    out.push_str("<ellipse cx=\"170\" cy=\"114\" rx=\"128\" ry=\"82\" fill=\"none\" stroke=\"#41506e\"/><circle data-planet data-rx=\"128\" data-ry=\"82\" data-w=\"0.45\" cx=\"298\" cy=\"114\" r=\"6\" fill=\"#29ab80\"/></svg>")
+    out.push_str("<div class=\"iui-between iui-js-only\"><button type=\"button\" class=\"iui-btn\" data-play>Pause</button><span class=\"iui-xs\">Speed <b data-sval>1.0×</b></span></div>")
+    out.push_str("<input class=\"iui-range iui-js-only\" name=\"iui_orbit_speed\" type=\"range\" min=\"0.2\" max=\"3.0\" step=\"0.2\" value=\"1.0\" aria-label=\"Playback speed\"><div class=\"iui-xs\">${note}</div></article>")
+}
+
+priv fn render_ed_mosaic(m_cur: std.json.Cursor, caption: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let ma = m_cur
+    let skies = ["#bcbdde", "#88c4ce", "#57bba3"]
+    out.push_str("<figure class=\"iui-stack-sm\"><div class=\"iui-mosaic\">")
+    let mi: u64 = 0
+    loop () {
+        if mi >= 3 { break }
+        let nxt = ma.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(item) = nxt else { break }
+        render_media_slot(cur_str(item, "image", ""), cur_str(item, "alt", "Study"), mi + 1, skies[mi], mut ctx, mut out)
+        mi += 1
+        continue()
+    }
+    out.push_str("</div>")
+    if !caption.is_empty() {
+        out.push_str("<figcaption class=\"iui-xs\">${html_escape(caption)}</figcaption>")
+    }
+    out.push_str("</figure>")
+}
+
+priv fn render_ed_features(f_cur: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let fa = f_cur
+    let fi: u64 = 0
+    loop () {
+        if fi >= 6 { break }
+        let nxt = fa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(ft) = nxt else { break }
+        let sky = if fi % 2 == 0 { "#9c8d84" } else { "#7fb89a" }
+        out.push_str("<div class=\"iui-ed-split\"><div class=\"iui-ed-thumb\">")
+        render_media_slot(cur_str(ft, "image", ""), cur_str(ft, "title", ""), fi + 4, sky, mut ctx, mut out)
+        out.push_str("</div><div class=\"iui-stack-sm\" style=\"gap:6px\"><h3 class=\"iui-h3\">${html_escape(cur_str(ft, "title", ""))}</h3><p class=\"iui-sub\" style=\"color:var(--iui-ink)\">${html_escape(cur_str(ft, "body", ""))}</p>")
+        let m1 = cur_str(ft, "meta1", "")
+        let m2 = cur_str(ft, "meta2", "")
+        if !m1.is_empty() { out.push_str("<div class=\"iui-xs\">${html_escape(m1)}</div>") }
+        if !m2.is_empty() { out.push_str("<div class=\"iui-xs\">${html_escape(m2)}</div>") }
+        out.push_str("</div></div>")
+        fi += 1
+        continue()
+    }
+}
+
+priv fn render_ed_gallery(g_cur: std.json.Cursor, gtitle: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    if !gtitle.is_empty() {
+        out.push_str("<h3 class=\"iui-h3\">${html_escape(gtitle)}</h3>")
+    }
+    out.push_str("<div class=\"iui-gallery\">")
+    let ga = g_cur
+    let gi: u64 = 0
+    let gskies = ["#e69f75", "#a699c9", "#50ada1", "#d477a2"]
+    loop () {
+        if gi >= 8 { break }
+        let nxt = ga.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(g) = nxt else { break }
+        out.push_str("<figure>")
+        render_media_slot(cur_str(g, "image", ""), cur_str(g, "title", ""), gi + 7, gskies[gi % 4], mut ctx, mut out)
+        out.push_str("<figcaption><div style=\"font-weight:600;color:var(--iui-ink)\">${html_escape(cur_str(g, "title", ""))}</div><div class=\"iui-xs\">${html_escape(cur_str(g, "subtitle", ""))}</div></figcaption></figure>")
+        gi += 1
+        continue()
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_editorial(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let lead = cur_str(c, "lead", "")
+    let caption = cur_str(c, "caption", "")
+    out.push_str("<div class=\"iui-stack\">")
+    if !lead.is_empty() {
+        out.push_str("<p class=\"iui-sub\" style=\"color:var(--iui-ink);font-size:15px\">${html_escape(lead)}</p>")
+    }
+    if cur_opt_field(c, "mosaic") is .Some(m_cur) {
+        render_ed_mosaic(m_cur, caption, mut ctx, mut out)
+    }
+    if cur_opt_field(c, "features") is .Some(f_cur) {
+        render_ed_features(f_cur, mut ctx, mut out)
+    }
+    if cur_opt_field(c, "gallery") is .Some(g_cur) {
+        render_ed_gallery(g_cur, cur_str(c, "gallery_title", ""), mut ctx, mut out)
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_hud_card(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let eyebrow = html_escape(cur_str(c, "eyebrow", ""))
+    let title = html_escape(cur_str(c, "title", "Profile"))
+    let subtitle = html_escape(cur_str(c, "subtitle", ""))
+    let bar_label = html_escape(cur_str(c, "bar_label", "Experience"))
+    let bar_text = html_escape(cur_str(c, "bar_text", ""))
+    let bar_pct_v = std.f64.clamp(cur_f64(c, "bar_percent", 0.0), 0.0, 100.0)
+    out.push_str("<article class=\"iui-surface iui-stack iui-hero-hud\">")
+    out.push_str("<div><div class=\"iui-xs\" style=\"letter-spacing:.08em;text-transform:uppercase\">${eyebrow}</div><b class=\"iui-num\" style=\"color:#ecd299\">${title}</b><div class=\"iui-xs\">${subtitle}</div></div>")
+    out.push_str("<div class=\"iui-stack-sm\" style=\"gap:6px\"><div class=\"iui-between\"><span style=\"font-size:13px;color:#ecd299\">${bar_label}</span><span class=\"iui-xs\">${bar_text}</span></div><div class=\"iui-track-sm\"><div class=\"iui-fill\" style=\"width:${fmt_f1(bar_pct_v)}%;background:#e6c678\"></div></div></div>")
+    if cur_opt_field(c, "stats") is .Some(st_cur) {
+        out.push_str("<div class=\"iui-trio\">")
+        let sa = st_cur
+        let si: u64 = 0
+        loop () {
+            if si >= 6 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(s) = nxt else { break }
+            let ic = cur_str(s, "icon", "bolt")
+            out.push_str("<div style=\"background:var(--iui-soft);border-radius:12px;padding:12px 6px;text-align:center;display:grid;gap:4px;justify-items:center\"><div style=\"width:20px;height:20px;color:#e6c678\">${render_icon(ic, "iui-svg")}</div><b style=\"font-size:22px;color:#fff\">${html_escape(cur_str(s, "value", ""))}</b><span class=\"iui-xs\">${html_escape(cur_str(s, "label", ""))}</span></div>")
+            si += 1
+            continue()
+        }
+        out.push_str("</div>")
+    }
+    if cur_opt_field(c, "slots") is .Some(sl_cur) {
+        let sl_title = html_escape(cur_str(c, "slots_title", "Equipment"))
+        out.push_str("<div class=\"iui-rule iui-stack-sm\"><h3 class=\"iui-h3\" style=\"color:#fff\">${sl_title}</h3><div class=\"iui-slots\">")
+        let sla = sl_cur
+        let li: u64 = 0
+        loop () {
+            if li >= 8 { break }
+            let nxt = sla.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(sl) = nxt else { break }
+            let col = sanitize_color(cur_str(sl, "color", ""), "#e6c678")
+            let ic = cur_str(sl, "icon", "sword")
+            out.push_str("<div style=\"color:${col};display:grid;gap:5px\"><div class=\"iui-slot\"><div style=\"width:24px;height:24px\">${render_icon(ic, "iui-svg")}</div></div><span class=\"iui-xs\">${html_escape(cur_str(sl, "label", ""))}</span></div>")
+            li += 1
+            continue()
+        }
+        out.push_str("</div></div>")
+    }
+    out.push_str("</article>")
+}
+
+pub fn render_skill_tree(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_SKILL_TREE)
+    let title = html_escape(cur_str(c, "title", "Skill tree"))
+    let ids = Vec.new<str>()
+    let names = Vec.new<str>()
+    let parents = Vec.new<str>()
+    if cur_opt_field(c, "nodes") is .Some(n_cur) {
+        let na = n_cur
+        let i: u64 = 0
+        loop () {
+            if i >= 7 { break }
+            let nxt = na.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(nd) = nxt else { break }
+            ids.push(cur_str(nd, "id", "n${i}"))
+            names.push(cur_str(nd, "name", "Skill ${i + 1}"))
+            parents.push(cur_str(nd, "parent", ""))
+            i += 1
+            continue()
+        }
+    }
+    if ids.len() == 0 { return }
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_byte(91)
+    for i in 0..ids.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, ids[i])
+        jb.push_str(",\"parent\":")
+        json_escape_push(mut jb, parents[i])
+        jb.push_byte(125)
+    }
+    jb.push_byte(93)
+
+    out.push_str("<article class=\"iui-surface iui-stack-sm\" data-iui-skills=\"${html_escape(bytes_to_str(jb))}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3><b data-sk-cnt>1/${ids.len()}</b></div>")
+    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 340 174\" role=\"img\" aria-label=\"${title}\">")
+    for i in 1..ids.len() {
+        let cx: f64 = 60.0 + ((i - 1) % 3).to_f64() * 110.0
+        let cy: f64 = if i < 4 { 88.0 } else { 150.0 }
+        let px: f64 = if i < 4 { 170.0 } else { cx }
+        let py: f64 = if i < 4 { 24.0 } else { 88.0 }
+        out.push_str("<line data-sk-edge=\"${html_escape(ids[i])}\" x1=\"${fmt_f1(px)}\" y1=\"${fmt_f1(py)}\" x2=\"${fmt_f1(cx)}\" y2=\"${fmt_f1(cy)}\" stroke=\"var(--iui-line)\" stroke-width=\"2.2\"/>")
+    }
+    for i in 0..ids.len() {
+        let cx: f64 = if i == 0 { 170.0 } else { 60.0 + ((i - 1) % 3).to_f64() * 110.0 }
+        let cy: f64 = if i == 0 { 24.0 } else if i < 4 { 88.0 } else { 150.0 }
+        let bar_c = if i == 0 { "var(--iui-green)" } else { "var(--iui-dim)" }
+        out.push_str("<rect x=\"${fmt_f1(cx - 46.0)}\" y=\"${fmt_f1(cy - 16.0)}\" width=\"92\" height=\"32\" rx=\"8\" fill=\"var(--iui-soft)\" stroke=\"var(--iui-line)\"/>")
+        out.push_str("<rect data-sk-bar=\"${html_escape(ids[i])}\" x=\"${fmt_f1(cx - 28.0)}\" y=\"${fmt_f1(cy - 16.0)}\" width=\"56\" height=\"3\" rx=\"1.5\" fill=\"${bar_c}\"/>")
+        out.push_str("<text x=\"${fmt_f1(cx)}\" y=\"${fmt_f1(cy + 4.0)}\" text-anchor=\"middle\" style=\"fill:var(--iui-ink);font-weight:500\">${html_escape(names[i])}</text>")
+    }
+    out.push_str("</svg><div class=\"iui-trio iui-js-only\">")
+    for i in 1..ids.len() {
+        out.push_str("<button type=\"button\" class=\"iui-btn\" style=\"justify-content:center\" data-sk-btn=\"${html_escape(ids[i])}\">${html_escape(names[i])}</button>")
+    }
+    out.push_str("</div><div class=\"iui-js-only\"><button type=\"button\" class=\"iui-btn\" data-sk-reset>Reset tree</button></div></article>")
+}
+
+pub fn render_accordion(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(it_cur) = cur_opt_field(c, "items") else { return }
+    out.push_str("<article class=\"iui-surface\">")
+    let arr = it_cur
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let open_attr = if cur_bool(it, "open", i == 0) { " open" } else { "" }
+        out.push_str("<details class=\"iui-details\"${open_attr}><summary>${html_escape(cur_str(it, "title", ""))}</summary><p>${html_escape(cur_str(it, "body", ""))}</p></details>")
+        i += 1
+        continue()
+    }
+    out.push_str("</article>")
+}
+
+pub fn render_alerts(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-stack-sm\">")
+    if cur_opt_field(c, "items") is .Some(it_cur) {
+        out.push_str("<div class=\"iui-pair\">")
+        let arr = it_cur
+        let i: u64 = 0
+        loop () {
+            if i >= 8 { break }
+            let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(it) = nxt else { break }
+            let kind = cur_str(it, "kind", "info")
+            let col = if kind == "success" {
+                "var(--iui-green)"
+            } else if kind == "warning" {
+                "var(--iui-amber)"
+            } else if kind == "error" {
+                "var(--iui-red)"
+            } else {
+                "var(--iui-blue)"
+            }
+            out.push_str("<article class=\"iui-surface iui-stack-sm\" style=\"gap:4px\"><div style=\"font-weight:600;color:${col}\">${render_icon(kind, "iui-icon")}${html_escape(cur_str(it, "title", ""))}</div><div class=\"iui-sub\">${html_escape(cur_str(it, "body", ""))}</div></article>")
+            i += 1
+            continue()
+        }
+        out.push_str("</div>")
+    }
+    let et = cur_str(c, "empty_title", "")
+    if !et.is_empty() {
+        out.push_str("<article class=\"iui-surface\" style=\"text-align:center;padding:24px 16px\"><h3 class=\"iui-h3\">${html_escape(et)}</h3><div class=\"iui-xs\" style=\"margin-top:4px\">${html_escape(cur_str(c, "empty_body", ""))}</div></article>")
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_specimen(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let code = html_escape(cur_str(c, "code", "iui.status = \"active\""))
+    out.push_str("<article class=\"iui-surface iui-stack\">")
+    out.push_str("<div class=\"iui-stack-sm\" style=\"gap:4px\"><span class=\"iui-eyebrow\">Type scale</span><div class=\"iui-h1\">Display heading</div><div class=\"iui-h2\">Section heading</div><div class=\"iui-h3\">Component heading</div><p class=\"iui-sub\" style=\"color:var(--iui-ink)\">Body copy for explanations, takeaways, and interactive notes.</p><div class=\"iui-xs\">Supporting metadata and tabular timestamps</div></div>")
+    out.push_str("<pre class=\"iui-code\">${code}</pre>")
+    out.push_str("<div class=\"iui-stack-sm\"><h3 class=\"iui-h3\">Semantic palette</h3><div style=\"display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;text-align:center\">")
+    let labels = ["Success", "Info", "Warning", "Error", "Accent"]
+    let hexes = ["#29ab80", "#588bd9", "#e2a93b", "#db6262", "#9370ce"]
+    for i in 0..5 {
+        out.push_str("<div><div style=\"height:34px;border-radius:9px;background:${hexes[i]}\"></div><div class=\"iui-xs\" style=\"margin-top:5px\">${labels[i]}</div></div>")
+    }
+    out.push_str("</div></div></article>")
+}

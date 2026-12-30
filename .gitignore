@@ -1,0 +1,10 @@
+.blood/
+target/
+*.o
+*.d
+*.profraw
+*.profdata
+/iui
+/bin/
+.DS_Store
+scratch/

@@ -1,0 +1,791 @@
+namespace iui
+
+// Data, KPI, telemetry, and chart renderers (pre-rendered static HTML+SVG
+// with tree-shaken interactive attributes).
+
+priv fn render_sparkline(vals: Vec<f64>, color: str) -> str {
+    let n = vals.len()
+    if n < 2 {
+        return ""
+    }
+    let lo = vals[0]
+    let hi = vals[0]
+    for i in 1..n {
+        if vals[i] < lo { lo = vals[i] }
+        if vals[i] > hi { hi = vals[i] }
+    }
+    let span = hi - lo
+    let denom = if span < 0.0001 { 1.0 } else { span }
+    let pts = std.bytes.Bytes.with_capacity(n * 16)
+    for i in 0..n {
+        if i > 0 {
+            pts.push_byte(32)
+        }
+        let x = (i.to_f64() / (n - 1).to_f64()) * 150.0
+        let y = 36.0 - ((vals[i] - lo) / denom) * 32.0
+        pts.push_str(fmt_f1(x))
+        pts.push_byte(44)
+        pts.push_str(fmt_f1(y))
+    }
+    let line_pts = bytes_to_str(pts)
+    "<svg class=\"iui-spark\" viewBox=\"0 0 150 40\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><polygon points=\"0,40 ${line_pts} 150,40\" fill=\"${color}\" opacity=\"0.14\"/><polyline points=\"${line_pts}\" fill=\"none\" stroke=\"${color}\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></svg>"
+}
+
+priv fn render_kpi_card(it: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let label = html_escape(cur_str(it, "label", ""))
+    let icon = cur_str(it, "icon", "")
+    let unit = cur_str(it, "unit", "")
+    let approx = cur_bool(it, "approx", false)
+    let opt_b = cur_opt_f64(it, "before")
+    let opt_a = cur_opt_f64(it, "after")
+    let explicit_val = cur_str(it, "value", "")
+    let explicit_hero = cur_str(it, "hero", "")
+    let explicit_delta = cur_str(it, "delta", "")
+    let explicit_sub = cur_str(it, "sub", "")
+    let positive = cur_bool(it, "positive", true)
+    let spark = cur_f64_vec(it, "sparkline")
+
+    out.push_str("<article class=\"iui-surface\"><div class=\"iui-sub\">")
+    if !icon.is_empty() {
+        out.push_str(render_icon(icon, "iui-icon"))
+    }
+    out.push_str("${label}</div>")
+    if opt_b is .Some(bv) {
+        if opt_a is .Some(av) {
+            let hero_txt = if !explicit_hero.is_empty() { html_escape(explicit_hero) } else { "−${fmt_f1(pct_reduction(bv, av))}%" }
+            let val_txt = if !explicit_val.is_empty() { html_escape(explicit_val) } else { html_escape(fmt_metric_val(av, unit, approx)) }
+            let sub_txt = if !explicit_sub.is_empty() { html_escape(explicit_sub) } else { "Previously ${html_escape(fmt_metric_val(bv, unit, approx))}" }
+            out.push_str("<b class=\"iui-num iui-pos\">${hero_txt}</b><div class=\"iui-val\">${val_txt}</div><div class=\"iui-xs\">${sub_txt}</div>")
+        } else {
+            out.push_str("<b class=\"iui-num\">${html_escape(explicit_val)}</b>")
+        }
+    } else {
+        out.push_str("<b class=\"iui-num\">${html_escape(explicit_val)}</b>")
+        if !explicit_delta.is_empty() {
+            let dcls = if positive { "iui-xs iui-pos" } else { "iui-xs" }
+            out.push_str("<div class=\"${dcls}\">${html_escape(explicit_delta)}</div>")
+        }
+        if !explicit_sub.is_empty() {
+            out.push_str("<div class=\"iui-xs\">${html_escape(explicit_sub)}</div>")
+        }
+    }
+    if spark.len() >= 2 {
+        out.push_str(render_sparkline(spark, sanitize_color(cur_str(it, "color", ""), "#29ab80")))
+    }
+    out.push_str("</article>")
+}
+
+pub fn render_kpi_grid(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let cols = cur_u64(c, "columns", 2)
+    let grid_cls = if cols == 3 { "iui-trio" } else { "iui-pair" }
+    out.push_str("<div class=\"${grid_cls}\">")
+    let .Some(items) = cur_opt_field(c, "items") else {
+        out.push_str("</div>")
+        return
+    }
+    let arr = items
+    let count: u64 = 0
+    loop () {
+        if count >= 24 { break }
+        let next = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = next else { break }
+        count += 1
+        render_kpi_card(it, mut out)
+        continue()
+    }
+    out.push_str("</div>")
+}
+
+priv struct CompareRowData {
+    pub title: str
+    pub sub: str
+    pub group: str
+    pub unit: str
+    pub before: f64
+    pub after: f64
+    pub approx: bool
+    pub note: str
+    pub delta_override: str
+    pub ratio_override: str
+}
+
+priv fn parse_compare_rows(c: std.json.Cursor) -> Vec<CompareRowData> {
+    let rows = Vec.new<CompareRowData>()
+    let .Some(items) = cur_opt_field(c, "rows") else { return rows }
+    let arr = items
+    let count: u64 = 0
+    loop () {
+        if count >= 64 { break }
+        let next = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = next else { break }
+        count += 1
+        rows.push(CompareRowData {
+            title: cur_str(it, "title", "Metric"),
+            sub: cur_str(it, "sub", ""),
+            group: cur_str(it, "group", "all"),
+            unit: cur_str(it, "unit", ""),
+            before: cur_f64(it, "before", 0.0),
+            after: cur_f64(it, "after", 0.0),
+            approx: cur_bool(it, "approx", false),
+            note: cur_str(it, "note", ""),
+            delta_override: cur_str(it, "delta_label", ""),
+            ratio_override: cur_str(it, "ratio_label", ""),
+        })
+        continue()
+    }
+    rows
+}
+
+priv fn render_compare_row_html(r: CompareRowData, global_max: f64, mut out: std.bytes.Bytes) {
+    let scale_max = if r.unit == "%" { 100.0 } else { global_max }
+    let wb = bar_pct(r.before, scale_max)
+    let wa = bar_pct(r.after, scale_max)
+    let red = pct_reduction(r.before, r.after)
+    let ratio = ratio_factor(r.before, r.after)
+    let headline = if !r.delta_override.is_empty() {
+        html_escape(r.delta_override)
+    } else if r.before >= r.after {
+        "−${fmt_f1(red)}%"
+    } else {
+        "+${fmt_f1(pct_change(r.before, r.after))}%"
+    }
+    let foot = if !r.ratio_override.is_empty() {
+        html_escape(r.ratio_override)
+    } else if ratio >= 1.05 {
+        "${fmt_f1(ratio)}× smaller footprint"
+    } else if ratio > 0.0 && ratio < 0.95 {
+        "${fmt_f1(1.0 / ratio)}× larger"
+    } else {
+        "Unchanged"
+    }
+    let ap_flag = if r.approx { "1" } else { "0" }
+    let b_txt = html_escape(fmt_metric_val(r.before, r.unit, r.approx))
+    let a_txt = html_escape(fmt_metric_val(r.after, r.unit, r.approx))
+    out.push_str("<div class=\"iui-bar-row\" data-group=\"${html_escape(r.group)}\" data-before=\"${fmt_f2(r.before)}\" data-after=\"${fmt_f2(r.after)}\" data-unit=\"${html_escape(r.unit)}\" data-approx=\"${ap_flag}\">")
+    out.push_str("<button type=\"button\" class=\"iui-bar-btn\" aria-expanded=\"false\">")
+    out.push_str("<div class=\"iui-between\" style=\"align-items:baseline\"><div><div class=\"iui-val\">${html_escape(r.title)}</div>")
+    if !r.sub.is_empty() {
+        out.push_str("<div class=\"iui-xs\">${html_escape(r.sub)}</div>")
+    }
+    out.push_str("</div><span class=\"iui-pos\">${headline}</span></div>")
+    out.push_str("<div class=\"iui-stack-sm\" style=\"gap:6px\">")
+    out.push_str("<div class=\"iui-bar-grid\" data-bar=\"before\"><div class=\"iui-track\"><div class=\"iui-fill iui-before\" data-fill=\"before\" style=\"width:${fmt_f2(wb)}%\"></div></div><span class=\"iui-bar-val iui-dim\" data-val=\"before\">${b_txt}</span></div>")
+    out.push_str("<div class=\"iui-bar-grid\" data-bar=\"after\"><div class=\"iui-track\"><div class=\"iui-fill iui-after\" data-fill=\"after\" style=\"width:${fmt_f2(wa)}%\"></div></div><span class=\"iui-bar-val\" data-val=\"after\">${a_txt}</span></div>")
+    out.push_str("</div>")
+    out.push_str("<div class=\"iui-between\"><span class=\"iui-xs\">${foot}</span>")
+    if !r.note.is_empty() {
+        out.push_str("<span class=\"iui-xs iui-js-only\" data-note-cue>Details</span>")
+    }
+    out.push_str("</div></button>")
+    if !r.note.is_empty() {
+        out.push_str("<div class=\"iui-note\" hidden>${html_escape(r.note)}</div>")
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_bar_compare(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_BAR_COMPARE)
+    let rows = parse_compare_rows(c)
+    let global_max: f64 = 0.0
+    for i in 0..rows.len() {
+        if rows[i].unit != "%" {
+            if rows[i].before > global_max { global_max = rows[i].before }
+            if rows[i].after > global_max { global_max = rows[i].after }
+        }
+    }
+    if global_max <= 0.0 { global_max = 1.0 }
+    let before_lbl = html_escape(cur_str(c, "before_label", "Before"))
+    let after_lbl = html_escape(cur_str(c, "after_label", "After"))
+    let show_modes = cur_bool(c, "mode_selector", true)
+
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-bar-compare data-global-max=\"${fmt_f2(global_max)}\">")
+    out.push_str("<div class=\"iui-row-wrap\">")
+    let groups = cur_str_vec(c, "groups")
+    if groups.len() > 0 {
+        out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Metric filter\">")
+        for i in 0..groups.len() {
+            let g = groups[i].clone()
+            let key = if i == 0 && (g == "Overview" || g == "All") { "all" } else { g.clone() }
+            let sel = if i == 0 { "true" } else { "false" }
+            out.push_str("<button type=\"button\" role=\"tab\" aria-selected=\"${sel}\" class=\"iui-tab\" data-group=\"${html_escape(key)}\">${html_escape(g)}</button>")
+        }
+        out.push_str("</div>")
+    }
+    if show_modes {
+        out.push_str("<div class=\"iui-select-wrap iui-js-only\"><select class=\"iui-select\" name=\"iui_scale_mode\" aria-label=\"Scale mode\"><option value=\"absolute\">Absolute</option><option value=\"relative\">Normalized (%)</option><option value=\"saved\">Recovered delta</option></select><svg class=\"iui-select-chev\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M6 8l4 4 4-4\"/></svg></div>")
+    }
+    out.push_str("</div>")
+    out.push_str("<div class=\"iui-legend-inline\" data-iui-legend><span><i class=\"iui-dot iui-before\"></i>${before_lbl}</span><span><i class=\"iui-dot iui-after\"></i>${after_lbl}</span></div>")
+    out.push_str("<div>")
+    for i in 0..rows.len() {
+        render_compare_row_html(rows[i], global_max, mut out)
+    }
+    out.push_str("</div></article>")
+}
+
+priv struct SeriesData {
+    pub name: str
+    pub color: str
+    pub dashed: bool
+    pub area: bool
+    pub values: Vec<f64>
+}
+
+priv fn parse_series_list(c: std.json.Cursor) -> Vec<SeriesData> {
+    let out = Vec.new<SeriesData>()
+    let .Some(s_arr) = cur_opt_field(c, "series") else { return out }
+    let arr = s_arr
+    let idx: u64 = 0
+    loop () {
+        if idx >= 8 { break }
+        let next = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(s) = next else { break }
+        out.push(SeriesData {
+            name: cur_str(s, "name", "Series ${idx + 1}"),
+            color: sanitize_color(cur_str(s, "color", ""), palette_hex(idx)),
+            dashed: cur_bool(s, "dashed", false),
+            area: cur_bool(s, "area", idx > 0),
+            values: cur_f64_vec(s, "values"),
+        })
+        idx += 1
+        continue()
+    }
+    out
+}
+
+priv fn build_line_cfg_json(n_pts: u64, dx: f64, ymax: f64, labels: Vec<str>, series: Vec<SeriesData>) -> str {
+    let cfg = std.bytes.Bytes.with_capacity(512)
+    cfg.push_str("{\"n\":")
+    cfg.push_u64(n_pts)
+    cfg.push_str(",\"vw\":330,\"x0\":38,\"dx\":${fmt_f2(dx)},\"y0\":168,\"yh\":152,\"ymax\":${fmt_f2(ymax)},\"labels\":[")
+    for i in 0..n_pts {
+        if i > 0 { cfg.push_byte(44) }
+        let lb = if i < labels.len() { labels[i].clone() } else { "#${i + 1}" }
+        json_escape_push(mut cfg, lb)
+    }
+    cfg.push_str("],\"series\":[")
+    for s in 0..series.len() {
+        if s > 0 { cfg.push_byte(44) }
+        cfg.push_byte(91)
+        for k in 0..n_pts {
+            if k > 0 { cfg.push_byte(44) }
+            let v = if k < series[s].values.len() { series[s].values[k] } else { 0.0 }
+            cfg.push_str(fmt_clean(v))
+        }
+        cfg.push_byte(93)
+    }
+    cfg.push_str("]}")
+    bytes_to_str(cfg)
+}
+
+priv fn render_line_svg(title: str, n_pts: u64, dx: f64, ymax: f64, labels: Vec<str>, series: Vec<SeriesData>, mut out: std.bytes.Bytes) {
+    let x0: f64 = 38.0
+    let y0: f64 = 168.0
+    let yh: f64 = 152.0
+    let last_idx = n_pts - 1
+    out.push_str("<div class=\"iui-plot-wrap\"><svg class=\"iui-svg\" viewBox=\"0 0 330 194\" role=\"img\" aria-label=\"${title}\">")
+    for t in 0..5 {
+        let frac = t.to_f64() / 4.0
+        let gy = y0 - frac * yh
+        out.push_str("<line x1=\"38\" y1=\"${fmt_f1(gy)}\" x2=\"318\" y2=\"${fmt_f1(gy)}\" stroke=\"var(--iui-line)\" stroke-dasharray=\"2 4\"/>")
+        out.push_str("<text x=\"32\" y=\"${fmt_f1(gy + 3.5)}\" text-anchor=\"end\">${fmt_compact(ymax * frac)}</text>")
+    }
+    for s in 0..series.len() {
+        let pts = std.bytes.Bytes.with_capacity(n_pts * 16)
+        for i in 0..n_pts {
+            if i > 0 { pts.push_byte(32) }
+            let v = if i < series[s].values.len() { series[s].values[i] } else { 0.0 }
+            pts.push_str("${fmt_f1(x0 + i.to_f64() * dx)},${fmt_f1(y0 - (v / ymax) * yh)}")
+        }
+        let pstr = bytes_to_str(pts)
+        if series[s].area {
+            out.push_str("<polygon points=\"38.0,168.0 ${pstr} ${fmt_f1(x0 + last_idx.to_f64() * dx)},168.0\" fill=\"${series[s].color}\" opacity=\"0.10\"/>")
+        }
+        let dash = if series[s].dashed { " stroke-dasharray=\"5 4\"" } else { "" }
+        out.push_str("<polyline points=\"${pstr}\" fill=\"none\" stroke=\"${series[s].color}\" stroke-width=\"2.2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"${dash}/>")
+    }
+    let cx = x0 + last_idx.to_f64() * dx
+    out.push_str("<g data-cursor transform=\"translate(${fmt_f1(cx)} 0)\"><line x1=\"0\" y1=\"16\" x2=\"0\" y2=\"168\" stroke=\"var(--iui-dim)\" stroke-opacity=\"0.55\"/>")
+    for s in 0..series.len() {
+        let lv = if last_idx < series[s].values.len() { series[s].values[last_idx] } else { 0.0 }
+        out.push_str("<circle data-series-dot cx=\"0\" cy=\"${fmt_f1(y0 - (lv / ymax) * yh)}\" r=\"4.5\" fill=\"${series[s].color}\"/>")
+    }
+    out.push_str("</g>")
+    if labels.len() >= 1 {
+        out.push_str("<text x=\"38\" y=\"187\" text-anchor=\"start\">${html_escape(labels[0])}</text>")
+    }
+    if labels.len() >= 3 {
+        let mid = labels.len() / 2
+        out.push_str("<text x=\"${fmt_f1(x0 + mid.to_f64() * dx)}\" y=\"187\" text-anchor=\"middle\">${html_escape(labels[mid])}</text>")
+    }
+    if labels.len() >= 2 {
+        out.push_str("<text x=\"318\" y=\"187\" text-anchor=\"end\">${html_escape(labels[labels.len() - 1])}</text>")
+    }
+    out.push_str("</svg></div>")
+}
+
+pub fn render_line_chart(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_LINE_SCRUB)
+    let title = html_escape(cur_str(c, "title", "Trend"))
+    let unit = html_escape(cur_str(c, "unit", ""))
+    let labels = cur_str_vec(c, "labels")
+    let series = parse_series_list(c)
+    let n_pts: u64 = labels.len()
+    let raw_max: f64 = 0.0
+    for s in 0..series.len() {
+        if series[s].values.len() > n_pts { n_pts = series[s].values.len() }
+        for k in 0..series[s].values.len() {
+            if series[s].values[k] > raw_max { raw_max = series[s].values[k] }
+        }
+    }
+    if n_pts == 0 { n_pts = 1 }
+    let ymax = nice_max(raw_max)
+    let dx: f64 = if n_pts > 1 { 280.0 / (n_pts - 1).to_f64() } else { 0.0 }
+    let last_idx = n_pts - 1
+    let cfg_s = build_line_cfg_json(n_pts, dx, ymax, labels, series)
+
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-line=\"${html_escape(cfg_s)}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3><span class=\"iui-xs\">${unit}</span></div>")
+    out.push_str("<div class=\"iui-legend-grid\" style=\"grid-template-columns:repeat(${std.num.min(series.len(), 3)},minmax(0,1fr))\" aria-live=\"polite\">")
+    for s in 0..series.len() {
+        let lv = if last_idx < series[s].values.len() { series[s].values[last_idx] } else { 0.0 }
+        out.push_str("<span class=\"iui-legend-item\" style=\"--c:${series[s].color}\"><span class=\"iui-xs\">${html_escape(series[s].name)}</span><b data-series-val>${fmt_compact(lv)}</b></span>")
+    }
+    out.push_str("</div>")
+    render_line_svg(title, n_pts, dx, ymax, labels, series, mut out)
+    if n_pts > 1 {
+        let end_lbl = if last_idx < labels.len() { html_escape(labels[last_idx]) } else { "#${n_pts}" }
+        out.push_str("<div class=\"iui-js-only\"><div class=\"iui-between\"><span class=\"iui-xs\">Inspect point</span><b data-day-label style=\"font-size:13px\">${end_lbl}</b></div><input class=\"iui-range\" name=\"iui_line_idx\" type=\"range\" min=\"0\" max=\"${last_idx}\" value=\"${last_idx}\" aria-label=\"Inspect data point\"></div>")
+    }
+    out.push_str("</article>")
+}
+
+priv fn push_gauge_item_json(it: std.json.Cursor, mut jb: std.bytes.Bytes) {
+    let icon_name = cur_str(it, "icon", "laptop")
+    jb.push_str("{\"name\":")
+    json_escape_push(mut jb, cur_str(it, "name", "Node"))
+    jb.push_str(",\"sub\":")
+    json_escape_push(mut jb, cur_str(it, "subtitle", ""))
+    jb.push_str(",\"status\":")
+    json_escape_push(mut jb, cur_str(it, "status", "Online"))
+    jb.push_str(",\"icon\":")
+    json_escape_push(mut jb, icon_path(icon_name))
+    jb.push_str(",\"gauges\":[")
+    if cur_opt_field(it, "gauges") is .Some(garr) {
+        let ga = garr
+        let gi: u64 = 0
+        loop () {
+            if gi >= 4 { break }
+            let nxt = ga.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(g) = nxt else { break }
+            if gi > 0 { jb.push_byte(44) }
+            let pct = std.f64.clamp(cur_f64(g, "percent", 0.0), 0.0, 100.0)
+            jb.push_str("{\"val\":")
+            json_escape_push(mut jb, cur_str(g, "value", "${fmt_fixed(pct, 0)}%"))
+            jb.push_str(",\"sub\":")
+            json_escape_push(mut jb, cur_str(g, "sub", "${fmt_fixed(pct, 0)}% capacity"))
+            jb.push_str(",\"pct\":")
+            jb.push_str(fmt_f1(pct))
+            jb.push_byte(125)
+            gi += 1
+            continue()
+        }
+    }
+    jb.push_str("],\"meta\":[")
+    if cur_opt_field(it, "meta") is .Some(marr) {
+        let ma = marr
+        let mi: u64 = 0
+        loop () {
+            if mi >= 8 { break }
+            let nxt = ma.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(m) = nxt else { break }
+            if mi > 0 { jb.push_byte(44) }
+            jb.push_byte(91)
+            json_escape_push(mut jb, html_escape(cur_str(m, "label", "")))
+            jb.push_byte(44)
+            json_escape_push(mut jb, html_escape(cur_str(m, "value", "")))
+            jb.push_byte(93)
+            mi += 1
+            continue()
+        }
+    }
+    let bp = std.f64.clamp(cur_f64(it, "bar_percent", 0.0), 0.0, 100.0)
+    jb.push_str("],\"bar_val\":")
+    json_escape_push(mut jb, cur_str(it, "bar_value", "${fmt_fixed(bp, 0)}%"))
+    jb.push_str(",\"bar_pct\":")
+    jb.push_str(fmt_f1(bp))
+    jb.push_byte(125)
+}
+
+priv fn render_gauge_rings(first: std.json.Cursor, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-pair\">")
+    let .Some(garr) = cur_opt_field(first, "gauges") else {
+        out.push_str("</div>")
+        return
+    }
+    let ga = garr
+    let gi: u64 = 0
+    loop () {
+        if gi >= 4 { break }
+        let nxt = ga.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(g) = nxt else { break }
+        let pct = std.f64.clamp(cur_f64(g, "percent", 0.0), 0.0, 100.0)
+        let col = sanitize_color(cur_str(g, "color", ""), palette_hex(gi))
+        let gv = html_escape(cur_str(g, "value", "${fmt_fixed(pct, 0)}%"))
+        let gs = html_escape(cur_str(g, "sub", "${fmt_fixed(pct, 0)}% capacity"))
+        let gl = html_escape(cur_str(g, "label", "Metric"))
+        out.push_str("<div class=\"iui-gauge-card\" data-gauge><div class=\"iui-gauge-ring\"><svg viewBox=\"0 0 120 120\" aria-hidden=\"true\"><circle cx=\"60\" cy=\"60\" r=\"50\" fill=\"none\" stroke=\"var(--iui-track)\" stroke-width=\"11\"/><circle data-arc cx=\"60\" cy=\"60\" r=\"50\" fill=\"none\" stroke=\"${col}\" stroke-width=\"11\" pathLength=\"100\" stroke-dasharray=\"${fmt_f1(pct)} 100\" stroke-linecap=\"round\"/></svg><div class=\"iui-gauge-center\"><b data-gval>${gv}</b><small data-gsub>${gs}</small></div></div><span class=\"iui-sub\">${gl}</span></div>")
+        gi += 1
+        continue()
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_gauge_meta(first: std.json.Cursor, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-rule iui-stack-sm\" data-meta-rows>")
+    if cur_opt_field(first, "meta") is .Some(marr) {
+        let ma = marr
+        let mi: u64 = 0
+        loop () {
+            if mi >= 8 { break }
+            let nxt = ma.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(m) = nxt else { break }
+            out.push_str("<div class=\"iui-between\"><span class=\"iui-sub\">${html_escape(cur_str(m, "label", ""))}</span><b>${html_escape(cur_str(m, "value", ""))}</b></div>")
+            mi += 1
+            continue()
+        }
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_radial_gauges(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let .Some(nodes_cur) = cur_opt_field(c, "nodes") else { return }
+    let jb = std.bytes.Bytes.with_capacity(1024)
+    jb.push_byte(91)
+    let tab_names = Vec.new<str>()
+    let first_opt: Option<std.json.Cursor> = .None
+    let arr = nodes_cur
+    let idx: u64 = 0
+    loop () {
+        if idx >= 8 { break }
+        let next = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = next else { break }
+        if idx == 0 { first_opt = .Some(it) }
+        if idx > 0 { jb.push_byte(44) }
+        push_gauge_item_json(it, mut jb)
+        tab_names.push(cur_str(it, "tab", cur_str(it, "name", "Node ${idx + 1}")))
+        idx += 1
+        continue()
+    }
+    jb.push_byte(93)
+    let .Some(first) = first_opt else { return }
+    if tab_names.len() > 1 {
+        ctx_enable(mut ctx, FEAT_GAUGES)
+    }
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-gauges=\"${html_escape(bytes_to_str(jb))}\">")
+    if tab_names.len() > 1 {
+        out.push_str("<div class=\"iui-choices\" role=\"tablist\" aria-label=\"Host selector\">")
+        for i in 0..tab_names.len() {
+            let sel = if i == 0 { "true" } else { "false" }
+            out.push_str("<button type=\"button\" role=\"tab\" aria-selected=\"${sel}\" class=\"iui-tab\">${html_escape(tab_names[i])}</button>")
+        }
+        out.push_str("</div>")
+    }
+    let ic = icon_path(cur_str(first, "icon", "laptop"))
+    out.push_str("<div class=\"iui-device\"><svg class=\"iui-device-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path data-dev-path d=\"${ic}\"/></svg><div><h3 class=\"iui-h3\" data-dev-title>${html_escape(cur_str(first, "name", ""))}</h3><div class=\"iui-xs\" data-dev-sub>${html_escape(cur_str(first, "subtitle", ""))}</div><div class=\"iui-xs iui-pos\" data-dev-status>● ${html_escape(cur_str(first, "status", "Online"))}</div></div></div>")
+    render_gauge_rings(first, mut out)
+    render_gauge_meta(first, mut out)
+    let bl = cur_str(first, "bar_label", "")
+    if !bl.is_empty() {
+        let bp = std.f64.clamp(cur_f64(first, "bar_percent", 0.0), 0.0, 100.0)
+        let bv = html_escape(cur_str(first, "bar_value", "${fmt_fixed(bp, 0)}%"))
+        out.push_str("<div class=\"iui-stack-sm\" style=\"gap:6px\"><div class=\"iui-between\"><span class=\"iui-sub\">${html_escape(bl)}</span><b data-bar-val>${bv}</b></div><div class=\"iui-track-sm\"><div class=\"iui-fill\" data-bar-fill style=\"width:${fmt_f1(bp)}%;background:var(--iui-blue)\"></div></div></div>")
+    }
+    out.push_str("</article>")
+}
+
+pub fn render_donut(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(sl_cur) = cur_opt_field(c, "slices") else { return }
+    let labels = Vec.new<str>()
+    let values = Vec.new<f64>()
+    let colors = Vec.new<str>()
+    let arr = sl_cur
+    let total: f64 = 0.0
+    let idx: u64 = 0
+    loop () {
+        if idx >= 12 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(s) = nxt else { break }
+        let v = std.f64.max(0.0, cur_f64(s, "value", 0.0))
+        labels.push(cur_str(s, "label", "Slice ${idx + 1}"))
+        values.push(v)
+        colors.push(sanitize_color(cur_str(s, "color", ""), palette_hex(idx)))
+        total += v
+        idx += 1
+        continue()
+    }
+    if total <= 0.0 { return }
+    let unit = cur_str(c, "unit", "%")
+
+    out.push_str("<article class=\"iui-surface iui-stack\">")
+    out.push_str("<svg class=\"iui-svg\" style=\"max-width:260px;margin:10px auto 14px\" viewBox=\"0 0 200 200\" role=\"img\" aria-label=\"Distribution chart\">")
+    let cum: f64 = 0.0
+    let gap: f64 = 0.6
+    for i in 0..values.len() {
+        let pct = (values[i] / total) * 100.0
+        let draw_len = std.f64.max(0.4, pct - gap)
+        let offset = 25.0 - cum
+        out.push_str("<circle cx=\"100\" cy=\"100\" r=\"72\" fill=\"none\" stroke=\"${colors[i]}\" stroke-width=\"40\" pathLength=\"100\" stroke-dasharray=\"${fmt_f2(draw_len)} 100\" stroke-dashoffset=\"${fmt_f2(offset)}\"/>")
+        cum += pct
+    }
+    out.push_str("</svg><div class=\"iui-legend-grid\">")
+    for i in 0..values.len() {
+        let pct = (values[i] / total) * 100.0
+        let val_s = if unit == "%" { "${fmt_clean(pct)}%" } else { "${fmt_clean(values[i])} ${html_escape(unit)}" }
+        out.push_str("<span class=\"iui-legend-item\" style=\"--c:${colors[i]}\"><span class=\"iui-xs\">${html_escape(labels[i])}</span><b>${val_s}</b></span>")
+    }
+    out.push_str("</div></article>")
+}
+
+priv fn build_scatter_cfg(xlabel: str, xmax: f64, s_names: Vec<str>, s_colors: Vec<str>, pt_s: Vec<u64>, pt_x: Vec<f64>, pt_y: Vec<f64>) -> str {
+    let cfg = std.bytes.Bytes.with_capacity(1024)
+    cfg.push_str("{\"vw\":330,\"xlabel\":")
+    json_escape_push(mut cfg, xlabel)
+    cfg.push_str(",\"xs\":[")
+    for i in 0..pt_x.len() {
+        if i > 0 { cfg.push_byte(44) }
+        cfg.push_str(fmt_f1(38.0 + (pt_x[i] / xmax) * 278.0))
+    }
+    cfg.push_str("],\"pts\":[")
+    for i in 0..pt_x.len() {
+        if i > 0 { cfg.push_byte(44) }
+        let idx = pt_s[i]
+        cfg.push_str("{\"s\":")
+        json_escape_push(mut cfg, html_escape(s_names[idx]))
+        cfg.push_str(",\"c\":")
+        json_escape_push(mut cfg, s_colors[idx])
+        cfg.push_str(",\"x\":${fmt_clean(pt_x[i])},\"y\":${fmt_clean(pt_y[i])},\"sx\":${fmt_f1(38.0 + (pt_x[i] / xmax) * 278.0)}}")
+    }
+    cfg.push_str("]}")
+    bytes_to_str(cfg)
+}
+
+priv fn collect_scatter_points(sr: std.json.Cursor, si: u64, mut pt_s: Vec<u64>, mut pt_x: Vec<f64>, mut pt_y: Vec<f64>, mut max_x: f64, mut max_y: f64) {
+    let .Some(p_cur) = cur_opt_field(sr, "points") else { return }
+    let pa = p_cur
+    let pi: u64 = 0
+    loop () {
+        if pi >= 120 { break }
+        let pnxt = pa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(pt) = pnxt else { break }
+        let xv = cur_f64(pt, "x", 0.0)
+        let yv = cur_f64(pt, "y", 0.0)
+        if xv > max_x { max_x = xv }
+        if yv > max_y { max_y = yv }
+        pt_s.push(si)
+        pt_x.push(xv)
+        pt_y.push(yv)
+        pi += 1
+        continue()
+    }
+}
+
+pub fn render_scatter(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_SCATTER)
+    let xlabel = cur_str(c, "x_label", "X")
+    let ylabel = cur_str(c, "y_label", "Y")
+    let .Some(s_cur) = cur_opt_field(c, "series") else { return }
+    let s_names = Vec.new<str>()
+    let s_colors = Vec.new<str>()
+    let pt_s = Vec.new<u64>()
+    let pt_x = Vec.new<f64>()
+    let pt_y = Vec.new<f64>()
+    let max_x: f64 = 0.0
+    let max_y: f64 = 0.0
+    let arr = s_cur
+    let si: u64 = 0
+    loop () {
+        if si >= 6 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(sr) = nxt else { break }
+        s_names.push(cur_str(sr, "name", "Series ${si + 1}"))
+        s_colors.push(sanitize_color(cur_str(sr, "color", ""), palette_hex(si)))
+        collect_scatter_points(sr, si, mut pt_s, mut pt_x, mut pt_y, mut max_x, mut max_y)
+        si += 1
+        continue()
+    }
+    let xmax = nice_max(max_x)
+    let ymax = nice_max(max_y)
+    let cfg_s = build_scatter_cfg(xlabel, xmax, s_names, s_colors, pt_s, pt_x, pt_y)
+
+    out.push_str("<article class=\"iui-surface iui-stack\" data-iui-scatter=\"${html_escape(cfg_s)}\">")
+    out.push_str("<div class=\"iui-xs\">${html_escape(ylabel)} vs. ${html_escape(xlabel)} · tap or hover points</div>")
+    out.push_str("<div class=\"iui-plot-wrap\"><div class=\"iui-tooltip\" hidden></div><svg class=\"iui-svg\" viewBox=\"0 0 330 190\" role=\"img\" aria-label=\"Scatter plot\">")
+    for t in 0..5 {
+        let f = t.to_f64() / 4.0
+        let gy = 164.0 - f * 144.0
+        out.push_str("<line x1=\"38\" y1=\"${fmt_f1(gy)}\" x2=\"316\" y2=\"${fmt_f1(gy)}\" stroke=\"var(--iui-line)\" stroke-dasharray=\"2 4\"/>")
+        out.push_str("<text x=\"32\" y=\"${fmt_f1(gy + 3.5)}\" text-anchor=\"end\">${fmt_compact(ymax * f)}</text>")
+        out.push_str("<text x=\"${fmt_f1(38.0 + f * 278.0)}\" y=\"182\" text-anchor=\"middle\">${fmt_compact(xmax * f)}</text>")
+    }
+    out.push_str("<line data-guide x1=\"38\" y1=\"20\" x2=\"38\" y2=\"164\" stroke=\"var(--iui-dim)\" stroke-opacity=\"0.5\" style=\"opacity:0\"/>")
+    for i in 0..pt_x.len() {
+        let sx = 38.0 + (pt_x[i] / xmax) * 278.0
+        let sy = 164.0 - (pt_y[i] / ymax) * 144.0
+        out.push_str("<circle cx=\"${fmt_f1(sx)}\" cy=\"${fmt_f1(sy)}\" r=\"4.5\" fill=\"${s_colors[pt_s[i]]}\"/>")
+    }
+    out.push_str("</svg></div><div class=\"iui-legend-inline\" style=\"justify-content:center\">")
+    for i in 0..s_names.len() {
+        out.push_str("<span><i class=\"iui-dot\" style=\"background:${s_colors[i]}\"></i>${html_escape(s_names[i])}</span>")
+    }
+    out.push_str("</div></article>")
+}
+
+priv fn parse_heatmap_row(rc: std.json.Cursor, mut max_v: f64) -> Vec<f64> {
+    let row = Vec.new<f64>()
+    let rc_m = rc
+    let ci: u64 = 0
+    loop () {
+        if ci >= 31 { break }
+        let cn = rc_m.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(cell) = cn else { break }
+        let v = std.f64.max(0.0, cell.as_f64() catch { std.json.Bad { .. } => 0.0 })
+        if v > max_v { max_v = v }
+        row.push(v)
+        ci += 1
+        continue()
+    }
+    row
+}
+
+pub fn render_heatmap(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let title = html_escape(cur_str(c, "title", "Activity intensity"))
+    let row_labels = cur_str_vec(c, "rows")
+    let col_labels = cur_str_vec(c, "col_labels")
+    let .Some(v_cur) = cur_opt_field(c, "values") else { return }
+    let grid = Vec.new<Vec<f64>>()
+    let max_v: f64 = 0.0
+    let max_cols: u64 = 0
+    let arr = v_cur
+    let ri: u64 = 0
+    loop () {
+        if ri >= 14 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(rc) = nxt else { break }
+        let row = parse_heatmap_row(rc, mut max_v)
+        if row.len() > max_cols { max_cols = row.len() }
+        grid.push(move row)
+        ri += 1
+        continue()
+    }
+    if grid.len() == 0 || max_cols == 0 { return }
+    if max_v <= 0.0 { max_v = 1.0 }
+    let cell_w: f64 = 304.0 / max_cols.to_f64()
+    let svg_h: f64 = grid.len().to_f64() * 18.0 + 22.0
+    out.push_str("<article class=\"iui-surface iui-stack-sm\"><h3 class=\"iui-h3\">${title}</h3><svg class=\"iui-svg\" viewBox=\"0 0 330 ${fmt_f1(svg_h)}\" role=\"img\" aria-label=\"${title}\">")
+    for r in 0..grid.len() {
+        let y = r.to_f64() * 18.0
+        let rl = if r < row_labels.len() { html_escape(row_labels[r]) } else { "" }
+        out.push_str("<text x=\"10\" y=\"${fmt_f1(y + 11.5)}\" text-anchor=\"middle\">${rl}</text>")
+        for col in 0..grid[r].len() {
+            let op = 0.12 + (grid[r][col] / max_v) * 0.85
+            out.push_str("<rect x=\"${fmt_f1(22.0 + col.to_f64() * cell_w)}\" y=\"${fmt_f1(y)}\" width=\"${fmt_f1(std.f64.max(2.0, cell_w - 2.5))}\" height=\"15\" rx=\"3\" fill=\"#29ab80\" fill-opacity=\"${fmt_f2(op)}\"/>")
+        }
+    }
+    let ly = svg_h - 4.0
+    for i in 0..col_labels.len() {
+        let fx = if col_labels.len() > 1 { i.to_f64() / (col_labels.len() - 1).to_f64() } else { 0.0 }
+        out.push_str("<text x=\"${fmt_f1(26.0 + fx * 288.0)}\" y=\"${fmt_f1(ly)}\" text-anchor=\"middle\">${html_escape(col_labels[i])}</text>")
+    }
+    out.push_str("</svg></article>")
+}
+
+pub fn render_storage_treemap(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_THEME_SYNC)
+    let title = html_escape(cur_str(c, "title", "Storage allocation"))
+    let used_label = html_escape(cur_str(c, "used_label", ""))
+    let cap_label = html_escape(cur_str(c, "capacity_label", ""))
+    let unit = html_escape(cur_str(c, "unit", "GB"))
+    let .Some(it_cur) = cur_opt_field(c, "items") else { return }
+    let names = Vec.new<str>()
+    let vals = Vec.new<f64>()
+    let cols = Vec.new<str>()
+    let total: f64 = 0.0
+    let arr = it_cur
+    let idx: u64 = 0
+    loop () {
+        if idx >= 16 { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let v = std.f64.max(0.0, cur_f64(it, "value", 0.0))
+        names.push(cur_str(it, "label", "Item ${idx + 1}"))
+        vals.push(v)
+        cols.push(sanitize_color(cur_str(it, "color", ""), palette_hex(idx)))
+        total += v
+        idx += 1
+        continue()
+    }
+    if total <= 0.0 { return }
+
+    out.push_str("<div class=\"iui-stack\">")
+    out.push_str("<article class=\"iui-surface iui-stack-sm\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3>${render_icon("drive", "iui-icon")}</div>")
+    if !used_label.is_empty() {
+        out.push_str("<div><b class=\"iui-num\" style=\"margin:0\">${used_label}</b><div class=\"iui-xs\">${cap_label}</div></div>")
+    }
+    out.push_str("<div class=\"iui-track\" style=\"height:16px\">")
+    for i in 0..vals.len() {
+        let wp = (vals[i] / total) * 100.0
+        out.push_str("<div style=\"width:${fmt_f2(wp)}%;background:${cols[i]}\"></div>")
+    }
+    out.push_str("</div><div class=\"iui-stack-sm\" style=\"gap:7px;padding-top:4px\">")
+    for i in 0..vals.len() {
+        out.push_str("<div class=\"iui-between\"><span><i class=\"iui-dot\" style=\"background:${cols[i]}\"></i>${html_escape(names[i])}</span><b>${fmt_clean(vals[i])} ${unit}</b></div>")
+    }
+    out.push_str("</div></article>")
+
+    // Algorithmic squarified area-proportional treemap
+    let rects = squarify_treemap(vals, 340.0, 210.0)
+    out.push_str("<article class=\"iui-surface iui-stack-sm\"><h3 class=\"iui-h3\">Proportional treemap</h3><svg class=\"iui-svg\" viewBox=\"0 0 340 210\" role=\"img\" aria-label=\"Area-proportional treemap\">")
+    for i in 0..rects.len() {
+        let r = rects[i]
+        let k = r.idx
+        let pad: f64 = 2.0
+        let rx = r.x + pad
+        let ry = r.y + pad
+        let rw = std.f64.max(2.0, r.w - pad * 2.0)
+        let rh = std.f64.max(2.0, r.h - pad * 2.0)
+        let ink = pick_ink(cols[k])
+        out.push_str("<rect x=\"${fmt_f1(rx)}\" y=\"${fmt_f1(ry)}\" width=\"${fmt_f1(rw)}\" height=\"${fmt_f1(rh)}\" rx=\"8\" fill=\"${cols[k]}\"/>")
+        if rw >= 54.0 && rh >= 36.0 {
+            out.push_str("<text x=\"${fmt_f1(rx + 9.0)}\" y=\"${fmt_f1(ry + 18.0)}\" style=\"fill:${ink};font-weight:600;font-size:11px\">${html_escape(names[k])}</text>")
+            out.push_str("<text x=\"${fmt_f1(rx + 9.0)}\" y=\"${fmt_f1(ry + 32.0)}\" style=\"fill:${ink};opacity:0.86;font-size:10.5px\">${fmt_clean(vals[k])} ${unit}</text>")
+        } else if rw >= 30.0 && rh >= 22.0 {
+            out.push_str("<text x=\"${fmt_f1(rx + rw / 2.0)}\" y=\"${fmt_f1(ry + rh / 2.0 + 3.5)}\" text-anchor=\"middle\" style=\"fill:${ink};font-weight:600;font-size:10px\">${fmt_clean(vals[k])}</text>")
+        }
+    }
+    out.push_str("</svg><div class=\"iui-xs\">True area-proportional squarified layout computed from exact values.</div></article></div>")
+}
+
+pub fn render_efficiency_bar(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_THEME_SYNC)
+    let before = cur_f64(c, "before", 100.0)
+    let after = cur_f64(c, "after", 20.0)
+    let retained = if before > 0.0 { std.f64.clamp((after / before) * 100.0, 0.0, 100.0) } else { 0.0 }
+    let recovered = 100.0 - retained
+    let label = html_escape(cur_str(c, "label", "Original footprint"))
+    let takeaway = cur_str(c, "takeaway", "")
+    let col = sanitize_color(cur_str(c, "color", ""), "#29ab80")
+    let ink = pick_ink(col)
+
+    out.push_str("<div class=\"iui-stack-sm\">")
+    out.push_str("<div><div class=\"iui-sub\">${label}</div><b class=\"iui-num\" style=\"margin:2px 0\">100%</b></div>")
+    out.push_str("<div class=\"iui-segbar\" role=\"img\" aria-label=\"${fmt_f1(retained)}% retained, ${fmt_f1(recovered)}% recovered\">")
+    out.push_str("<div class=\"iui-seg\" data-iui-auto-ink style=\"width:${fmt_f2(std.f64.max(12.0, retained))}%;background:${col};color:${ink}\">${fmt_f1(retained)}%</div>")
+    out.push_str("<div class=\"iui-seg\" style=\"flex:1;background:var(--iui-card);color:var(--iui-ink)\">${fmt_f1(recovered)}% recovered</div>")
+    out.push_str("</div>")
+    if !takeaway.is_empty() {
+        out.push_str("<p class=\"iui-sub\" style=\"color:var(--iui-ink)\">${html_escape(takeaway)}</p>")
+    }
+    out.push_str("</div>")
+}

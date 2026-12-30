@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Blood v0.0.28</title>
+<style>
+html{color-scheme:light dark;margin:0;padding:0}
+body{margin:0;padding:0;background:var(--background,light-dark(#ffffff,#000000));color:var(--foreground,light-dark(#141518,#f5f5f7));font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.iui-root{--iui-paper:var(--background,light-dark(#ffffff,#000000));--iui-card:var(--card,light-dark(#f6f7f9,#161618));--iui-soft:color-mix(in srgb,var(--iui-card) 82%,var(--iui-ink));--iui-track:color-mix(in srgb,var(--iui-ink) 11%,transparent);--iui-line:var(--border,light-dark(#e2e4e8,#2c2c2e));--iui-ink:var(--foreground,light-dark(#141518,#f5f5f7));--iui-dim:var(--muted-foreground,light-dark(#5f6368,#9d9da6));--iui-green:var(--success,light-dark(#0e8355,#34c759));--iui-blue:var(--chart-1,#588bd9);--iui-violet:var(--chart-2,#9370ce);--iui-amber:#e2a93b;--iui-red:#db6262;max-width:720px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:30px}
+.iui-root *,.iui-root *::before,.iui-root *::after{box-sizing:border-box;min-width:0}
+.iui-root h1,.iui-root h2,.iui-root h3,.iui-root p,.iui-root figure{margin:0}
+.iui-header{display:grid;gap:6px}
+.iui-eyebrow{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--iui-green)}
+.iui-h1{font-size:clamp(26px,6vw,34px);font-weight:700;letter-spacing:-.035em;line-height:1.14}
+.iui-h2{font-size:clamp(19px,4.8vw,22px);font-weight:700;letter-spacing:-.025em;line-height:1.22}
+.iui-h3{font-size:16px;font-weight:600;letter-spacing:-.015em;line-height:1.25}
+.iui-sub,.iui-dim{color:var(--iui-dim);font-size:13px;line-height:1.45}
+.iui-xs{color:var(--iui-dim);font-size:12px;line-height:1.4}
+.iui-section{display:grid;gap:14px}
+.iui-surface{background:var(--iui-card);border:1px solid var(--iui-line);border-radius:18px;padding:16px}
+.iui-stack{display:grid;gap:16px}
+.iui-stack-sm{display:grid;gap:10px}
+.iui-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.iui-trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.iui-between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.iui-row-wrap{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.iui-rule{border-top:1px solid var(--iui-line);padding-top:14px}
+.iui-num{display:block;font-size:clamp(24px,6.8vw,34px);font-weight:700;letter-spacing:-.035em;line-height:1.12;margin:6px 0 4px}
+.iui-val{font-size:15px;font-weight:600}
+.iui-pos{color:var(--iui-green);font-weight:600}
+.iui-icon{width:17px;height:17px;display:inline-block;vertical-align:-3px;margin-right:6px;flex-shrink:0}
+.iui-spark{display:block;width:100%;height:38px;margin-top:8px}
+.iui-choices{display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none}
+.iui-choices::-webkit-scrollbar{display:none}
+.iui-tab{border:0;border-radius:999px;background:transparent;color:var(--iui-dim);padding:8px 14px;font:inherit;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background .16s,color .16s}
+.iui-tab[aria-selected=true]{background:color-mix(in srgb,var(--iui-ink) 13%,transparent);color:var(--iui-ink)}
+.iui-btn{border:1px solid var(--iui-line);border-radius:999px;background:transparent;color:var(--iui-ink);padding:8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.iui-btn:hover{border-color:var(--iui-green)}
+.iui-btn:disabled{opacity:.38;cursor:not-allowed}
+.iui-btn[aria-pressed=true]{background:var(--iui-green);border-color:var(--iui-green);color:#09090b;font-weight:600}
+.iui-select-wrap{position:relative;min-width:155px}
+.iui-select{appearance:none;-webkit-appearance:none;width:100%;border:1px solid var(--iui-line);border-radius:999px;background:var(--iui-card);color:var(--iui-ink);padding:8px 32px 8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.iui-select-chev{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:14px;height:14px;pointer-events:none;color:var(--iui-dim)}
+.iui-btn:focus-visible,.iui-tab:focus-visible,.iui-select:focus-visible,.iui-range:focus-visible,.iui-search:focus-visible{outline:2px solid var(--iui-blue);outline-offset:2px}
+.iui-range{appearance:none;-webkit-appearance:none;width:100%;height:6px;margin:14px 0 6px;background:var(--iui-track);border-radius:999px;cursor:pointer}
+.iui-range::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:36px;height:22px;border-radius:999px;background:#ffffff;border:1px solid color-mix(in srgb,#000 18%,transparent);box-shadow:0 1px 5px color-mix(in srgb,#000 38%,transparent)}
+.iui-range::-moz-range-thumb{width:36px;height:22px;border-radius:999px;background:#ffffff;border:1px solid color-mix(in srgb,#000 18%,transparent);box-shadow:0 1px 5px color-mix(in srgb,#000 38%,transparent)}
+.iui-legend-inline{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--iui-dim)}
+.iui-dot{display:inline-block;width:9px;height:9px;border-radius:999px;margin-right:6px;vertical-align:middle}
+.iui-bar-row{padding:14px 0;border-top:1px solid var(--iui-line)}
+.iui-bar-row:first-child{border-top:0;padding-top:4px}
+.iui-bar-row:last-child{padding-bottom:2px}
+.iui-bar-btn{width:100%;background:transparent;border:0;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer;display:grid;gap:8px}
+.iui-bar-grid{display:grid;grid-template-columns:1fr 88px;gap:10px;align-items:center}
+.iui-bar-val{text-align:right;font-size:13px;white-space:nowrap}
+.iui-track{height:12px;border-radius:999px;background:var(--iui-track);overflow:hidden;display:flex}
+.iui-track-sm{height:8px;border-radius:999px;background:var(--iui-track);overflow:hidden;display:flex}
+.iui-fill{height:100%;border-radius:999px;transition:width .28s cubic-bezier(.22,1,.36,1)}
+.iui-before{background:color-mix(in srgb,var(--iui-dim) 72%,var(--iui-ink))}
+.iui-after{background:var(--iui-green)}
+.iui-note{margin-top:8px;padding-top:8px;border-top:1px solid var(--iui-line);font-size:12px;color:var(--iui-dim);line-height:1.5}
+.iui-note[hidden]{display:none}
+.iui-svg{display:block;width:100%;height:auto}
+.iui-svg text{fill:var(--iui-dim);font:11px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+.iui-legend-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 10px;font-size:13px}
+.iui-legend-item{border-left:3.5px solid var(--c);padding-left:9px;display:grid;gap:2px}
+.iui-device{display:flex;align-items:center;gap:12px}
+.iui-device-icon{width:56px;height:56px;padding:13px;border-radius:14px;background:var(--iui-soft);color:var(--iui-ink);flex-shrink:0}
+.iui-gauge-card{display:grid;gap:8px;justify-items:center;text-align:center}
+.iui-gauge-ring{position:relative;width:100%;max-width:160px;aspect-ratio:1}
+.iui-gauge-ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.iui-gauge-center{position:absolute;inset:0;display:grid;place-content:center;gap:2px;padding:14px}
+.iui-gauge-center b{font-size:clamp(18px,5.2vw,26px);line-height:1.1}
+.iui-gauge-center small{font-size:12px;color:var(--iui-dim)}
+.iui-dotgrid{background-image:radial-gradient(color-mix(in srgb,var(--iui-ink) 12%,transparent) 1px,transparent 1px);background-size:16px 16px}
+.iui-topo-node{border:1px solid var(--iui-line);border-radius:14px;padding:12px;text-align:center;display:grid;gap:3px;justify-items:center;background:color-mix(in srgb,var(--iui-paper) 55%,var(--iui-card))}
+.iui-segbar{width:100%;height:38px;border-radius:11px;overflow:hidden;display:flex;border:1px solid var(--iui-line);font-size:13px;font-weight:600}
+.iui-seg{display:grid;place-items:center;height:100%;white-space:nowrap;overflow:hidden;padding:0 6px}
+.iui-plot-wrap{position:relative}
+.iui-tooltip{position:absolute;z-index:4;pointer-events:none;background:color-mix(in srgb,var(--iui-card) 94%,var(--iui-paper));border:1px solid var(--iui-line);border-radius:11px;padding:8px 11px;font-size:12px;box-shadow:0 8px 24px color-mix(in srgb,#000 35%,transparent);min-width:130px}
+.iui-tooltip[hidden]{display:none}
+.iui-check-item{display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-top:1px solid var(--iui-line);cursor:pointer}
+.iui-check-item:first-child{border-top:0}
+.iui-check-box{width:20px;height:20px;border-radius:999px;border:1.5px solid var(--iui-dim);display:grid;place-items:center;flex-shrink:0;margin-top:2px;transition:background .15s,border-color .15s}
+.iui-check-item[data-done=true] .iui-check-box{background:var(--iui-ink);border-color:var(--iui-ink);color:var(--iui-paper)}
+.iui-check-item[data-done=true] .iui-check-title{text-decoration:line-through;color:var(--iui-dim)}
+.iui-board,.iui-gallery{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;align-items:flex-start;padding-bottom:6px}
+.iui-lane{flex:0 0 185px;background:var(--iui-card);border:1px solid var(--iui-line);padding:10px;border-radius:14px;scroll-snap-align:start;display:grid;gap:8px;font-size:13px}
+.iui-ticket{background:var(--iui-paper);border:1px solid var(--iui-line);padding:11px;border-radius:10px;display:grid;gap:7px}
+.iui-avatar{width:22px;height:22px;border-radius:999px;display:grid;place-items:center;font-size:12px;font-weight:700}
+.iui-mosaic{display:grid;grid-template-columns:3fr 2fr;grid-template-rows:1fr 1fr;aspect-ratio:1.75;gap:3px;overflow:hidden;border-radius:18px}
+.iui-mosaic>*:first-child{grid-row:span 2}
+.iui-mosaic img,.iui-mosaic svg{width:100%;height:100%;object-fit:cover;display:block}
+.iui-ed-split{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:center}
+.iui-ed-thumb{width:100%;aspect-ratio:3/4;border-radius:14px;overflow:hidden}
+.iui-ed-thumb img,.iui-ed-thumb svg{width:100%;height:100%;object-fit:cover;display:block}
+.iui-gallery figure{flex:0 0 58%;scroll-snap-align:start;display:grid;gap:6px}
+.iui-gallery img,.iui-gallery svg{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:16px;display:block}
+.iui-spec-row{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:8px;padding:11px 0;border-top:1px solid var(--iui-line);font-size:13px}
+.iui-spec-head{font-weight:600;color:var(--iui-ink);border-top:0;padding-top:4px}
+.iui-hero-hud{background:#141c2b;color:#ecd299;border-color:#2c374c;--iui-ink:#ffffff;--iui-dim:#9db0cc;--iui-soft:#1e293d;--iui-track:#2a3548;--iui-line:#2c374c}
+.iui-slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:center}
+.iui-slot{border:1px solid currentColor;border-radius:12px;background:var(--iui-soft);padding:14px 6px;display:grid;place-items:center}
+.iui-timeline-item{border-left:2px solid var(--iui-line);padding:4px 0 16px 16px;position:relative}
+.iui-timeline-item:last-child{padding-bottom:2px}
+.iui-search{width:100%;border:1px solid var(--iui-line);border-radius:12px;background:var(--iui-paper);color:var(--iui-ink);padding:10px 12px;font:inherit;font-size:14px}
+.iui-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.iui-day-btn{border:1px solid transparent;border-radius:10px;background:transparent;color:var(--iui-ink);padding:8px 0;font:inherit;font-size:13px;cursor:pointer;display:grid;gap:2px;justify-items:center}
+.iui-day-btn[aria-pressed=true]{background:var(--iui-green);color:#09090b;font-weight:700}
+.iui-details{border-top:1px solid var(--iui-line);padding:10px 0}
+.iui-details:first-child{border-top:0;padding-top:2px}
+.iui-details summary{cursor:pointer;font-weight:600;font-size:14px;padding:4px 0}
+.iui-details p{margin-top:6px;font-size:13px;color:var(--iui-dim);line-height:1.5}
+.iui-code{margin:0;padding:12px 14px;border-radius:12px;background:var(--iui-soft);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto}
+.iui-foot{font-size:12px;color:var(--iui-dim);line-height:1.5;padding-top:4px}
+body:not(.iui-live) .iui-js-only{display:none}
+@media(max-width:440px){.iui-root{padding:18px 14px 52px;gap:24px}.iui-surface{padding:14px}.iui-pair{gap:10px}.iui-legend-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.iui-ed-split{grid-template-columns:96px 1fr}.iui-spec-row{grid-template-columns:1fr;gap:3px}.iui-spec-head{display:none}.iui-spec-cell::before{content:attr(data-col) ': ';color:var(--iui-dim);font-weight:500}}
+@media(prefers-reduced-motion:reduce){.iui-fill{transition:none}}
+</style>
+</head>
+<body>
+<main class="iui-root"><header class="iui-header"><h1 class="iui-h1">Blood v0.0.28</h1><p class="iui-sub">Fleet performance · 14 daemons · 3-hour steady state</p></header><section class="iui-section"><div class="iui-pair"><article class="iui-surface"><div class="iui-sub">Fleet memory</div><b class="iui-num iui-pos">−79.9%</b><div class="iui-val">28.60 MiB</div><div class="iui-xs">Previously 142.05 MiB</div></article><article class="iui-surface"><div class="iui-sub">Neo memory</div><b class="iui-num iui-pos">−89.7%</b><div class="iui-val">6.80 MiB</div><div class="iui-xs">Previously 66.33 MiB</div></article><article class="iui-surface"><div class="iui-sub">Dell memory</div><b class="iui-num iui-pos">−71.2%</b><div class="iui-val">21.80 MiB</div><div class="iui-xs">Previously 75.72 MiB</div></article><article class="iui-surface"><div class="iui-sub">Neo CPU hot loop</div><b class="iui-num iui-pos">~3%</b><div class="iui-val">~72 pp reduction</div><div class="iui-xs">Previously ~75%</div></article></div></section><section class="iui-section"><div><h2 class="iui-h2">Interactive performance explorer</h2></div><article class="iui-surface iui-stack" data-iui-bar-compare data-global-max="142.05"><div class="iui-row-wrap"><div class="iui-choices" role="tablist" aria-label="Metric filter"><button type="button" role="tab" aria-selected="true" class="iui-tab" data-group="all">Overview</button><button type="button" role="tab" aria-selected="false" class="iui-tab" data-group="Neo">Neo</button><button type="button" role="tab" aria-selected="false" class="iui-tab" data-group="Dell">Dell</button><button type="button" role="tab" aria-selected="false" class="iui-tab" data-group="CPU">CPU</button></div><div class="iui-select-wrap iui-js-only"><select class="iui-select" name="iui_scale_mode" aria-label="Scale mode"><option value="absolute">Absolute</option><option value="relative">Normalized (%)</option><option value="saved">Recovered delta</option></select><svg class="iui-select-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 8l4 4 4-4"/></svg></div></div><div class="iui-legend-inline" data-iui-legend><span><i class="iui-dot iui-before"></i>Before (Go / Node / Phase 1.5)</span><span><i class="iui-dot iui-after"></i>After (Blood v0.0.28 · 3h)</span></div><div><div class="iui-bar-row" data-group="Overview" data-before="142.05" data-after="28.60" data-unit="MiB" data-approx="0"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">Fleet live memory</div><div class="iui-xs">14 daemons · combined</div></div><span class="iui-pos">−79.9%</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:100.00%"></div></div><span class="iui-bar-val iui-dim" data-val="before">142.05 MiB</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:20.13%"></div></div><span class="iui-bar-val" data-val="after">28.60 MiB</span></div></div><div class="iui-between"><span class="iui-xs">5.0× smaller footprint</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>Combined 3-hour steady-state resident memory across 4 MacBook Neo daemons (66.33 -&gt; 6.80 MiB) and 10 Dell services (75.72 -&gt; 21.80 MiB). Recovered 113.45 MiB total.</div></div><div class="iui-bar-row" data-group="Neo" data-before="85.63" data-after="11.16" data-unit="MiB" data-approx="0"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">Neo peak footprint</div><div class="iui-xs">vmmap</div></div><span class="iui-pos">−87.0%</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:60.28%"></div></div><span class="iui-bar-val iui-dim" data-val="before">85.63 MiB</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:7.86%"></div></div><span class="iui-bar-val" data-val="after">11.16 MiB</span></div></div><div class="iui-between"><span class="iui-xs">7.7× smaller footprint</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>Peak observed virtual memory footprint across MacBook Neo daemons via vmmap. Recovered 74.47 MiB at peak.</div></div><div class="iui-bar-row" data-group="Neo" data-before="66.33" data-after="6.80" data-unit="MiB" data-approx="0"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">Neo resident memory</div><div class="iui-xs">vmmap · 4 daemons</div></div><span class="iui-pos">−89.7%</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:46.69%"></div></div><span class="iui-bar-val iui-dim" data-val="before">66.33 MiB</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:4.79%"></div></div><span class="iui-bar-val" data-val="after">6.80 MiB</span></div></div><div class="iui-between"><span class="iui-xs">9.8× smaller footprint</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>Steady-state live resident memory on MacBook Neo via vmmap. Exact drop: (66.33 - 6.80) / 66.33 = -89.75% (-89.7%).</div></div><div class="iui-bar-row" data-group="Dell" data-before="75.72" data-after="21.80" data-unit="MiB" data-approx="0"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">Dell all services</div><div class="iui-xs">10 services · PSS + Swap</div></div><span class="iui-pos">−71.2%</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:53.31%"></div></div><span class="iui-bar-val iui-dim" data-val="before">75.72 MiB</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:15.35%"></div></div><span class="iui-bar-val" data-val="after">21.80 MiB</span></div></div><div class="iui-between"><span class="iui-xs">3.5× smaller footprint</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>Combined proportional set size plus swap across all 10 Linux services. Recovered 53.92 MiB.</div></div><div class="iui-bar-row" data-group="Dell" data-before="65.60" data-after="12.78" data-unit="MiB" data-approx="0"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">Dell core services</div><div class="iui-xs">PSS + Swap</div></div><span class="iui-pos">−80.5%</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:46.18%"></div></div><span class="iui-bar-val iui-dim" data-val="before">65.60 MiB</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:9.00%"></div></div><span class="iui-bar-val" data-val="after">12.78 MiB</span></div></div><div class="iui-between"><span class="iui-xs">5.1× smaller footprint</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>Core Linux services subset measured via PSS + Swap. Accounts for 52.82 MiB of Dell&#39;s 53.92 MiB total recovery.</div></div><div class="iui-bar-row" data-group="CPU" data-before="75.00" data-after="3.00" data-unit="%" data-approx="1"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">Neo CPU hot loop</div><div class="iui-xs">MacBook Neo · idle loop</div></div><span class="iui-pos">~72 pp lower</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:75.00%"></div></div><span class="iui-bar-val iui-dim" data-val="before">~75%</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:3.00%"></div></div><span class="iui-bar-val" data-val="after">~3%</span></div></div><div class="iui-between"><span class="iui-xs">~25× lower CPU</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>Approximate steady-state CPU usage fell from ~75% to ~3% once the hot loop was eliminated.</div></div><div class="iui-bar-row" data-group="CPU" data-before="42.30" data-after="0.10" data-unit="%" data-approx="0"><button type="button" class="iui-bar-btn" aria-expanded="false"><div class="iui-between" style="align-items:baseline"><div><div class="iui-val">launchd overhead</div><div class="iui-xs">MacBook Neo · daemon churn</div></div><span class="iui-pos">−42.2 pp</span></div><div class="iui-stack-sm" style="gap:6px"><div class="iui-bar-grid" data-bar="before"><div class="iui-track"><div class="iui-fill iui-before" data-fill="before" style="width:42.30%"></div></div><span class="iui-bar-val iui-dim" data-val="before">42.3%</span></div><div class="iui-bar-grid" data-bar="after"><div class="iui-track"><div class="iui-fill iui-after" data-fill="after" style="width:1.50%"></div></div><span class="iui-bar-val" data-val="after">0.1%</span></div></div><div class="iui-between"><span class="iui-xs">423× lower CPU</span><span class="iui-xs iui-js-only" data-note-cue>Details</span></div></button><div class="iui-note" hidden>launchd CPU consumption fell from 42.3% to 0.1% (-99.8% relative drop).</div></div></div></article></section><section class="iui-section"><div><h2 class="iui-h2">Where the improvements occurred</h2></div><article class="iui-surface iui-stack"><div><div style="max-width:240px;margin:0 auto"><div class="iui-topo-node" style=""><div style="font-weight:600;font-size:14px">ANVIL FLEET</div><div style="font-weight:700;font-size:18px;margin-top:2px">28.60 MiB</div><div class="iui-xs iui-pos">−113.45 MiB</div></div></div><svg style="width:100%;height:32px;display:block" viewBox="0 0 400 32" preserveAspectRatio="none" aria-hidden="true"><path d="M200 0V16 M100.0 16H300.0 M100.0 16V32 M300.0 16V32" fill="none" stroke="var(--iui-line)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="iui-pair"><div class="iui-topo-node" style=""><div style="width:32px;height:32px;color:var(--iui-ink)"><svg class="iui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16v12H4z M2 20h20"/></svg></div><div style="font-weight:600;font-size:14px">MacBook Neo</div><div class="iui-xs">4 daemons</div><div style="font-weight:700;font-size:18px;margin-top:2px">6.80 MiB</div><div class="iui-xs iui-pos">−89.7%</div></div><div class="iui-topo-node" style=""><div style="width:32px;height:32px;color:var(--iui-ink)"><svg class="iui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v4m-5 0h10"/></svg></div><div style="font-weight:600;font-size:14px">Dell</div><div class="iui-xs">10 services</div><div style="font-weight:700;font-size:18px;margin-top:2px">21.80 MiB</div><div class="iui-xs iui-pos">−71.2%</div></div></div></div><div class="iui-rule iui-stack-sm"><div class="iui-sub">Contribution to total memory recovered</div><div class="iui-segbar"><div class="iui-seg" data-iui-auto-ink style="width:52.47%;background:#588bd9;color:#09090b">52.5%</div><div class="iui-seg" data-iui-auto-ink style="width:47.53%;background:#9370ce;color:#09090b">47.5%</div></div><div class="iui-pair"><div><div class="iui-xs"><i class="iui-dot" style="background:#588bd9"></i>Neo</div><div style="font-weight:700;font-size:16px;margin-top:2px">59.53 MiB</div></div><div><div class="iui-xs"><i class="iui-dot" style="background:#9370ce"></i>Dell</div><div style="font-weight:700;font-size:16px;margin-top:2px">53.92 MiB</div></div></div></div></article></section><section class="iui-section"><div><h2 class="iui-h2">Resource efficiency</h2></div><div class="iui-stack-sm"><div><div class="iui-sub">Original fleet memory footprint</div><b class="iui-num" style="margin:2px 0">100%</b></div><div class="iui-segbar" role="img" aria-label="20.1% retained, 79.9% recovered"><div class="iui-seg" data-iui-auto-ink style="width:20.13%;background:#29ab80;color:#09090b">20.1%</div><div class="iui-seg" style="flex:1;background:var(--iui-card);color:var(--iui-ink)">79.9% recovered</div></div><p class="iui-sub" style="color:var(--iui-ink)">Blood now operates the reported fleet services using roughly one-fifth (20.1%) of their original memory footprint.</p></div></section><footer class="iui-foot">All percentages and ratios are computed directly from exact MiB figures by the iui Blood compiler (66.33 -&gt; 6.80 MiB = -89.7%). Host measurements use platform-native memory accounting (macOS vmmap vs. Linux PSS + Swap).</footer></main>
+<script>(function(){
+document.body.classList.add('iui-live');
+function iuiContrast(){document.querySelectorAll('[data-iui-auto-ink]').forEach(function(el){var m=getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g);if(!m||m.length<3)return;var c=m.slice(0,3).map(function(v){var s=+v/255;return s<=0.03928?s/12.92:Math.pow((s+0.055)/1.055,2.4)});var l=0.2126*c[0]+0.7152*c[1]+0.0722*c[2];el.style.color=l>0.179?'#09090b':'#ffffff'});}
+iuiContrast();window.addEventListener('load',iuiContrast);window.addEventListener('themechange',iuiContrast);
+document.querySelectorAll('[data-iui-bar-compare]').forEach(function(root){
+  var tabs=root.querySelectorAll('[role=tab]'),sel=root.querySelector('select'),rows=root.querySelectorAll('.iui-bar-row'),leg=root.querySelector('[data-iui-legend]');
+  var origLeg=leg?leg.innerHTML:'';
+  var activeGroup=tabs.length?tabs[0].getAttribute('data-group'):'all';
+  var globalMax=+root.getAttribute('data-global-max')||1;
+  function update(){
+    var mode=sel?sel.value:'absolute';
+    var maxSaved=0.0001;
+    rows.forEach(function(r){var g=r.getAttribute('data-group');var vis=(activeGroup==='all'||g===activeGroup);r.hidden=!vis;if(vis){var sv=Math.abs(+r.getAttribute('data-before')-+r.getAttribute('data-after'));if(sv>maxSaved)maxSaved=sv;}});
+    if(leg){if(mode==='saved'){leg.innerHTML='<span><i class="iui-dot iui-after"></i>Recovered delta (baseline minus current)</span>';}else{leg.innerHTML=origLeg;}}
+    rows.forEach(function(r){
+      if(r.hidden)return;
+      var bVal=+r.getAttribute('data-before'),aVal=+r.getAttribute('data-after'),u=r.getAttribute('data-unit')||'',ap=r.getAttribute('data-approx')==='1';
+      var gMax=u==='%'?100:globalMax;
+      var rowB=r.querySelector('[data-bar=before]'),rowA=r.querySelector('[data-bar=after]');
+      var fillB=r.querySelector('[data-fill=before]'),fillA=r.querySelector('[data-fill=after]');
+      var txtB=r.querySelector('[data-val=before]'),txtA=r.querySelector('[data-val=after]');
+      function fv(v){var p=ap?'~':'';return u==='%'?(p+(ap?Math.round(v):v.toFixed(1))+'%'):(p+v.toFixed(2)+(u?' '+u:''));}
+      if(mode==='saved'){
+        if(rowB)rowB.hidden=true;
+        var sv=bVal-aVal,w=sv>0?Math.max(1.5,Math.min(100,sv/maxSaved*100)):0;
+        if(fillA)fillA.style.width=w.toFixed(2)+'%';
+        if(txtA){txtA.textContent=u==='%'?((ap?'~':'+')+(ap?Math.round(sv):sv.toFixed(1))+' pp'):('+'+sv.toFixed(2)+(u?' '+u:''));txtA.style.color='var(--iui-green)';}
+      }else{
+        if(rowB)rowB.hidden=false;
+        var wb=mode==='relative'?100:(bVal>0?Math.max(1.5,Math.min(100,bVal/gMax*100)):0);
+        var wa=mode==='relative'?(bVal>0?Math.max(1.5,Math.min(100,aVal/bVal*100)):0):(aVal>0?Math.max(1.5,Math.min(100,aVal/gMax*100)):0);
+        if(fillB)fillB.style.width=wb.toFixed(2)+'%';
+        if(fillA)fillA.style.width=wa.toFixed(2)+'%';
+        if(txtB)txtB.textContent=mode==='relative'?'100%':fv(bVal);
+        if(txtA){txtA.textContent=mode==='relative'?((ap?'~':'')+(bVal>0?(aVal/bVal*100).toFixed(1):'0.0')+'%'):fv(aVal);txtA.style.color='';}
+      }
+    });
+  }
+  tabs.forEach(function(t){t.addEventListener('click',function(){activeGroup=t.getAttribute('data-group');tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});update();});});
+  if(sel)sel.addEventListener('change',update);
+  root.querySelectorAll('.iui-bar-btn').forEach(function(btn){btn.addEventListener('click',function(){var note=btn.parentElement.querySelector('.iui-note');if(!note)return;var open=note.hidden;note.hidden=!open;btn.setAttribute('aria-expanded',String(open));var tag=btn.querySelector('[data-note-cue]');if(tag)tag.textContent=open?'Hide note':'Details';});});
+});
+})();</script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+namespace iui
+
+// Core escaping, formatting, safe-input sanitizers, and forgiving JSON cursor helpers.
+
+pub fn bytes_to_str(b: std.bytes.Bytes) -> str {
+    let res = try b.to_str()
+    if res is .Ok(s) {
+        return s
+    }
+    "(invalid utf-8)"
+}
+
+pub fn html_escape_push(mut out: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch == 38 {
+            out.push_str("&amp;")
+        } else if ch == 60 {
+            out.push_str("&lt;")
+        } else if ch == 62 {
+            out.push_str("&gt;")
+        } else if ch == 34 {
+            out.push_str("&quot;")
+        } else if ch == 39 {
+            out.push_str("&#39;")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+}
+
+pub fn html_escape(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 16)
+    html_escape_push(mut b, s)
+    bytes_to_str(b)
+}
+
+pub fn json_escape_push(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34)
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch == 34 {
+            out.push_str("\\\"")
+        } else if ch == 92 {
+            out.push_str("\\\\")
+        } else if ch == 10 {
+            out.push_str("\\n")
+        } else if ch == 13 {
+            out.push_str("\\r")
+        } else if ch == 9 {
+            out.push_str("\\t")
+        } else if ch == 60 {
+            out.push_str("\\u003c")
+        } else if ch == 62 {
+            out.push_str("\\u003e")
+        } else if ch == 38 {
+            out.push_str("\\u0026")
+        } else if ch < 32 {
+            out.push_str(" ")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34)
+}
+
+pub fn json_escape(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 16)
+    json_escape_push(mut b, s)
+    bytes_to_str(b)
+}
+
+pub fn is_safe_url(url: str) -> bool {
+    let u = url.trim()
+    if u.is_empty() {
+        return false
+    }
+    if u.starts_with("https://") || u.starts_with("http://") {
+        return true
+    }
+    if u.starts_with("data:image/png;") || u.starts_with("data:image/jpeg;") {
+        return true
+    }
+    if u.starts_with("data:image/webp;") || u.starts_with("data:image/gif;") {
+        return true
+    }
+    if !u.contains(":") && !u.contains("..") && !u.starts_with("//") {
+        return true
+    }
+    false
+}
+
+pub fn is_remote_url(url: str) -> bool {
+    let u = url.trim()
+    u.starts_with("https://") || u.starts_with("http://")
+}
+
+priv fn is_hex_byte(ch: u8) -> bool {
+    (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102)
+}
+
+pub fn is_hex_color(s: str) -> bool {
+    let len = s.len()
+    if len != 4 && len != 7 {
+        return false
+    }
+    if s.byte(0) != 35 {
+        return false
+    }
+    for i in 1..len {
+        if !is_hex_byte(s.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn sanitize_color(raw: str, fallback: str) -> str {
+    let s = raw.trim()
+    if s.is_empty() {
+        return fallback.clone()
+    }
+    if is_hex_color(s) {
+        return s
+    }
+    if s == "blue" { return "#588bd9" }
+    if s == "violet" || s == "purple" { return "#9370ce" }
+    if s == "green" || s == "emerald" || s == "success" { return "#29ab80" }
+    if s == "lime" { return "#bdd649" }
+    if s == "amber" || s == "yellow" || s == "warning" { return "#e2a93b" }
+    if s == "orange" || s == "coral" { return "#eb7f35" }
+    if s == "red" || s == "error" { return "#db6262" }
+    if s == "muted" || s == "gray" || s == "grey" { return "#8e939e" }
+    fallback.clone()
+}
+
+pub fn palette_hex(idx: u64) -> str {
+    let k = idx % 6
+    if k == 0 { return "#588bd9" }
+    if k == 1 { return "#9370ce" }
+    if k == 2 { return "#29ab80" }
+    if k == 3 { return "#e2a93b" }
+    if k == 4 { return "#eb7f35" }
+    "#8e939e"
+}
+
+pub fn fmt_int_commas(v: i64) -> str {
+    let neg = v < 0
+    let abs_u: u64 = if neg {
+        if v == -9223372036854775807 - 1 { 9223372036854775808 } else { (-v).to_u64() }
+    } else {
+        v.to_u64()
+    }
+    let digits = std.bytes.Bytes.with_capacity(24)
+    digits.push_u64(abs_u)
+    let raw = bytes_to_str(digits)
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 8)
+    if neg {
+        out.push_byte(45)
+    }
+    let n = raw.len()
+    for i in 0..n {
+        if i > 0 && (n - i) % 3 == 0 {
+            out.push_byte(44)
+        }
+        out.push_byte(raw.byte(i))
+    }
+    bytes_to_str(out)
+}
+
+pub fn fmt_fixed(val: f64, decimals: u64) -> str {
+    if !std.f64.is_finite(val) {
+        return "0"
+    }
+    let scale: f64 = if decimals == 0 {
+        1.0
+    } else if decimals == 1 {
+        10.0
+    } else {
+        100.0
+    }
+    let neg = val < 0.0
+    let mag = std.f64.abs(val)
+    let scaled = std.f64.round(mag * scale).to_u64()
+    let out = std.bytes.Bytes.with_capacity(24)
+    if neg && scaled > 0 {
+        out.push_byte(45)
+    }
+    if decimals == 0 {
+        out.push_u64(scaled)
+        return bytes_to_str(out)
+    }
+    let div: u64 = if decimals == 1 { 10 } else { 100 }
+    let whole = scaled / div
+    let frac = scaled % div
+    out.push_u64(whole)
+    out.push_byte(46)
+    if decimals == 2 && frac < 10 {
+        out.push_byte(48)
+    }
+    out.push_u64(frac)
+    bytes_to_str(out)
+}
+
+pub fn fmt_f1(val: f64) -> str {
+    fmt_fixed(val, 1)
+}
+
+pub fn fmt_f2(val: f64) -> str {
+    fmt_fixed(val, 2)
+}
+
+pub fn fmt_clean(val: f64) -> str {
+    if !std.f64.is_finite(val) {
+        return "0"
+    }
+    let rounded = std.f64.round(val)
+    if std.f64.abs(val - rounded) < 0.005 {
+        return fmt_fixed(rounded, 0)
+    }
+    let r1 = std.f64.round(val * 10.0) / 10.0
+    if std.f64.abs(val - r1) < 0.005 {
+        return fmt_fixed(val, 1)
+    }
+    fmt_fixed(val, 2)
+}
+
+pub fn fmt_compact(val: f64) -> str {
+    let a = std.f64.abs(val)
+    if a >= 1000000.0 {
+        let m = val / 1000000.0
+        return "${fmt_clean(m)}M"
+    }
+    if a >= 1000.0 {
+        let k = val / 1000.0
+        return "${fmt_clean(k)}K"
+    }
+    fmt_clean(val)
+}
+
+pub fn fmt_metric_val(val: f64, unit: str, approx: bool) -> str {
+    let prefix = if approx { "~" } else { "" }
+    let num = if unit == "%" {
+        if approx { fmt_fixed(val, 0) } else { fmt_f1(val) }
+    } else if unit == "$" {
+        return "${prefix}$$${fmt_int_commas(std.f64.round(val).to_i64())}"
+    } else {
+        fmt_f2(val)
+    }
+    if unit.is_empty() {
+        return "${prefix}${num}"
+    }
+    if unit == "%" {
+        return "${prefix}${num}%"
+    }
+    "${prefix}${num} ${unit}"
+}
+
+// Forgiving std.json.Cursor helpers
+
+pub fn cur_str(c: std.json.Cursor, key: str, fallback: str) -> str {
+    c.str_or(key, fallback) catch { std.json.Bad { .. } => fallback.clone() }
+}
+
+pub fn cur_f64(c: std.json.Cursor, key: str, fallback: f64) -> f64 {
+    c.f64_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+pub fn cur_u64(c: std.json.Cursor, key: str, fallback: u64) -> u64 {
+    c.u64_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+pub fn cur_bool(c: std.json.Cursor, key: str, fallback: bool) -> bool {
+    c.bool_or(key, fallback) catch { std.json.Bad { .. } => fallback }
+}
+
+pub fn cur_opt_f64(c: std.json.Cursor, key: str) -> Option<f64> {
+    c.opt_f64(key) catch { std.json.Bad { .. } => .None }
+}
+
+pub fn cur_opt_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    c.opt_field(key) catch { std.json.Bad { .. } => .None }
+}
+
+pub fn cur_str_vec(c: std.json.Cursor, key: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let .Some(arr) = cur_opt_field(c, key) else { return out }
+    let mut_arr = arr
+    loop () {
+        let next = mut_arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(elem) = next else { break }
+        let parsed = try elem.as_str()
+        if parsed is .Ok(s) {
+            out.push(move s)
+        }
+        continue()
+    }
+    out
+}
+
+pub fn cur_f64_vec(c: std.json.Cursor, key: str) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    let .Some(arr) = cur_opt_field(c, key) else { return out }
+    let mut_arr = arr
+    loop () {
+        let next = mut_arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(elem) = next else { break }
+        let v = elem.as_f64() catch { std.json.Bad { .. } => 0.0 }
+        out.push(v)
+        continue()
+    }
+    out
+}

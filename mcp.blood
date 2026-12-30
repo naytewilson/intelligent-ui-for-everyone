@@ -1,0 +1,238 @@
+namespace iui
+
+// Pure-Blood NDJSON stdio MCP server exposing iui_render, iui_validate, and iui_catalog.
+// Supports MCP 2025-11-25 and 2026-07-28 handshakes with ~1 MiB resident footprint.
+
+priv fn extract_json_id_raw(line: str) -> str {
+    let cur = std.json.Cursor.new(std.bytes.of_str(line))
+    let .Some(id_cur) = cur_opt_field(cur, "id") else { return "null" }
+    let raw = id_cur.raw() catch { std.json.Bad { .. } => return "null" }
+    std.text.from_utf8_slice(raw) catch { std.Malformed => "null" }
+}
+
+priv fn mcp_result_envelope(id_raw: str, result_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_raw},\"result\":${result_json}}"
+}
+
+priv fn mcp_tool_ok(id_raw: str, payload_json: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(payload_json.len() + 96)
+    b.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    b.push_str(id_raw)
+    b.push_str(",\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+    json_escape_push(mut b, payload_json)
+    b.push_str("}],\"isError\":false}}")
+    bytes_to_str(b)
+}
+
+priv fn mcp_tool_err(id_raw: str, msg: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(msg.len() + 96)
+    b.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    b.push_str(id_raw)
+    b.push_str(",\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+    json_escape_push(mut b, msg)
+    b.push_str("}],\"isError\":true}}")
+    bytes_to_str(b)
+}
+
+priv fn mcp_error_envelope(id_raw: str, code: i64, msg: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(msg.len() + 96)
+    b.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    b.push_str(id_raw)
+    b.push_str(",\"error\":{\"code\":")
+    b.push_i64(code)
+    b.push_str(",\"message\":")
+    json_escape_push(mut b, msg)
+    b.push_str("}}")
+    bytes_to_str(b)
+}
+
+priv fn tools_manifest_json() -> str {
+    let b = std.bytes.Bytes.with_capacity(2048)
+    b.push_str("{\"tools\":[")
+    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into a zero-dependency, offline, mobile-first self-contained HTML artifact with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), and optional 'output_path' to write directly to disk.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}}},")
+    b.push_str("{\"name\":\"iui_validate\",\"description\":\"Validate a visual explanation JSON spec for schema, bounds, and block types without writing HTML.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"}}}},")
+    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 29 supported visual primitives and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}")
+    b.push_str("]}")
+    bytes_to_str(b)
+}
+
+priv fn extract_spec_str(args: std.json.Cursor) -> Option<str> {
+    if cur_opt_field(args, "spec") is .Some(sc) {
+        let raw = sc.raw() catch { std.json.Bad { .. } => return .None }
+        let s = std.text.from_utf8_slice(raw) catch { std.Malformed => return .None }
+        return .Some(move s)
+    }
+    let sj = cur_str(args, "spec_json", "")
+    if !sj.is_empty() {
+        return .Some(move sj)
+    }
+    .None
+}
+
+priv fn push_warnings_json(mut b: std.bytes.Bytes, warnings: Vec<str>) {
+    b.push_byte(91)
+    for i in 0..warnings.len() {
+        if i > 0 { b.push_byte(44) }
+        json_escape_push(mut b, warnings[i])
+    }
+    b.push_byte(93)
+}
+
+priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+    let .Some(spec_str) = extract_spec_str(args) else {
+        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
+    }
+    let theme = cur_str(args, "theme", "")
+    let out_path = cur_str(args, "output_path", "")
+    let include_html = cur_bool(args, "include_html", out_path.is_empty())
+    let res = compile_json(spec_str, theme)
+    if !res.ok {
+        return mcp_tool_err(id_raw, "compile failed: ${res.error}")
+    }
+    if !out_path.is_empty() {
+        let wr = try std.sys.write_text(out_path, res.html)
+        if wr is .Err(std.sys.IoError { kind, .. }) {
+            return mcp_tool_err(id_raw, "failed writing ${out_path}: ${kind}")
+        }
+    }
+    let csp_tier = csp_tier_name(res.csp_tier)
+    let b = std.bytes.Bytes.with_capacity(if include_html { res.html.len() + 256 } else { 256 })
+    b.push_str("{\"ok\":true,\"bytes\":")
+    b.push_u64(res.html.len())
+    b.push_str(",\"block_count\":")
+    b.push_u64(res.block_count)
+    b.push_str(",\"interactive\":")
+    b.push_str(if res.interactive { "true" } else { "false" })
+    b.push_str(",\"csp_tier\":")
+    json_escape_push(mut b, csp_tier)
+    b.push_str(",\"warnings\":")
+    push_warnings_json(mut b, res.warnings)
+    if !out_path.is_empty() {
+        b.push_str(",\"output_path\":")
+        json_escape_push(mut b, out_path)
+    }
+    if include_html {
+        b.push_str(",\"html\":")
+        json_escape_push(mut b, res.html)
+    }
+    b.push_byte(125)
+    mcp_tool_ok(id_raw, bytes_to_str(b))
+}
+
+priv fn dispatch_validate(id_raw: str, args: std.json.Cursor) -> str {
+    let .Some(spec_str) = extract_spec_str(args) else {
+        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
+    }
+    let res = compile_json(spec_str, "")
+    let b = std.bytes.Bytes.with_capacity(256)
+    b.push_str("{\"ok\":")
+    b.push_str(if res.ok { "true" } else { "false" })
+    b.push_str(",\"block_count\":")
+    b.push_u64(res.block_count)
+    b.push_str(",\"interactive\":")
+    b.push_str(if res.interactive { "true" } else { "false" })
+    b.push_str(",\"error\":")
+    json_escape_push(mut b, res.error)
+    b.push_str(",\"warnings\":")
+    push_warnings_json(mut b, res.warnings)
+    b.push_byte(125)
+    mcp_tool_ok(id_raw, bytes_to_str(b))
+}
+
+pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let raw = std.bytes.of_str(trimmed)
+    let id_raw = extract_json_id_raw(trimmed)
+    if validate_full_json(raw) is .Some(err) {
+        return .Some(mcp_error_envelope(id_raw, -32700, err))
+    }
+    let cur = std.json.Cursor.new(raw)
+    let method = cur_str(cur, "method", "")
+    if method.is_empty() {
+        return .None
+    }
+    if method == "notifications/initialized" || method.starts_with("notifications/") {
+        return .None
+    }
+    if method == "initialize" {
+        let req_ver = if cur_opt_field(cur, "params") is .Some(p) {
+            cur_str(p, "protocolVersion", "2025-11-25")
+        } else {
+            "2025-11-25"
+        }
+        let ver = if req_ver == "2026-07-28" || req_ver == "2025-11-25" || req_ver == "2024-11-05" {
+            req_ver
+        } else {
+            "2025-11-25"
+        }
+        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.1.0\"}}"
+        return .Some(mcp_result_envelope(id_raw, res))
+    }
+    if method == "ping" {
+        return .Some(mcp_result_envelope(id_raw, "{}"))
+    }
+    if method == "tools/list" {
+        return .Some(mcp_result_envelope(id_raw, tools_manifest_json()))
+    }
+    if method == "tools/call" {
+        let .Some(params) = cur_opt_field(cur, "params") else {
+            return .Some(mcp_error_envelope(id_raw, -32602, "missing params"))
+        }
+        let name = cur_str(params, "name", "")
+        let args = cur_opt_field(params, "arguments") ?? std.json.Cursor.new(std.bytes.of_str("{}"))
+        if name == "iui_render" { return .Some(dispatch_render(id_raw, args)) }
+        if name == "iui_validate" { return .Some(dispatch_validate(id_raw, args)) }
+        if name == "iui_catalog" { return .Some(mcp_tool_ok(id_raw, catalog_json())) }
+        return .Some(mcp_tool_err(id_raw, "unknown tool: ${name}"))
+    }
+    .Some(mcp_error_envelope(id_raw, -32601, "method not found: ${method}"))
+}
+
+priv fn write_mcp_reply(reply: str) needs { std.sys.Stdio } {
+    let out = "${reply}\n"
+    let _ = std.sys.Stdio.write_out(std.bytes.of_str(out)) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("iui mcp: stdout error: ${kind}")
+        }
+    }
+}
+
+pub fn run_mcp_stdio() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let pending = std.bytes.Bytes.with_capacity(8192)
+    let chunk = std.bytes.Bytes.with_capacity(8192)
+    loop () {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk) catch { std.sys.IoError { .. } => break }
+        if n == 0 { break }
+        pending.push_bytes(chunk.view_of())
+        let text = pending.to_str() catch { std.Malformed => { pending.clear(); continue() } }
+        let consumed: u64 = 0
+        loop () {
+            let pos = text.find_from("\n", consumed) catch { NotFound => break }
+            let line = text[consumed..pos]
+            if handle_mcp_line(line) is .Some(reply) {
+                write_mcp_reply(reply)
+            }
+            consumed = pos + 1
+            continue()
+        }
+        if consumed > 0 {
+            let rem = text[consumed..text.len()]
+            pending.clear()
+            pending.push_str(rem)
+        }
+        continue()
+    }
+    if !pending.is_empty() {
+        let last_res = try pending.to_str()
+        if last_res is .Ok(last) {
+            if handle_mcp_line(last) is .Some(reply) {
+                write_mcp_reply(reply)
+            }
+        }
+    }
+    0
+}
