@@ -1,0 +1,689 @@
+namespace iui
+
+// Narrative prose/callout blocks with interactive variable tokens, forgiving
+// LLM block-kind alias & collection normalization, and pure-Blood zero-CDN
+// TeX-lite equation rendering.
+
+pub const CSS_NARRATIVE: u64 = 1048576
+pub const FEAT_NARRATIVE: u64 = 8388608
+
+priv const TEX_MAX_DEPTH: u64 = 16
+
+priv fn alias_chart_or_data(low: str) -> (str, str) {
+    if low == "formula" || low == "calc_formula" { return ("slider_calc", "formula") }
+    if low == "compound_calc" { return ("slider_calc", "compound") }
+    if low == "table" { return ("data_table", "") }
+    if low == "bar_chart" || low == "bars" || low == "bar" { return ("bar_compare", "") }
+    if low == "line" || low == "area_chart" { return ("line_chart", "") }
+    if low == "pie" || low == "ring" { return ("donut", "") }
+    if low == "gauges" || low == "gauge" { return ("radial_gauges", "") }
+    if low == "treemap" { return ("storage_treemap", "") }
+    if low == "diff" || low == "patch" { return ("code_diff", "") }
+    if low == "trace" || low == "spans" { return ("waterfall", "") }
+    if low == "kpi" || low == "metrics" || low == "stats" { return ("kpi_grid", "") }
+    ("", "")
+}
+
+priv fn alias_narrative_or_special(low: str) -> (str, str) {
+    if low == "arch" || low == "architecture" || low == "flow" || low == "diagram" { return ("topology", "") }
+    if low == "compare" || low == "comparison" { return ("product_compare", "") }
+    if low == "markdown" || low == "text" { return ("prose", "") }
+    if low == "callout" || low == "note" || low == "alert_note" { return ("prose", "callout") }
+    if low == "equation" || low == "math" || low == "latex" { return ("math_eq", "") }
+    if low == "canvas_2d" || low == "physics" || low == "optics" || low == "geometry" || low == "free_body" { return ("diagram_2d", "") }
+    if low == "what_if" || low == "bill_splitter" || low == "planner" || low == "calculator_table" { return ("scenario_table", "") }
+    if low == "walkthrough" || low == "code_stepper" || low == "algorithm" || low == "step_code" { return ("code_walkthrough", "") }
+    if low == "map" || low == "spatial" || low == "choropleth" { return ("geo_map", "") }
+    ("", "")
+}
+
+// Normalizes raw LLM block type strings to (canonical_type, preset_hint).
+pub fn normalize_block_kind(raw: str) -> (str, str) {
+    let low = std.text.ascii_lower_str(raw.trim())
+    let a = alias_chart_or_data(low)
+    if !a.0.is_empty() { return a }
+    let b = alias_narrative_or_special(low)
+    if !b.0.is_empty() { return b }
+    (low, "")
+}
+
+priv fn try_array_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    if key.is_empty() { return .None }
+    let .Some(cur) = cur_opt_field(c, key) else { return .None }
+    let kind = cur.kind() catch { std.json.Bad { .. } => return .None }
+    if kind == std.json.Kind.Array {
+        return .Some(cur)
+    }
+    .None
+}
+
+// Fuzzy array field lookup trying primary first, then common LLM aliases.
+pub fn cur_collection(c: std.json.Cursor, primary: str) -> Option<std.json.Cursor> {
+    if try_array_field(c, primary) is .Some(v) { return .Some(v) }
+    if try_array_field(c, "items") is .Some(v) { return .Some(v) }
+    if try_array_field(c, "rows") is .Some(v) { return .Some(v) }
+    if try_array_field(c, "data") is .Some(v) { return .Some(v) }
+    if try_array_field(c, "entries") is .Some(v) { return .Some(v) }
+    if try_array_field(c, "elements") is .Some(v) { return .Some(v) }
+    if try_array_field(c, "steps") is .Some(v) { return .Some(v) }
+    .None
+}
+
+priv fn normalize_tone(raw: str) -> str {
+    let low = std.text.ascii_lower_str(raw.trim())
+    if low == "info" || low == "tip" || low == "warn" || low == "ok" {
+        return low
+    }
+    ""
+}
+
+priv struct VarPillSpec {
+    id: str
+    label: str
+    tone: str
+    value: str
+}
+
+priv fn slice_str_range(s: str, from: u64, to: u64) -> str {
+    let n = s.len()
+    let end = if to < n { to } else { n }
+    if from >= end { return "" }
+    let b = std.bytes.Bytes.with_capacity(end - from)
+    for i in from..end {
+        b.push_byte(s.byte(i))
+    }
+    bytes_to_str(b)
+}
+
+priv fn push_html_escaped_byte(mut out: std.bytes.Bytes, ch: u8) {
+    if ch >= 128 {
+        out.push_byte(ch)
+        return
+    }
+    let b = std.bytes.Bytes.with_capacity(1)
+    b.push_byte(ch)
+    html_escape_push(mut out, bytes_to_str(b))
+}
+
+priv fn push_var_pill(mut out: std.bytes.Bytes, spec: VarPillSpec) {
+    let id_clean = spec.id.trim()
+    let lbl_clean = if spec.label.trim().is_empty() { id_clean.clone() } else { spec.label.trim() }
+    let norm_tone = normalize_tone(spec.tone)
+    out.push_str("<button type=\"button\" class=\"iui-var-pill\" data-var-target=\"")
+    html_escape_push(mut out, id_clean)
+    out.push_byte(34)
+    if !norm_tone.is_empty() {
+        out.push_str(" data-tone=\"")
+        out.push_str(norm_tone)
+        out.push_byte(34)
+    }
+    out.push_byte(62)
+    html_escape_push(mut out, lbl_clean)
+    if !spec.value.is_empty() {
+        out.push_str("<span class=\"iui-var-val\">")
+        html_escape_push(mut out, spec.value)
+        out.push_str("</span>")
+    }
+    out.push_str("</button>")
+}
+
+priv fn find_double_close_bracket(s: str, from: u64) -> Option<u64> {
+    let n = s.len()
+    let i = from
+    while i + 1 < n {
+        if s.byte(i) == 93 && s.byte(i + 1) == 93 {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+// Renders prose text while turning [[var_id|Label]] markers into interactive pills.
+priv fn push_prose_inline(mut out: std.bytes.Bytes, s: str) {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        if i + 1 < n && s.byte(i) == 91 && s.byte(i + 1) == 91 {
+            if find_double_close_bracket(s, i + 2) is .Some(end_idx) {
+                let inner = slice_str_range(s, i + 2, end_idx)
+                let pipe = std.text.find_byte_in(inner, 0, inner.len(), 124)
+                if pipe < inner.len() {
+                    let vid = slice_str_range(inner, 0, pipe)
+                    let lbl = slice_str_range(inner, pipe + 1, inner.len())
+                    push_var_pill(mut out, VarPillSpec { id: vid, label: lbl, tone: "", value: "" })
+                } else if !inner.trim().is_empty() {
+                    push_var_pill(mut out, VarPillSpec { id: inner.clone(), label: inner, tone: "", value: "" })
+                }
+                i = end_idx + 2
+                continue
+            }
+        }
+        push_html_escaped_byte(mut out, s.byte(i))
+        i += 1
+    }
+}
+
+priv fn render_tokens_strip(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(t_cur) = cur_opt_field(c, "tokens") else { return }
+    let kind = t_cur.kind() catch { std.json.Bad { .. } => return }
+    if kind != std.json.Kind.Array { return }
+    let ta = t_cur
+    let opened = false
+    let count: u64 = 0
+    loop () {
+        if count >= 24 { break }
+        let nxt = ta.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(tok) = nxt else { break }
+        let vid = cur_str(tok, "id", "")
+        let lbl = cur_str(tok, "label", vid)
+        let val = cur_str(tok, "value", "")
+        let tone = cur_str(tok, "tone", "")
+        if !vid.trim().is_empty() || !lbl.trim().is_empty() {
+            if !opened {
+                out.push_str("<div class=\"iui-var-strip\" role=\"group\" aria-label=\"Variables\">")
+                opened = true
+            }
+            push_var_pill(mut out, VarPillSpec { id: vid, label: lbl, tone: tone, value: val })
+            count += 1
+        }
+        continue()
+    }
+    if opened {
+        out.push_str("</div>")
+    }
+}
+
+priv fn render_prose_body(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let paras = cur_str_vec(c, "paragraphs")
+    if paras.len() > 0 {
+        let max_p = if paras.len() < 24 { paras.len() } else { 24 }
+        for i in 0..max_p {
+            let p = paras[i].trim()
+            if !p.is_empty() {
+                out.push_str("<p>")
+                push_prose_inline(mut out, p)
+                out.push_str("</p>")
+            }
+        }
+        return
+    }
+    let body = cur_str(c, "body", "")
+    let text = if !body.is_empty() { body } else { cur_str(c, "text", "") }
+    if !text.trim().is_empty() {
+        out.push_str("<p>")
+        push_prose_inline(mut out, text.trim())
+        out.push_str("</p>")
+    }
+}
+
+priv fn render_prose_bullets(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let bullets = cur_str_vec(c, "bullets")
+    if bullets.len() == 0 { return }
+    out.push_str("<ul class=\"iui-prose-list\">")
+    let max_b = if bullets.len() < 24 { bullets.len() } else { 24 }
+    for i in 0..max_b {
+        let item = bullets[i].trim()
+        if !item.is_empty() {
+            out.push_str("<li>")
+            push_prose_inline(mut out, item)
+            out.push_str("</li>")
+        }
+    }
+    out.push_str("</ul>")
+}
+
+pub fn render_prose(c: std.json.Cursor, preset_hint: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_NARRATIVE)
+    ctx_css(mut ctx, CSS_NARRATIVE)
+
+    let tone_raw = cur_str(c, "tone", "")
+    let tone = normalize_tone(tone_raw)
+    let is_callout = preset_hint == "callout" || !tone.is_empty()
+    let eff_tone = if !tone.is_empty() { tone } else if is_callout { "info" } else { "" }
+
+    if is_callout {
+        out.push_str("<aside class=\"iui-prose iui-callout\" data-tone=\"")
+        out.push_str(eff_tone)
+        out.push_str("\">")
+    } else {
+        out.push_str("<article class=\"iui-prose\">")
+    }
+
+    let title = cur_str(c, "title", "")
+    if !title.trim().is_empty() {
+        out.push_str("<h3 class=\"iui-prose-title\">")
+        html_escape_push(mut out, title.trim())
+        out.push_str("</h3>")
+    }
+
+    render_prose_body(c, mut out)
+    render_prose_bullets(c, mut out)
+    render_tokens_strip(c, mut out)
+
+    if is_callout {
+        out.push_str("</aside>")
+    } else {
+        out.push_str("</article>")
+    }
+}
+
+// --- Pure-Blood zero-CDN TeX-lite parser & formatter ---
+
+priv fn skip_ws(s: str, pos: u64) -> u64 {
+    let n = s.len()
+    let i = pos
+    while i < n && s.byte(i) <= 32 {
+        i += 1
+    }
+    i
+}
+
+priv fn is_ascii_alpha(ch: u8) -> bool {
+    (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)
+}
+
+priv fn read_brace_arg(s: str, pos: u64) -> (str, u64) {
+    let n = s.len()
+    let i = skip_ws(s, pos)
+    if i >= n { return ("", n) }
+    if s.byte(i) != 123 {
+        return (slice_str_range(s, i, i + 1), i + 1)
+    }
+    let start = i + 1
+    let depth: u64 = 1
+    let j = start
+    while j < n && depth > 0 {
+        let ch = s.byte(j)
+        if ch == 92 && j + 1 < n {
+            j += 2
+            continue
+        }
+        if ch == 123 { depth += 1 }
+        if ch == 125 { depth -= 1 }
+        if depth > 0 { j += 1 }
+    }
+    let inner = slice_str_range(s, start, j)
+    let next_pos = if j < n { j + 1 } else { n }
+    (inner, next_pos)
+}
+
+priv fn greek_lower_entity(name: str) -> str {
+    if name == "alpha" { return "&alpha;" }
+    if name == "beta" { return "&beta;" }
+    if name == "gamma" { return "&gamma;" }
+    if name == "delta" { return "&delta;" }
+    if name == "epsilon" || name == "varepsilon" { return "&epsilon;" }
+    if name == "zeta" { return "&zeta;" }
+    if name == "eta" { return "&eta;" }
+    if name == "theta" || name == "vartheta" { return "&theta;" }
+    if name == "iota" { return "&iota;" }
+    if name == "kappa" { return "&kappa;" }
+    if name == "lambda" { return "&lambda;" }
+    if name == "mu" { return "&mu;" }
+    if name == "nu" { return "&nu;" }
+    if name == "xi" { return "&xi;" }
+    if name == "omicron" { return "&omicron;" }
+    if name == "pi" || name == "varpi" { return "&pi;" }
+    if name == "rho" || name == "varrho" { return "&rho;" }
+    if name == "sigma" || name == "varsigma" { return "&sigma;" }
+    if name == "tau" { return "&tau;" }
+    if name == "upsilon" { return "&upsilon;" }
+    if name == "phi" || name == "varphi" { return "&phi;" }
+    if name == "chi" { return "&chi;" }
+    if name == "psi" { return "&psi;" }
+    if name == "omega" { return "&omega;" }
+    ""
+}
+
+priv fn greek_upper_or_sym_entity(name: str) -> str {
+    if name == "Delta" { return "&Delta;" }
+    if name == "Sigma" { return "&Sigma;" }
+    if name == "Omega" { return "&Omega;" }
+    if name == "Gamma" { return "&Gamma;" }
+    if name == "Lambda" { return "&Lambda;" }
+    if name == "Theta" { return "&Theta;" }
+    if name == "Pi" { return "&Pi;" }
+    if name == "Phi" { return "&Phi;" }
+    if name == "Psi" { return "&Psi;" }
+    if name == "infty" { return "&infin;" }
+    if name == "cdot" { return "&middot;" }
+    if name == "times" { return "&times;" }
+    if name == "pm" { return "&plusmn;" }
+    if name == "approx" { return "&approx;" }
+    if name == "le" || name == "leq" { return "&le;" }
+    if name == "ge" || name == "geq" { return "&ge;" }
+    if name == "ne" || name == "neq" { return "&ne;" }
+    if name == "to" || name == "rightarrow" { return "&rarr;" }
+    if name == "in" { return "&isin;" }
+    if name == "implies" || name == "Rightarrow" { return "&rArr;" }
+    if name == "div" { return "&divide;" }
+    if name == "partial" { return "&part;" }
+    if name == "nabla" { return "&nabla;" }
+    ""
+}
+
+priv fn tex_symbol_entity(name: str) -> str {
+    let g = greek_lower_entity(name)
+    if !g.is_empty() { return g }
+    greek_upper_or_sym_entity(name)
+}
+
+priv fn parse_sum_bounds(s: str, pos: u64) -> (str, str, u64) {
+    let n = s.len()
+    let i = skip_ws(s, pos)
+    let lo = ""
+    let hi = ""
+    let pass: u64 = 0
+    while pass < 2 && i < n {
+        let ch = s.byte(i)
+        if ch == 95 {
+            let r = read_brace_arg(s, i + 1)
+            lo = r.0
+            i = skip_ws(s, r.1)
+        } else if ch == 94 {
+            let r = read_brace_arg(s, i + 1)
+            hi = r.0
+            i = skip_ws(s, r.1)
+        } else {
+            break
+        }
+        pass += 1
+    }
+    (lo, hi, i)
+}
+
+priv fn render_tex_command(s: str, cmd: str, pos: u64, depth: u64, mut out: std.bytes.Bytes) -> u64 {
+    if cmd == "frac" {
+        let r_num = read_brace_arg(s, pos)
+        let r_den = read_brace_arg(s, r_num.1)
+        out.push_str("<span class=\"iui-eq-frac\"><span class=\"iui-eq-num\">")
+        render_tex_inner(r_num.0, depth + 1, mut out)
+        out.push_str("</span><span class=\"iui-eq-den\">")
+        render_tex_inner(r_den.0, depth + 1, mut out)
+        out.push_str("</span></span>")
+        return r_den.1
+    }
+    if cmd == "sqrt" {
+        let r = read_brace_arg(s, pos)
+        out.push_str("<span class=\"iui-eq-sqrt\"><span class=\"iui-eq-rad\" aria-hidden=\"true\">&#8730;</span><span class=\"iui-eq-radicand\">")
+        render_tex_inner(r.0, depth + 1, mut out)
+        out.push_str("</span></span>")
+        return r.1
+    }
+    if cmd == "sum" {
+        let bounds = parse_sum_bounds(s, pos)
+        out.push_str("<span class=\"iui-eq-op\">")
+        if !bounds.1.is_empty() {
+            out.push_str("<span class=\"iui-eq-op-hi\">")
+            render_tex_inner(bounds.1, depth + 1, mut out)
+            out.push_str("</span>")
+        }
+        out.push_str("<span class=\"iui-eq-op-sym\">&#8721;</span>")
+        if !bounds.0.is_empty() {
+            out.push_str("<span class=\"iui-eq-op-lo\">")
+            render_tex_inner(bounds.0, depth + 1, mut out)
+            out.push_str("</span>")
+        }
+        out.push_str("</span>")
+        return bounds.2
+    }
+    if cmd == "var" {
+        let r_id = read_brace_arg(s, pos)
+        let r_lbl = read_brace_arg(s, r_id.1)
+        push_var_pill(mut out, VarPillSpec { id: r_id.0, label: r_lbl.0, tone: "", value: "" })
+        return r_lbl.1
+    }
+    if cmd == "text" || cmd == "mathrm" {
+        let r = read_brace_arg(s, pos)
+        out.push_str("<span class=\"iui-eq-text\">")
+        html_escape_push(mut out, r.0)
+        out.push_str("</span>")
+        return r.1
+    }
+    let ent = tex_symbol_entity(cmd)
+    if !ent.is_empty() {
+        out.push_str(ent)
+        return pos
+    }
+    out.push_byte(92)
+    html_escape_push(mut out, cmd)
+    pos
+}
+
+priv fn render_tex_inner(s: str, depth: u64, mut out: std.bytes.Bytes) {
+    if depth >= TEX_MAX_DEPTH {
+        html_escape_push(mut out, s)
+        return
+    }
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let ch = s.byte(i)
+        if ch == 92 {
+            let start = i + 1
+            if start >= n {
+                out.push_byte(92)
+                break
+            }
+            if is_ascii_alpha(s.byte(start)) {
+                let j = start
+                while j < n && is_ascii_alpha(s.byte(j)) {
+                    j += 1
+                }
+                let cmd = slice_str_range(s, start, j)
+                i = render_tex_command(s, cmd, j, depth, mut out)
+                continue
+            }
+            push_html_escaped_byte(mut out, s.byte(start))
+            i = start + 1
+            continue
+        }
+        if ch == 94 {
+            let r = read_brace_arg(s, i + 1)
+            out.push_str("<sup>")
+            render_tex_inner(r.0, depth + 1, mut out)
+            out.push_str("</sup>")
+            i = r.1
+            continue
+        }
+        if ch == 95 {
+            let r = read_brace_arg(s, i + 1)
+            out.push_str("<sub>")
+            render_tex_inner(r.0, depth + 1, mut out)
+            out.push_str("</sub>")
+            i = r.1
+            continue
+        }
+        if ch == 123 {
+            let r = read_brace_arg(s, i)
+            render_tex_inner(r.0, depth + 1, mut out)
+            i = r.1
+            continue
+        }
+        if ch == 125 {
+            i += 1
+            continue
+        }
+        push_html_escaped_byte(mut out, ch)
+        i += 1
+    }
+}
+
+priv fn render_eq_legend(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(l_cur) = cur_opt_field(c, "legend") else { return }
+    let kind = l_cur.kind() catch { std.json.Bad { .. } => return }
+    if kind != std.json.Kind.Array { return }
+    let la = l_cur
+    let opened = false
+    let count: u64 = 0
+    loop () {
+        if count >= 24 { break }
+        let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(item) = nxt else { break }
+        let vid = cur_str(item, "id", "")
+        let sym = cur_str(item, "symbol", vid)
+        let meaning = cur_str(item, "meaning", "")
+        let tone = cur_str(item, "tone", "")
+        if !opened {
+            out.push_str("<div class=\"iui-eq-legend\">")
+            opened = true
+        }
+        out.push_str("<div class=\"iui-eq-legend-item\">")
+        if !vid.trim().is_empty() {
+            push_var_pill(mut out, VarPillSpec { id: vid, label: sym, tone: tone, value: "" })
+        } else {
+            out.push_str("<span class=\"iui-eq-sym\">")
+            render_tex_inner(sym, 0, mut out)
+            out.push_str("</span>")
+        }
+        if !meaning.trim().is_empty() {
+            out.push_str("<span class=\"iui-eq-meaning\">")
+            html_escape_push(mut out, meaning.trim())
+            out.push_str("</span>")
+        }
+        out.push_str("</div>")
+        count += 1
+        continue()
+    }
+    if opened {
+        out.push_str("</div>")
+    }
+}
+
+pub fn render_math_eq(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_NARRATIVE)
+    ctx_css(mut ctx, CSS_NARRATIVE)
+
+    let title = cur_str(c, "title", "")
+    let expr_raw = cur_str(c, "expr", "")
+    let expr = if !expr_raw.is_empty() { expr_raw } else { cur_str(c, "latex", "") }
+    let cap_raw = cur_str(c, "caption", "")
+    let caption = if !cap_raw.is_empty() { cap_raw } else { cur_str(c, "note", "") }
+    let live_expr = cur_str(c, "live_expr", "")
+    let live_label = cur_str(c, "live_label", "Value")
+    let unit = cur_str(c, "unit", "")
+    let prefix = cur_str(c, "prefix", "")
+
+    out.push_str("<figure class=\"iui-eq\">")
+    if !title.trim().is_empty() {
+        out.push_str("<figcaption class=\"iui-eq-title\">")
+        html_escape_push(mut out, title.trim())
+        out.push_str("</figcaption>")
+    }
+    out.push_str("<div class=\"iui-eq-display\" role=\"math\">")
+    render_tex_inner(expr, 0, mut out)
+    out.push_str("</div>")
+
+    if !live_expr.trim().is_empty() {
+        out.push_str("<div class=\"iui-eq-live-row\"><span class=\"iui-eq-live-label\">")
+        html_escape_push(mut out, live_label.trim())
+        out.push_str("</span><b class=\"iui-eq-live\" data-math-live=\"")
+        html_escape_push(mut out, live_expr.trim())
+        out.push_str("\" data-math-prefix=\"")
+        html_escape_push(mut out, prefix)
+        out.push_str("\" data-math-unit=\"")
+        html_escape_push(mut out, unit)
+        out.push_str("\">&#8212;</b></div>")
+    }
+
+    render_eq_legend(c, mut out)
+
+    if !caption.trim().is_empty() {
+        out.push_str("<div class=\"iui-eq-caption\">")
+        push_prose_inline(mut out, caption.trim())
+        out.push_str("</div>")
+    }
+    out.push_str("</figure>")
+}
+
+// --- Tree-shaken CSS & zero-eval interactive JS ---
+
+pub fn push_narrative_css(mut b: std.bytes.Bytes) {
+    b.push_str(".iui-prose{display:grid;gap:10px;line-height:1.62;color:var(--iui-ink);font-size:15px}\n")
+    b.push_str(".iui-prose-title{font-size:16px;font-weight:650;letter-spacing:-.015em;line-height:1.25;margin:0}\n")
+    b.push_str(".iui-prose p{margin:0;color:var(--iui-ink)}\n")
+    b.push_str(".iui-prose-list{margin:0;padding-left:20px;display:grid;gap:6px;color:var(--iui-ink)}\n")
+    b.push_str(".iui-callout{background:var(--iui-card);border:1px solid var(--iui-line);border-left:3.5px solid var(--iui-blue);border-radius:14px;padding:14px 16px}\n")
+    b.push_str(".iui-callout[data-tone=\"info\"]{border-left-color:var(--iui-blue)}\n")
+    b.push_str(".iui-callout[data-tone=\"tip\"]{border-left-color:var(--iui-violet)}\n")
+    b.push_str(".iui-callout[data-tone=\"warn\"]{border-left-color:var(--iui-amber)}\n")
+    b.push_str(".iui-callout[data-tone=\"ok\"]{border-left-color:var(--iui-green)}\n")
+    b.push_str(".iui-var-strip{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}\n")
+    b.push_str(".iui-var-pill{appearance:none;display:inline-flex;align-items:center;gap:5px;border:1px solid color-mix(in srgb,var(--iui-blue) 42%,transparent);background:color-mix(in srgb,var(--iui-blue) 12%,var(--iui-card));color:var(--iui-ink);font:600 13px/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:2px 8px;border-radius:999px;cursor:pointer;vertical-align:baseline;transition:transform .12s ease,border-color .15s ease,background .15s ease}\n")
+    b.push_str(".iui-var-pill:hover,.iui-var-pill:focus-visible{border-color:var(--iui-blue);background:color-mix(in srgb,var(--iui-blue) 22%,var(--iui-card));outline:none;transform:translateY(-1px)}\n")
+    b.push_str(".iui-var-pill[data-tone=\"ok\"]{border-color:color-mix(in srgb,var(--iui-green) 45%,transparent);background:color-mix(in srgb,var(--iui-green) 13%,var(--iui-card))}\n")
+    b.push_str(".iui-var-pill[data-tone=\"warn\"]{border-color:color-mix(in srgb,var(--iui-amber) 45%,transparent);background:color-mix(in srgb,var(--iui-amber) 14%,var(--iui-card))}\n")
+    b.push_str(".iui-var-pill[data-tone=\"tip\"]{border-color:color-mix(in srgb,var(--iui-violet) 45%,transparent);background:color-mix(in srgb,var(--iui-violet) 13%,var(--iui-card))}\n")
+    b.push_str(".iui-var-val{font-variant-numeric:tabular-nums;color:var(--iui-dim);font-weight:500}\n")
+    b.push_str(".iui-eq{display:grid;gap:12px;background:var(--iui-card);border:1px solid var(--iui-line);border-radius:18px;padding:16px;margin:0}\n")
+    b.push_str(".iui-eq-title{font-size:13px;font-weight:600;color:var(--iui-dim);letter-spacing:.01em}\n")
+    b.push_str(".iui-eq-display{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 5px;font-family:ui-serif,Georgia,Cambria,'Times New Roman',serif;font-size:clamp(19px,4.5vw,25px);line-height:1.45;color:var(--iui-ink);padding:10px 6px;overflow-x:auto}\n")
+    b.push_str(".iui-eq-display sup,.iui-eq-display sub{font-size:68%;line-height:0}\n")
+    b.push_str(".iui-eq-text{font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-size:.82em;font-style:normal;color:var(--iui-dim)}\n")
+    b.push_str(".iui-eq-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 3px;font-size:.88em;line-height:1.15}\n")
+    b.push_str(".iui-eq-num{padding:0 5px 2px;border-bottom:1.5px solid currentColor}\n")
+    b.push_str(".iui-eq-den{padding:2px 5px 0}\n")
+    b.push_str(".iui-eq-sqrt{display:inline-flex;align-items:stretch;vertical-align:middle;margin:0 2px}\n")
+    b.push_str(".iui-eq-rad{font-size:1.15em;line-height:1;padding-right:1px;display:inline-flex;align-items:center}\n")
+    b.push_str(".iui-eq-radicand{border-top:1.5px solid currentColor;padding:1px 4px 0}\n")
+    b.push_str(".iui-eq-op{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1;margin:0 4px}\n")
+    b.push_str(".iui-eq-op-sym{font-size:1.35em;line-height:1.05}\n")
+    b.push_str(".iui-eq-op-hi,.iui-eq-op-lo{font-size:.62em;line-height:1.1}\n")
+    b.push_str(".iui-eq-live-row{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--iui-line);padding-top:10px;font-size:13px}\n")
+    b.push_str(".iui-eq-live-label{color:var(--iui-dim)}\n")
+    b.push_str(".iui-eq-live{font-size:16px;font-variant-numeric:tabular-nums;color:var(--iui-ink)}\n")
+    b.push_str(".iui-eq-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;border-top:1px solid var(--iui-line);padding-top:10px}\n")
+    b.push_str(".iui-eq-legend-item{display:flex;align-items:center;gap:8px;font-size:13px}\n")
+    b.push_str(".iui-eq-sym{font-family:ui-serif,Georgia,serif;font-weight:600;color:var(--iui-ink)}\n")
+    b.push_str(".iui-eq-meaning{color:var(--iui-dim)}\n")
+    b.push_str(".iui-eq-caption{color:var(--iui-dim);font-size:13px;line-height:1.45}\n")
+    b.push_str(".iui-var-focus{outline:2px solid var(--iui-blue)!important;outline-offset:3px;border-radius:10px;box-shadow:0 0 0 5px color-mix(in srgb,var(--iui-blue) 22%,transparent);transition:box-shadow .18s ease,outline-color .18s ease}\n")
+}
+
+pub fn push_narrative_js(mut b: std.bytes.Bytes) {
+    b.push_str("function iuiNarrativeFindTargets(id){\n")
+    b.push_str("  var out=[];if(!id)return out;\n")
+    b.push_str("  var attrs=['data-formula-var','data-d2d-var','data-sc-col','data-series'];\n")
+    b.push_str("  attrs.forEach(function(a){document.querySelectorAll('['+a+']').forEach(function(el){if(el.getAttribute(a)===id)out.push(el);});});\n")
+    b.push_str("  return out;\n}\n")
+    b.push_str("function iuiNarrativeClearFocus(){document.querySelectorAll('.iui-var-focus').forEach(function(el){el.classList.remove('iui-var-focus');});}\n")
+    b.push_str("function iuiNarrativeCollectVars(){\n")
+    b.push_str("  var vars={};\n")
+    b.push_str("  ['data-formula-var','data-d2d-var','data-sc-col'].forEach(function(a){\n")
+    b.push_str("    document.querySelectorAll('['+a+']').forEach(function(el){var k=el.getAttribute(a),v=parseFloat(el.value);if(k&&isFinite(v))vars[k]=v;});\n")
+    b.push_str("  });\n")
+    b.push_str("  return vars;\n}\n")
+    b.push_str("function iuiNarrativeUpdateLive(){\n")
+    b.push_str("  if(typeof window.iuiEvalExpr!=='function')return;\n")
+    b.push_str("  var vars=iuiNarrativeCollectVars();\n")
+    b.push_str("  document.querySelectorAll('[data-math-live]').forEach(function(el){\n")
+    b.push_str("    var expr=el.getAttribute('data-math-live');if(!expr)return;\n")
+    b.push_str("    var pre=el.getAttribute('data-math-prefix')||'',u=el.getAttribute('data-math-unit')||'';\n")
+    b.push_str("    var v=window.iuiEvalExpr(expr,vars);\n")
+    b.push_str("    if(!isFinite(v))return;\n")
+    b.push_str("    var num=Math.abs(v)>=100?Math.round(v).toLocaleString('en-US'):v.toFixed(2);\n")
+    b.push_str("    el.textContent=pre+num+(u?(' '+u):'');\n")
+    b.push_str("  });\n}\n")
+    b.push_str("scope.querySelectorAll('[data-var-target]').forEach(function(btn){if(btn.dataset.iuiVarBound)return;btn.dataset.iuiVarBound='1';\n")
+    b.push_str("  var id=btn.getAttribute('data-var-target')||'';\n")
+    b.push_str("  function highlight(scroll){\n")
+    b.push_str("    iuiNarrativeClearFocus();\n")
+    b.push_str("    var targets=iuiNarrativeFindTargets(id);\n")
+    b.push_str("    targets.forEach(function(t){t.classList.add('iui-var-focus');});\n")
+    b.push_str("    if(scroll&&targets.length&&targets[0].scrollIntoView)targets[0].scrollIntoView({behavior:'smooth',block:'center'});\n")
+    b.push_str("    return targets;\n")
+    b.push_str("  }\n")
+    b.push_str("  btn.addEventListener('mouseenter',function(){highlight(false);});\n")
+    b.push_str("  btn.addEventListener('mouseleave',iuiNarrativeClearFocus);\n")
+    b.push_str("  btn.addEventListener('focus',function(){highlight(false);});\n")
+    b.push_str("  btn.addEventListener('blur',iuiNarrativeClearFocus);\n")
+    b.push_str("  btn.addEventListener('click',function(){\n")
+    b.push_str("    var targets=highlight(true);\n")
+    b.push_str("    var lbl=(btn.textContent||id).trim();\n")
+    b.push_str("    iuiSelect('variable',lbl,lbl+' ('+targets.length+' linked)',btn);\n")
+    b.push_str("  });\n")
+    b.push_str("});\n")
+    b.push_str("scope.querySelectorAll('[data-formula-var],[data-d2d-var],[data-sc-col]').forEach(function(inp){if(inp.dataset.iuiMathBound)return;inp.dataset.iuiMathBound='1';inp.addEventListener('input',iuiNarrativeUpdateLive);});\n")
+    b.push_str("iuiNarrativeUpdateLive();\n")
+}
