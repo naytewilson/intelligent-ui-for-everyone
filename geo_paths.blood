@@ -1,0 +1,127 @@
+namespace iui
+
+// Pure-Blood offline low-poly SVG silhouette paths (340x190 equirectangular)
+// and safe lat/lon projection helpers for geo_map. Zero external assets or CDN.
+
+pub struct GeoRegionShape {
+    pub id: str
+    pub label: str
+    pub d: str
+}
+
+pub fn geo_scope_default_bounds(scope: str) -> (f64, f64, f64, f64) {
+    if scope == "us_regions" {
+        return (-126.0, 23.0, -66.0, 50.0)
+    }
+    (-180.0, -60.0, 180.0, 84.0)
+}
+
+pub fn project_lat_lon(
+    lat: f64,
+    lon: f64,
+    min_lon: f64,
+    min_lat: f64,
+    max_lon: f64,
+    max_lat: f64,
+    w: f64,
+    h: f64,
+) -> (f64, f64) {
+    let span_lon = max_lon - min_lon
+    let span_lat = max_lat - min_lat
+    let x = if !std.f64.is_finite(lon) || !std.f64.is_finite(span_lon) || span_lon <= 0.000001 {
+        w * 0.5
+    } else {
+        let clon = std.f64.min(std.f64.max(lon, min_lon), max_lon)
+        ((clon - min_lon) / span_lon) * w
+    }
+    let y = if !std.f64.is_finite(lat) || !std.f64.is_finite(span_lat) || span_lat <= 0.000001 {
+        h * 0.5
+    } else {
+        let clat = std.f64.min(std.f64.max(lat, min_lat), max_lat)
+        ((max_lat - clat) / span_lat) * h
+    }
+    (std.f64.min(std.f64.max(x, 0.0), w), std.f64.min(std.f64.max(y, 0.0), h))
+}
+
+priv fn world_regions() -> Vec<GeoRegionShape> {
+    let out = Vec.new<GeoRegionShape>()
+    out.push(GeoRegionShape {
+        id: "north_america",
+        label: "North America",
+        d: "M14,25 L38,18 L66,19 L85,29 L96,24 L113,38 L107,51 L94,78 L78,77 L88,92 L94,99 L88,98 L70,84 L61,71 L54,61 L52,46 L36,41 L26,32 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "south_america",
+        label: "South America",
+        d: "M94,99 L111,98 L124,109 L137,119 L129,141 L115,157 L106,182 L102,157 L96,124 L94,111 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "europe",
+        label: "Europe",
+        d: "M162,62 L168,48 L175,44 L179,29 L196,18 L222,21 L219,45 L204,53 L191,61 L182,57 L171,60 L164,63 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "africa",
+        label: "Africa",
+        d: "M162,66 L179,63 L200,70 L209,84 L218,96 L208,124 L203,143 L189,156 L181,133 L179,106 L165,103 L155,91 L156,77 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "asia",
+        label: "Asia",
+        d: "M196,57 L219,45 L222,21 L252,15 L292,16 L326,24 L321,42 L305,49 L295,63 L284,70 L273,95 L267,108 L260,96 L244,100 L232,78 L219,90 L203,73 L204,53 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "oceania",
+        label: "Oceania",
+        d: "M279,140 L298,127 L312,137 L312,160 L293,154 L280,156 Z M331,158 L335,163 L332,171 L327,168 Z",
+    })
+    out
+}
+
+priv fn us_region_shapes() -> Vec<GeoRegionShape> {
+    let out = Vec.new<GeoRegionShape>()
+    out.push(GeoRegionShape {
+        id: "west",
+        label: "West",
+        d: "M11,10 L130,10 L130,98 L108,98 L108,134 L62,126 L31,106 L16,74 L11,36 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "midwest",
+        label: "Midwest",
+        d: "M130,10 L226,18 L242,46 L252,70 L234,88 L194,94 L130,98 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "south",
+        label: "South",
+        d: "M108,98 L194,94 L234,88 L264,84 L286,98 L268,134 L250,174 L224,144 L178,150 L156,174 L132,146 L108,134 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "northeast",
+        label: "Northeast",
+        d: "M242,46 L282,34 L298,42 L310,56 L298,74 L280,82 L264,84 L252,70 Z",
+    })
+    out.push(GeoRegionShape {
+        id: "maine_highlight",
+        label: "Maine",
+        d: "M306,44 L314,24 L326,20 L334,34 L326,48 L312,54 Z",
+    })
+    out
+}
+
+pub fn geo_scope_regions(scope: str) -> Vec<GeoRegionShape> {
+    if scope == "us_regions" {
+        return us_region_shapes()
+    }
+    if scope == "custom" {
+        return Vec.new<GeoRegionShape>()
+    }
+    world_regions()
+}
+
+pub fn emit_geo_scope_paths(scope: str, mut out: std.bytes.Bytes) {
+    let shapes = geo_scope_regions(scope)
+    for i in 0..shapes.len() {
+        let s = shapes[i]
+        out.push_str("<path class=\"iui-geo-land\" data-region-id=\"${html_escape(s.id)}\" d=\"${s.d}\"/>")
+    }
+}

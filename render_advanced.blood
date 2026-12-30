@@ -1,0 +1,937 @@
+namespace iui
+
+// Tier-2 interactive primitives: scenario_table, code_walkthrough, geo_map.
+// Pure Blood, offline-first (default-src 'none' safe), zero eval()/new Function(),
+// zero remote assets, unique id/name on every form input, 390x844 mobile-safe.
+
+pub const CSS_SCENARIO: u64 = 4194304
+pub const CSS_WALKTHROUGH: u64 = 8388608
+pub const CSS_GEOMAP: u64 = 16777216
+pub const FEAT_SCENARIO_TABLE: u64 = 33554432
+pub const FEAT_CODE_WALKTHROUGH: u64 = 67108864
+pub const FEAT_GEO_MAP: u64 = 134217728
+
+priv struct ScParam {
+    pub id: str
+    pub label: str
+    pub value: f64
+    pub min: f64
+    pub max: f64
+    pub step: f64
+    pub unit: str
+    pub prefix: str
+}
+
+priv struct ScCol {
+    pub key: str
+    pub label: str
+    pub editable: bool
+    pub col_type: str
+    pub prefix: str
+    pub unit: str
+    pub min: f64
+    pub max: f64
+    pub step: f64
+}
+
+priv struct ScTotal {
+    pub label: str
+    pub expr: str
+    pub prefix: str
+    pub unit: str
+    pub positive: bool
+}
+
+priv fn fmt_sc_val(val: f64, prefix: str, unit: str) -> str {
+    let num = if std.f64.abs(val) >= 100.0 {
+        fmt_int_commas(std.f64.round(val).to_i64())
+    } else {
+        fmt_clean(val)
+    }
+    if unit.is_empty() {
+        return "${prefix}${num}"
+    }
+    if unit == "%" {
+        return "${prefix}${num}%"
+    }
+    "${prefix}${num} ${unit}"
+}
+
+priv fn tone_color(tone: str) -> str {
+    if tone == "green" || tone == "success" || tone == "ok" { return "var(--iui-green)" }
+    if tone == "amber" || tone == "warn" || tone == "warning" { return "var(--iui-amber)" }
+    if tone == "red" || tone == "err" || tone == "error" || tone == "danger" { return "var(--iui-red)" }
+    if tone == "violet" || tone == "purple" { return "var(--iui-violet)" }
+    if tone == "muted" || tone == "dim" { return "var(--iui-dim)" }
+    "var(--iui-blue)"
+}
+
+priv fn tone_hex(tone: str) -> str {
+    sanitize_color(tone, "#588bd9")
+}
+
+priv fn parse_sc_params(c: std.json.Cursor) -> Vec<ScParam> {
+    let out = Vec.new<ScParam>()
+    let .Some(cur) = cur_opt_field(c, "params") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 8 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "p${i}")
+        out.push(ScParam {
+            id: id.clone(),
+            label: cur_str(el, "label", id),
+            value: cur_f64(el, "value", 0.0),
+            min: cur_f64(el, "min", 0.0),
+            max: cur_f64(el, "max", 100.0),
+            step: cur_f64(el, "step", 1.0),
+            unit: cur_str(el, "unit", ""),
+            prefix: cur_str(el, "prefix", ""),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_sc_cols(c: std.json.Cursor) -> Vec<ScCol> {
+    let out = Vec.new<ScCol>()
+    let .Some(cur) = cur_opt_field(c, "cols") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 10 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let key = cur_str(el, "key", "c${i}")
+        out.push(ScCol {
+            key: key.clone(),
+            label: cur_str(el, "label", key),
+            editable: cur_bool(el, "editable", false),
+            col_type: cur_str(el, "type", "text"),
+            prefix: cur_str(el, "prefix", ""),
+            unit: cur_str(el, "unit", ""),
+            min: cur_f64(el, "min", 0.0),
+            max: cur_f64(el, "max", 100000.0),
+            step: cur_f64(el, "step", 1.0),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_sc_totals(c: std.json.Cursor) -> Vec<ScTotal> {
+    let out = Vec.new<ScTotal>()
+    let .Some(cur) = cur_opt_field(c, "totals") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 6 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        out.push(ScTotal {
+            label: cur_str(el, "label", "Total"),
+            expr: cur_str(el, "expr", "SUM"),
+            prefix: cur_str(el, "prefix", ""),
+            unit: cur_str(el, "unit", ""),
+            positive: cur_bool(el, "positive", false),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn push_sc_cfg_json(
+    title: str,
+    params: Vec<ScParam>,
+    cols: Vec<ScCol>,
+    row_expr: str,
+    row_prefix: str,
+    row_unit: str,
+    totals: Vec<ScTotal>,
+) -> str {
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_str("{\"title\":")
+    json_escape_push(mut jb, title)
+    jb.push_str(",\"row_expr\":")
+    json_escape_push(mut jb, row_expr)
+    jb.push_str(",\"row_prefix\":")
+    json_escape_push(mut jb, row_prefix)
+    jb.push_str(",\"row_unit\":")
+    json_escape_push(mut jb, row_unit)
+    jb.push_str(",\"params\":[")
+    for i in 0..params.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, params[i].id)
+        jb.push_str(",\"prefix\":")
+        json_escape_push(mut jb, params[i].prefix)
+        jb.push_str(",\"unit\":")
+        json_escape_push(mut jb, params[i].unit)
+        jb.push_str("}")
+    }
+    jb.push_str("],\"cols\":[")
+    for i in 0..cols.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"key\":")
+        json_escape_push(mut jb, cols[i].key)
+        jb.push_str(",\"type\":")
+        json_escape_push(mut jb, cols[i].col_type)
+        jb.push_str("}")
+    }
+    jb.push_str("],\"totals\":[")
+    for i in 0..totals.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"label\":")
+        json_escape_push(mut jb, totals[i].label)
+        jb.push_str(",\"expr\":")
+        json_escape_push(mut jb, totals[i].expr)
+        jb.push_str(",\"prefix\":")
+        json_escape_push(mut jb, totals[i].prefix)
+        jb.push_str(",\"unit\":")
+        json_escape_push(mut jb, totals[i].unit)
+        jb.push_str("}")
+    }
+    jb.push_str("]}")
+    bytes_to_str(jb)
+}
+
+priv fn render_sc_row_cells(
+    row: std.json.Cursor,
+    cols: Vec<ScCol>,
+    base: str,
+    ri: u64,
+    mut vars: Vec<FormulaVar>,
+    mut out: std.bytes.Bytes,
+) {
+    for ci in 0..cols.len() {
+        let col = cols[ci]
+        let lbl = html_escape(col.label)
+        if col.editable && col.col_type == "number" {
+            let v = cur_f64(row, col.key, 0.0)
+            vars.push(FormulaVar { name: col.key.clone(), val: v })
+            let cid = "${base}-c-${ri}-${ci}"
+            let pre_s = if col.prefix.is_empty() { "" } else { "<span class=\"iui-sc-affix\">${html_escape(col.prefix)}</span>" }
+            let unit_s = if col.unit.is_empty() { "" } else { "<span class=\"iui-sc-affix\">${html_escape(col.unit)}</span>" }
+            out.push_str("<td data-label=\"${lbl}\"><span class=\"iui-sc-cell\">${pre_s}<input class=\"iui-sc-num\" type=\"number\" id=\"${cid}\" name=\"${cid}\" data-sc-col=\"${html_escape(col.key)}\" min=\"${fmt_clean(col.min)}\" max=\"${fmt_clean(col.max)}\" step=\"${fmt_clean(col.step)}\" value=\"${fmt_clean(v)}\" aria-label=\"${lbl}\">${unit_s}</span></td>")
+        } else if col.col_type == "number" {
+            let v = cur_f64(row, col.key, 0.0)
+            vars.push(FormulaVar { name: col.key.clone(), val: v })
+            out.push_str("<td data-label=\"${lbl}\" class=\"iui-num\">${html_escape(fmt_sc_val(v, col.prefix, col.unit))}</td>")
+        } else {
+            let s = cur_str(row, col.key, "")
+            out.push_str("<td data-label=\"${lbl}\">${html_escape(s)}</td>")
+        }
+    }
+}
+
+priv fn render_sc_share_bar(row_vals: Vec<f64>, row_enabled: Vec<bool>, row_colors: Vec<str>, row_labels: Vec<str>, total_sum: f64, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-sc-share\" data-sc-share role=\"img\" aria-label=\"Proportional share\">")
+    let denom = if total_sum > 0.000001 { total_sum } else { 1.0 }
+    for i in 0..row_vals.len() {
+        let pct = if row_enabled[i] && row_vals[i] > 0.0 {
+            (row_vals[i] / denom) * 100.0
+        } else {
+            0.0
+        }
+        let lbl = html_escape(row_labels[i])
+        out.push_str("<span class=\"iui-sc-seg\" data-sc-seg=\"${i}\" title=\"${lbl}\" style=\"width:${fmt_f1(pct)}%;background:${row_colors[i]}\"></span>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_sc_rows(
+    c: std.json.Cursor,
+    cols: Vec<ScCol>,
+    base: str,
+    pvars: Vec<FormulaVar>,
+    row_expr: str,
+    row_label: str,
+    row_prefix: str,
+    row_unit: str,
+    mut rows_buf: std.bytes.Bytes,
+) -> (Vec<f64>, Vec<bool>, Vec<str>, Vec<str>, f64, u64) {
+    let row_vals = Vec.new<f64>()
+    let row_enabled = Vec.new<bool>()
+    let row_colors = Vec.new<str>()
+    let row_labels = Vec.new<str>()
+    let active_sum: f64 = 0.0
+    let active_count: u64 = 0
+    let .Some(rc) = cur_opt_field(c, "rows") else {
+        return (row_vals, row_enabled, row_colors, row_labels, active_sum, active_count)
+    }
+    let ra = rc
+    let ri: u64 = 0
+    loop () {
+        if ri >= 60 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(row) = nxt else { break }
+        let enabled = cur_bool(row, "enabled", true)
+        let rlbl = cur_str(row, "label", "Row ${ri + 1}")
+        let tone = cur_str(row, "tone", "")
+        let col_hex = if tone.is_empty() { palette_hex(ri) } else { tone_hex(tone) }
+        let tid = "${base}-t-${ri}"
+        let chk = if enabled { " checked" } else { "" }
+        let dim_attr = if enabled { "false" } else { "true" }
+        rows_buf.push_str("<tr class=\"iui-sc-row\" data-sc-row=\"${ri}\" data-sc-color=\"${col_hex}\" data-disabled=\"${dim_attr}\">")
+        rows_buf.push_str("<td class=\"iui-sc-chk\" data-label=\"On\"><input type=\"checkbox\" id=\"${tid}\" name=\"${tid}\" data-sc-toggle aria-label=\"Toggle ${html_escape(rlbl)}\"${chk}></td>")
+        let rvars = Vec.new<FormulaVar>()
+        for k in 0..pvars.len() {
+            rvars.push(FormulaVar { name: pvars[k].name.clone(), val: pvars[k].val })
+        }
+        render_sc_row_cells(row, cols, base, ri, mut rvars, mut rows_buf)
+        let rval: f64 = if !row_expr.is_empty() {
+            eval_formula_vars(row_expr, rvars).unwrap_or(0.0)
+        } else {
+            cur_f64(row, "value", 0.0)
+        }
+        if !row_expr.is_empty() {
+            rows_buf.push_str("<td data-label=\"${html_escape(row_label)}\" class=\"iui-num iui-sc-out\" data-sc-row-out>${html_escape(fmt_sc_val(rval, row_prefix, row_unit))}</td>")
+        }
+        rows_buf.push_str("</tr>")
+        row_vals.push(rval)
+        row_enabled.push(enabled)
+        row_colors.push(col_hex)
+        row_labels.push(rlbl)
+        if enabled {
+            active_sum += rval
+            active_count += 1
+        }
+        ri += 1
+        continue()
+    }
+    (row_vals, row_enabled, row_colors, row_labels, active_sum, active_count)
+}
+
+priv fn render_sc_totals(
+    totals: Vec<ScTotal>,
+    pvars: Vec<FormulaVar>,
+    active_sum: f64,
+    active_count: u64,
+    mut out: std.bytes.Bytes,
+) {
+    if totals.len() == 0 { return }
+    let grid_cls = if totals.len() >= 3 { "iui-trio" } else if totals.len() == 2 { "iui-pair" } else { "iui-stack-sm" }
+    out.push_str("<div class=\"${grid_cls}\" aria-live=\"polite\">")
+    for i in 0..totals.len() {
+        let tvars = Vec.new<FormulaVar>()
+        for k in 0..pvars.len() {
+            tvars.push(FormulaVar { name: pvars[k].name.clone(), val: pvars[k].val })
+        }
+        tvars.push(FormulaVar { name: "SUM", val: active_sum })
+        tvars.push(FormulaVar { name: "COUNT", val: active_count.to_f64() })
+        let tv = eval_formula_vars(totals[i].expr, tvars).unwrap_or(active_sum)
+        let cls = if totals[i].positive { "iui-sc-kpi-val iui-pos" } else { "iui-sc-kpi-val" }
+        out.push_str("<div class=\"iui-sc-kpi\"><div class=\"iui-xs\">${html_escape(totals[i].label)}</div><b class=\"${cls}\" data-sc-total=\"${i}\">${html_escape(fmt_sc_val(tv, totals[i].prefix, totals[i].unit))}</b></div>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_sc_params(params: Vec<ScParam>, base: str, mut out: std.bytes.Bytes) {
+    if params.len() == 0 { return }
+    out.push_str("<div class=\"iui-stack-sm iui-sc-params\">")
+    for i in 0..params.len() {
+        let p = params[i]
+        let pid = "${base}-p-${i}"
+        out.push_str("<div><div class=\"iui-between\"><label class=\"iui-sub\" for=\"${pid}\">${html_escape(p.label)}</label><b data-sc-pval=\"${html_escape(p.id)}\">${html_escape(fmt_sc_val(p.value, p.prefix, p.unit))}</b></div>")
+        out.push_str("<input class=\"iui-range\" type=\"range\" id=\"${pid}\" name=\"${pid}\" data-sc-param=\"${html_escape(p.id)}\" min=\"${fmt_clean(p.min)}\" max=\"${fmt_clean(p.max)}\" step=\"${fmt_clean(p.step)}\" value=\"${fmt_clean(p.value)}\"></div>")
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_scenario_table(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_SCENARIO | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_SCENARIO_TABLE)
+    let title = cur_str(c, "title", "Scenario model")
+    let subtitle = cur_str(c, "subtitle", "")
+    let row_expr = cur_str(c, "row_expr", "")
+    let row_label = cur_str(c, "row_label", "Value")
+    let row_prefix = cur_str(c, "row_prefix", "")
+    let row_unit = cur_str(c, "row_unit", "")
+    let params = parse_sc_params(c)
+    let cols = parse_sc_cols(c)
+    let totals = parse_sc_totals(c)
+    let base = ctx_next_id(mut ctx, "sc")
+    let cfg_json = push_sc_cfg_json(title, params, cols, row_expr, row_prefix, row_unit, totals)
+
+    let pvars = Vec.new<FormulaVar>()
+    for i in 0..params.len() {
+        pvars.push(FormulaVar { name: params[i].id.clone(), val: params[i].value })
+    }
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-stack\" data-iui-scenario=\"${html_escape(cfg_json)}\">")
+    out.push_str("<div><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    if !subtitle.is_empty() {
+        out.push_str("<p class=\"iui-xs\" style=\"margin-top:3px\">${html_escape(subtitle)}</p>")
+    }
+    out.push_str("</div>")
+
+    let rows_buf = std.bytes.Bytes.with_capacity(1024)
+    let (row_vals, row_enabled, row_colors, row_labels, active_sum, active_count) =
+        render_sc_rows(c, cols, base, pvars, row_expr, row_label, row_prefix, row_unit, mut rows_buf)
+
+    render_sc_totals(totals, pvars, active_sum, active_count, mut out)
+    render_sc_share_bar(row_vals, row_enabled, row_colors, row_labels, active_sum, mut out)
+    render_sc_params(params, base, mut out)
+
+    out.push_str("<table class=\"iui-sc-tbl\"><thead><tr><th scope=\"col\">On</th>")
+    for ci in 0..cols.len() {
+        let align_s = if cols[ci].col_type == "number" { " style=\"text-align:right\"" } else { "" }
+        out.push_str("<th scope=\"col\"${align_s}>${html_escape(cols[ci].label)}</th>")
+    }
+    if !row_expr.is_empty() {
+        out.push_str("<th scope=\"col\" style=\"text-align:right\">${html_escape(row_label)}</th>")
+    }
+    out.push_str("</tr></thead><tbody>")
+    out.push_str(bytes_to_str(rows_buf))
+    out.push_str("</tbody></table></article>")
+}
+
+priv fn push_wt_vars_json(st: std.json.Cursor, mut jb: std.bytes.Bytes) {
+    jb.push_byte(91)
+    if cur_opt_field(st, "vars") is .Some(vc) {
+        let va = vc
+        let vi: u64 = 0
+        loop () {
+            if vi >= 16 { break }
+            let vn = va.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(v) = vn else { break }
+            if vi > 0 { jb.push_byte(44) }
+            jb.push_str("{\"name\":")
+            json_escape_push(mut jb, cur_str(v, "name", ""))
+            jb.push_str(",\"value\":")
+            json_escape_push(mut jb, cur_str(v, "value", ""))
+            let chg = if cur_bool(v, "changed", false) { "true" } else { "false" }
+            jb.push_str(",\"changed\":${chg}}")
+            vi += 1
+            continue()
+        }
+    }
+    jb.push_byte(93)
+}
+
+priv fn push_wt_cells_json(st: std.json.Cursor, mut jb: std.bytes.Bytes) {
+    jb.push_byte(91)
+    if cur_opt_field(st, "cells") is .Some(cc) {
+        let ca = cc
+        let ci: u64 = 0
+        loop () {
+            if ci >= 24 { break }
+            let cn = ca.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(cell) = cn else { break }
+            if ci > 0 { jb.push_byte(44) }
+            jb.push_str("{\"label\":")
+            json_escape_push(mut jb, cur_str(cell, "label", ""))
+            jb.push_str(",\"value\":")
+            json_escape_push(mut jb, cur_str(cell, "value", ""))
+            let act = if cur_bool(cell, "active", false) { "true" } else { "false" }
+            jb.push_str(",\"active\":${act},\"tone\":")
+            json_escape_push(mut jb, cur_str(cell, "tone", ""))
+            jb.push_str("}")
+            ci += 1
+            continue()
+        }
+    }
+    jb.push_byte(93)
+}
+
+priv fn push_wt_steps_json(c: std.json.Cursor) -> (str, u64, u64, u64, str, str) {
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_byte(91)
+    let count: u64 = 0
+    let first_start: u64 = 1
+    let first_end: u64 = 1
+    let first_title = ""
+    let first_note = ""
+    if cur_opt_field(c, "steps") is .Some(sc) {
+        let sa = sc
+        loop () {
+            if count >= 48 { break }
+            let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(st) = nxt else { break }
+            let stitle = cur_str(st, "title", "Step ${count + 1}")
+            let ls = cur_u64(st, "line_start", 1)
+            let le = cur_u64(st, "line_end", ls)
+            let note = cur_str(st, "note", "")
+            if count == 0 {
+                first_start = ls
+                first_end = le
+                first_title = stitle.clone()
+                first_note = note.clone()
+            }
+            if count > 0 { jb.push_byte(44) }
+            jb.push_str("{\"title\":")
+            json_escape_push(mut jb, stitle)
+            jb.push_str(",\"line_start\":${ls},\"line_end\":${le},\"note\":")
+            json_escape_push(mut jb, note)
+            jb.push_str(",\"vars\":")
+            push_wt_vars_json(st, mut jb)
+            jb.push_str(",\"cells\":")
+            push_wt_cells_json(st, mut jb)
+            jb.push_str("}")
+            count += 1
+            continue()
+        }
+    }
+    jb.push_byte(93)
+    (bytes_to_str(jb), count, first_start, first_end, first_title, first_note)
+}
+
+priv fn render_wt_first_step_extras(c: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(sc) = cur_opt_field(c, "steps") else { return }
+    let sa = sc
+    let nxt = sa.next_elem() catch { std.json.Bad { .. } => return }
+    let .Some(st) = nxt else { return }
+    if cur_opt_field(st, "cells") is .Some(cc) {
+        let ca = cc
+        let ci: u64 = 0
+        out.push_str("<div class=\"iui-wt-cells\" data-wt-cells>")
+        loop () {
+            if ci >= 24 { break }
+            let cn = ca.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(cell) = cn else { break }
+            let act = if cur_bool(cell, "active", false) { "true" } else { "false" }
+            let tone = cur_str(cell, "tone", "")
+            let col_s = if tone.is_empty() { "" } else { " style=\"border-color:${tone_color(tone)}\"" }
+            out.push_str("<div class=\"iui-wt-cell\" data-active=\"${act}\"${col_s}><span class=\"iui-xs\">${html_escape(cur_str(cell, "label", ""))}</span><b>${html_escape(cur_str(cell, "value", ""))}</b></div>")
+            ci += 1
+            continue()
+        }
+        out.push_str("</div>")
+    } else {
+        out.push_str("<div class=\"iui-wt-cells\" data-wt-cells hidden></div>")
+    }
+    if cur_opt_field(st, "vars") is .Some(vc) {
+        let va = vc
+        let vi: u64 = 0
+        out.push_str("<div class=\"iui-wt-vars\" data-wt-vars>")
+        loop () {
+            if vi >= 16 { break }
+            let vn = va.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(v) = vn else { break }
+            let chg = if cur_bool(v, "changed", false) { "true" } else { "false" }
+            out.push_str("<span class=\"iui-wt-var\" data-changed=\"${chg}\"><span>${html_escape(cur_str(v, "name", ""))}</span><b>${html_escape(cur_str(v, "value", ""))}</b></span>")
+            vi += 1
+            continue()
+        }
+        out.push_str("</div>")
+    } else {
+        out.push_str("<div class=\"iui-wt-vars\" data-wt-vars hidden></div>")
+    }
+}
+
+pub fn render_code_walkthrough(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_WALKTHROUGH | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_CODE_WALKTHROUGH)
+    let title = cur_str(c, "title", "Code walkthrough")
+    let subtitle = cur_str(c, "subtitle", "")
+    let lang = cur_str(c, "lang", "")
+    let base = ctx_next_id(mut ctx, "wt")
+    let (steps_json, step_count, first_start, first_end, first_title, first_note) = push_wt_steps_json(c)
+    let max_idx: u64 = if step_count > 0 { step_count - 1 } else { 0 }
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-stack\" data-iui-walkthrough=\"${html_escape(steps_json)}\">")
+    out.push_str("<div class=\"iui-between\"><div><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    if !subtitle.is_empty() {
+        out.push_str("<p class=\"iui-xs\" style=\"margin-top:3px\">${html_escape(subtitle)}</p>")
+    }
+    out.push_str("</div>")
+    if !lang.is_empty() {
+        out.push_str("<span class=\"iui-wt-lang\">${html_escape(lang)}</span>")
+    }
+    out.push_str("</div>")
+
+    if step_count > 0 {
+        let rid = "${base}-step"
+        out.push_str("<div class=\"iui-wt-ctrl iui-js-only\">")
+        out.push_str("<button type=\"button\" class=\"iui-wt-btn\" data-wt-prev aria-label=\"Previous step\">Prev</button>")
+        out.push_str("<input class=\"iui-range\" type=\"range\" id=\"${rid}\" name=\"${rid}\" min=\"0\" max=\"${max_idx}\" step=\"1\" value=\"0\" data-wt-slider aria-label=\"Walkthrough step\">")
+        out.push_str("<button type=\"button\" class=\"iui-wt-btn\" data-wt-next aria-label=\"Next step\">Next</button>")
+        out.push_str("<span class=\"iui-xs iui-wt-cnt\" data-wt-count>1 / ${step_count}</span>")
+        out.push_str("</div>")
+    }
+
+    out.push_str("<pre class=\"iui-wt-code\">")
+    if cur_opt_field(c, "lines") is .Some(lc) {
+        let la = lc
+        let li: u64 = 1
+        loop () {
+            if li > 120 { break }
+            let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(el) = nxt else { break }
+            let parsed = try el.as_str()
+            let line_txt = if parsed is .Ok(s) { s } else { "" }
+            let act = if li >= first_start && li <= first_end { "true" } else { "false" }
+            out.push_str("<div class=\"iui-wt-line\" data-wt-line=\"${li}\" data-active=\"${act}\"><span class=\"iui-wt-ln\">${li}</span><code>${html_escape(line_txt)}</code></div>")
+            li += 1
+            continue()
+        }
+    }
+    out.push_str("</pre>")
+
+    render_wt_first_step_extras(c, mut out)
+
+    out.push_str("<div class=\"iui-wt-note\" data-wt-note aria-live=\"polite\">")
+    if !first_title.is_empty() {
+        out.push_str("<b data-wt-title>${html_escape(first_title)}</b>")
+    } else {
+        out.push_str("<b data-wt-title></b>")
+    }
+    if !first_note.is_empty() {
+        out.push_str("<p class=\"iui-sub\" data-wt-text>${html_escape(first_note)}</p>")
+    } else {
+        out.push_str("<p class=\"iui-sub\" data-wt-text></p>")
+    }
+    out.push_str("</div></article>")
+}
+
+priv struct GeoRegionMeta {
+    pub id: str
+    pub label: str
+    pub value: str
+    pub tone: str
+    pub detail: str
+}
+
+priv fn parse_geo_regions(c: std.json.Cursor) -> Vec<GeoRegionMeta> {
+    let out = Vec.new<GeoRegionMeta>()
+    let .Some(rc) = cur_opt_field(c, "regions") else { return out }
+    let ra = rc
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "")
+        out.push(GeoRegionMeta {
+            id: id.clone(),
+            label: cur_str(el, "label", id),
+            value: cur_str(el, "value", ""),
+            tone: cur_str(el, "tone", ""),
+            detail: cur_str(el, "detail", ""),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn find_geo_region(regions: Vec<GeoRegionMeta>, id: str) -> Option<GeoRegionMeta> {
+    for i in 0..regions.len() {
+        if regions[i].id == id {
+            return .Some(GeoRegionMeta {
+                id: regions[i].id.clone(),
+                label: regions[i].label.clone(),
+                value: regions[i].value.clone(),
+                tone: regions[i].tone.clone(),
+                detail: regions[i].detail.clone(),
+            })
+        }
+    }
+    .None
+}
+
+priv fn read_bounds(c: std.json.Cursor, scope: str) -> (f64, f64, f64, f64) {
+    let (d0, d1, d2, d3) = geo_scope_default_bounds(scope)
+    let bv = cur_f64_vec(c, "bounds")
+    if bv.len() >= 4 && bv[2] > bv[0] && bv[3] > bv[1] {
+        return (bv[0], bv[1], bv[2], bv[3])
+    }
+    (d0, d1, d2, d3)
+}
+
+priv fn render_geo_regions_layer(scope: str, regions: Vec<GeoRegionMeta>, mut out: std.bytes.Bytes) {
+    let shapes = geo_scope_regions(scope)
+    if shapes.len() == 0 { return }
+    out.push_str("<g data-geo-layer=\"regions\">")
+    for i in 0..shapes.len() {
+        let s = shapes[i]
+        let meta = find_geo_region(regions, s.id)
+        if meta is .Some(m) {
+            let fill = if m.tone.is_empty() { "var(--iui-blue)" } else { tone_color(m.tone) }
+            let sub = if m.value.is_empty() { "" } else { m.value }
+            out.push_str("<path class=\"iui-geo-land iui-geo-tinted\" data-geo-item data-region-id=\"${html_escape(s.id)}\" data-title=\"${html_escape(m.label)}\" data-sub=\"${html_escape(sub)}\" data-detail=\"${html_escape(m.detail)}\" data-metrics=\"[]\" d=\"${s.d}\" fill=\"${fill}\" fill-opacity=\"0.38\" role=\"button\" tabindex=\"0\" aria-label=\"${html_escape(m.label)}\"/>")
+        } else {
+            out.push_str("<path class=\"iui-geo-land\" data-region-id=\"${html_escape(s.id)}\" d=\"${s.d}\"/>")
+        }
+    }
+    out.push_str("</g>")
+}
+
+priv fn read_lat_lon_pair(c: std.json.Cursor, key: str) -> (f64, f64, bool) {
+    let pair = cur_f64_vec(c, key)
+    if pair.len() >= 2 {
+        return (pair[0], pair[1], true)
+    }
+    (0.0, 0.0, false)
+}
+
+priv fn render_geo_routes_layer(c: std.json.Cursor, min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64, mut out: std.bytes.Bytes) {
+    let .Some(rc) = cur_opt_field(c, "routes") else { return }
+    let ra = rc
+    let i: u64 = 0
+    out.push_str("<g data-geo-layer=\"routes\">")
+    loop () {
+        if i >= 24 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(rt) = nxt else { break }
+        let (lat1, lon1, ok1) = read_lat_lon_pair(rt, "from")
+        let (lat2, lon2, ok2) = read_lat_lon_pair(rt, "to")
+        if !ok1 || !ok2 {
+            i += 1
+            continue()
+        }
+        let (x1, y1) = project_lat_lon(lat1, lon1, min_lon, min_lat, max_lon, max_lat, 340.0, 190.0)
+        let (x2, y2) = project_lat_lon(lat2, lon2, min_lon, min_lat, max_lon, max_lat, 340.0, 190.0)
+        let dx = x2 - x1
+        let dy = y2 - y1
+        let dist = std.f64.sqrt(dx * dx + dy * dy)
+        let lift = std.f64.min(std.f64.max(dist * 0.24, 14.0), 46.0)
+        let nx = if dist > 0.01 { -dy / dist } else { 0.0 }
+        let ny = if dist > 0.01 { dx / dist } else { -1.0 }
+        // Keep arc lifted upward visually
+        let snx = if ny > 0.0 { -nx } else { nx }
+        let sny = if ny > 0.0 { -ny } else { ny }
+        let cx = (x1 + x2) * 0.5 + snx * lift
+        let cy = std.f64.max(8.0, (y1 + y2) * 0.5 + sny * lift)
+        let color = sanitize_color(cur_str(rt, "color", "#588bd9"), "#588bd9")
+        let dash_s = if cur_bool(rt, "dash", false) { " stroke-dasharray=\"4 3\"" } else { "" }
+        let lbl = cur_str(rt, "label", "")
+        let det = cur_str(rt, "detail", "")
+        out.push_str("<g class=\"iui-geo-route\" data-geo-item data-title=\"${html_escape(lbl)}\" data-sub=\"Route\" data-detail=\"${html_escape(det)}\" data-metrics=\"[]\" role=\"button\" tabindex=\"0\" aria-label=\"${html_escape(lbl)}\">")
+        out.push_str("<path d=\"M${fmt_f1(x1)},${fmt_f1(y1)} Q${fmt_f1(cx)},${fmt_f1(cy)} ${fmt_f1(x2)},${fmt_f1(y2)}\" fill=\"none\" stroke=\"${color}\" stroke-width=\"1.8\" stroke-linecap=\"round\"${dash_s}/>")
+        if !lbl.is_empty() {
+            // Quadratic Bezier apex at t=0.5, offset cleanly off the shaft
+            let mx = 0.25 * x1 + 0.5 * cx + 0.25 * x2 + snx * 9.0
+            let my = std.f64.min(std.f64.max(0.25 * y1 + 0.5 * cy + 0.25 * y2 + sny * 9.0, 10.0), 180.0)
+            let pw = std.f64.max(24.0, (lbl.len().to_f64() * 5.2) + 10.0)
+            let rx = std.f64.min(std.f64.max(mx - pw * 0.5, 2.0), 338.0 - pw)
+            let ry = my - 6.5
+            out.push_str("<rect class=\"iui-geo-pill\" x=\"${fmt_f1(rx)}\" y=\"${fmt_f1(ry)}\" width=\"${fmt_f1(pw)}\" height=\"13\" rx=\"6.5\"/>")
+            out.push_str("<text class=\"iui-geo-ptxt\" x=\"${fmt_f1(rx + pw * 0.5)}\" y=\"${fmt_f1(my + 3.0)}\" text-anchor=\"middle\">${html_escape(lbl)}</text>")
+        }
+        out.push_str("</g>")
+        i += 1
+        continue()
+    }
+    out.push_str("</g>")
+}
+
+priv fn render_geo_pins_layer(c: std.json.Cursor, min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64, mut out: std.bytes.Bytes) {
+    let .Some(pc) = cur_opt_field(c, "pins") else { return }
+    let pa = pc
+    let i: u64 = 0
+    out.push_str("<g data-geo-layer=\"pins\">")
+    loop () {
+        if i >= 40 { break }
+        let nxt = pa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(pin) = nxt else { break }
+        let lat = cur_f64(pin, "lat", 0.0)
+        let lon = cur_f64(pin, "lon", 0.0)
+        let (px, py) = project_lat_lon(lat, lon, min_lon, min_lat, max_lon, max_lat, 340.0, 190.0)
+        let lbl = cur_str(pin, "label", "Pin ${i + 1}")
+        let sub = cur_str(pin, "sub", "")
+        let det = cur_str(pin, "detail", "")
+        let col = tone_color(cur_str(pin, "tone", "blue"))
+        let jb = std.bytes.Bytes.with_capacity(64)
+        let _ = push_kv_pairs_json(pin, "metrics", 8, mut jb)
+        let mjson = bytes_to_str(jb)
+        let anchor = if px > 250.0 { "end" } else { "start" }
+        let tx = if px > 250.0 { px - 7.0 } else { px + 7.0 }
+        out.push_str("<g class=\"iui-geo-pin\" data-geo-item data-title=\"${html_escape(lbl)}\" data-sub=\"${html_escape(sub)}\" data-detail=\"${html_escape(det)}\" data-metrics=\"${html_escape(mjson)}\" role=\"button\" tabindex=\"0\" aria-label=\"${html_escape(lbl)}\">")
+        out.push_str("<circle class=\"iui-geo-pulse\" cx=\"${fmt_f1(px)}\" cy=\"${fmt_f1(py)}\" r=\"8\" fill=\"${col}\" fill-opacity=\"0.22\"/>")
+        out.push_str("<circle cx=\"${fmt_f1(px)}\" cy=\"${fmt_f1(py)}\" r=\"4\" fill=\"${col}\" stroke=\"var(--iui-paper)\" stroke-width=\"1.4\"/>")
+        out.push_str("<text class=\"iui-geo-lbl\" x=\"${fmt_f1(tx)}\" y=\"${fmt_f1(py + 3.0)}\" text-anchor=\"${anchor}\">${html_escape(lbl)}</text>")
+        out.push_str("</g>")
+        i += 1
+        continue()
+    }
+    out.push_str("</g>")
+}
+
+pub fn render_geo_map(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_GEOMAP)
+    ctx_enable(mut ctx, FEAT_GEO_MAP)
+    let title = cur_str(c, "title", "Geo map")
+    let subtitle = cur_str(c, "subtitle", "")
+    let scope = cur_str(c, "scope", "world")
+    let (min_lon, min_lat, max_lon, max_lat) = read_bounds(c, scope)
+    let regions = parse_geo_regions(c)
+    let base = ctx_next_id(mut ctx, "geo")
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-stack-sm\" data-iui-geomap>")
+    out.push_str("<div><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    if !subtitle.is_empty() {
+        out.push_str("<p class=\"iui-xs\" style=\"margin-top:3px\">${html_escape(subtitle)}</p>")
+    }
+    out.push_str("</div>")
+
+    if cur_opt_field(c, "layers") is .Some(lc) {
+        let la = lc
+        let li: u64 = 0
+        out.push_str("<div class=\"iui-geo-layers iui-js-only\">")
+        loop () {
+            if li >= 8 { break }
+            let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(el) = nxt else { break }
+            let lid = cur_str(el, "id", "")
+            let llbl = cur_str(el, "label", lid)
+            if !lid.is_empty() {
+                out.push_str("<button type=\"button\" class=\"iui-geo-lbtn\" data-geo-layer-btn=\"${html_escape(lid)}\" aria-pressed=\"true\">${html_escape(llbl)}</button>")
+            }
+            li += 1
+            continue()
+        }
+        out.push_str("</div>")
+    }
+
+    out.push_str("<div class=\"iui-geo-frame\"><svg class=\"iui-geo-svg\" viewBox=\"0 0 340 190\" role=\"img\" aria-label=\"${html_escape(title)}\">")
+    out.push_str("<rect x=\"0\" y=\"0\" width=\"340\" height=\"190\" rx=\"10\" class=\"iui-geo-ocean\"/>")
+    render_geo_regions_layer(scope, regions, mut out)
+    render_geo_routes_layer(c, min_lon, min_lat, max_lon, max_lat, mut out)
+    render_geo_pins_layer(c, min_lon, min_lat, max_lon, max_lat, mut out)
+    out.push_str("</svg></div>")
+    out.push_str("<div class=\"iui-geo-drawer\" data-geo-drawer hidden aria-live=\"polite\"></div>")
+    out.push_str("</article>")
+}
+
+pub fn push_advanced_css(mut b: std.bytes.Bytes, css_mask: u64) {
+    if (css_mask & CSS_SCENARIO) != 0 {
+        b.push_str(".iui-sc-kpi{background:var(--iui-paper);border:1px solid var(--iui-line);border-radius:12px;padding:10px 12px}")
+        b.push_str(".iui-sc-kpi-val{display:block;font-size:clamp(18px,4.5vw,22px);margin-top:2px;color:var(--iui-ink)}")
+        b.push_str(".iui-sc-kpi-val.iui-pos{color:var(--iui-green)}")
+        b.push_str(".iui-sc-share{display:flex;height:8px;border-radius:99px;overflow:hidden;background:var(--iui-track);gap:1px}")
+        b.push_str(".iui-sc-seg{display:block;height:100%;transition:width .18s ease}")
+        b.push_str(".iui-sc-params{padding:10px 12px;border:1px solid var(--iui-line);border-radius:12px;background:var(--iui-paper)}")
+        b.push_str(".iui-sc-tbl{width:100%;border-collapse:collapse;font-size:13px}")
+        b.push_str(".iui-sc-tbl th{text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--iui-dim);padding:6px 6px 8px;border-bottom:1px solid var(--iui-line)}")
+        b.push_str(".iui-sc-tbl td{padding:7px 6px;border-bottom:1px solid color-mix(in srgb,var(--iui-line) 55%,transparent);vertical-align:middle}")
+        b.push_str(".iui-sc-row[data-disabled=\"true\"]{opacity:.48}")
+        b.push_str(".iui-sc-cell{display:inline-flex;align-items:center;gap:4px;justify-content:flex-end}")
+        b.push_str(".iui-sc-affix{color:var(--iui-dim);font-size:12px}")
+        b.push_str(".iui-sc-num{width:76px;max-width:100%;padding:4px 6px;border:1px solid var(--iui-line);border-radius:8px;background:var(--iui-paper);color:var(--iui-ink);font:inherit;font-variant-numeric:tabular-nums;text-align:right}")
+        b.push_str(".iui-sc-chk input{width:16px;height:16px;accent-color:var(--iui-blue);cursor:pointer}")
+        b.push_str(".iui-sc-out{font-weight:600;color:var(--iui-ink);text-align:right}")
+        b.push_str("@media(max-width:440px){.iui-sc-tbl thead{display:none}.iui-sc-tbl,.iui-sc-tbl tbody,.iui-sc-tbl tr,.iui-sc-tbl td{display:block;width:100%}.iui-sc-row{border:1px solid var(--iui-line);border-radius:12px;padding:8px 10px;margin-bottom:8px;background:var(--iui-paper)}.iui-sc-tbl td{border:0;padding:4px 0;display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:right}.iui-sc-tbl td::before{content:attr(data-label);color:var(--iui-dim);font-size:12px;font-weight:500;text-align:left;flex-shrink:0}.iui-sc-num{width:88px}}\n")
+    }
+    if (css_mask & CSS_WALKTHROUGH) != 0 {
+        b.push_str(".iui-wt-lang{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding:3px 8px;border-radius:99px;background:var(--iui-paper);border:1px solid var(--iui-line);color:var(--iui-dim)}")
+        b.push_str(".iui-wt-ctrl{display:flex;align-items:center;gap:8px}")
+        b.push_str(".iui-wt-ctrl .iui-range{flex:1;min-width:60px}")
+        b.push_str(".iui-wt-btn{border:1px solid var(--iui-line);background:var(--iui-paper);color:var(--iui-ink);border-radius:8px;padding:5px 10px;font:600 12px/1 inherit;cursor:pointer;flex-shrink:0}")
+        b.push_str(".iui-wt-btn:disabled{opacity:.4;cursor:default}")
+        b.push_str(".iui-wt-cnt{flex-shrink:0;font-variant-numeric:tabular-nums}")
+        b.push_str(".iui-wt-code{margin:0;padding:8px 0;border:1px solid var(--iui-line);border-radius:12px;background:var(--iui-paper);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto}")
+        b.push_str(".iui-wt-line{display:flex;gap:10px;padding:1px 10px;white-space:pre}")
+        b.push_str(".iui-wt-line[data-active=\"true\"]{background:color-mix(in srgb,var(--iui-blue) 16%,transparent);border-left:2px solid var(--iui-blue);padding-left:8px}")
+        b.push_str(".iui-wt-ln{color:var(--iui-dim);min-width:2ch;text-align:right;user-select:none}")
+        b.push_str(".iui-wt-cells{display:flex;flex-wrap:wrap;gap:6px}")
+        b.push_str(".iui-wt-cell{min-width:44px;padding:5px 8px;border:1px solid var(--iui-line);border-radius:9px;background:var(--iui-paper);display:grid;text-align:center;gap:1px}")
+        b.push_str(".iui-wt-cell[data-active=\"true\"]{background:color-mix(in srgb,var(--iui-blue) 14%,var(--iui-paper));border-color:var(--iui-blue)}")
+        b.push_str(".iui-wt-vars{display:flex;flex-wrap:wrap;gap:6px}")
+        b.push_str(".iui-wt-var{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:99px;border:1px solid var(--iui-line);background:var(--iui-paper);font-size:12px}")
+        b.push_str(".iui-wt-var[data-changed=\"true\"]{border-color:var(--iui-green);background:color-mix(in srgb,var(--iui-green) 14%,var(--iui-paper))}")
+        b.push_str(".iui-wt-note{border:1px solid var(--iui-line);border-radius:12px;padding:10px 12px;background:var(--iui-paper);display:grid;gap:4px}\n")
+    }
+    if (css_mask & CSS_GEOMAP) != 0 {
+        b.push_str(".iui-geo-layers{display:flex;flex-wrap:wrap;gap:6px}")
+        b.push_str(".iui-geo-lbtn{border:1px solid var(--iui-line);background:var(--iui-paper);color:var(--iui-dim);border-radius:99px;padding:4px 10px;font:600 12px/1.2 inherit;cursor:pointer}")
+        b.push_str(".iui-geo-lbtn[aria-pressed=\"true\"]{color:var(--iui-ink);border-color:var(--iui-blue);background:color-mix(in srgb,var(--iui-blue) 14%,var(--iui-paper))}")
+        b.push_str(".iui-geo-frame{border:1px solid var(--iui-line);border-radius:14px;overflow:hidden;background:var(--iui-paper)}")
+        b.push_str(".iui-geo-svg{display:block;width:100%;height:auto}")
+        b.push_str(".iui-geo-ocean{fill:color-mix(in srgb,var(--iui-card) 70%,var(--iui-paper))}")
+        b.push_str(".iui-geo-land{fill:color-mix(in srgb,var(--iui-ink) 12%,var(--iui-paper));stroke:var(--iui-line);stroke-width:.75;transition:fill-opacity .15s ease}")
+        b.push_str(".iui-geo-tinted{cursor:pointer}")
+        b.push_str(".iui-geo-tinted:hover,.iui-geo-tinted[data-active=\"true\"]{fill-opacity:.68}")
+        b.push_str(".iui-geo-route,.iui-geo-pin{cursor:pointer}")
+        b.push_str(".iui-geo-pill{fill:var(--iui-paper);stroke:var(--iui-line);stroke-width:.7}")
+        b.push_str(".iui-geo-ptxt{fill:var(--iui-ink);font:600 8px/1 inherit}")
+        b.push_str(".iui-geo-lbl{fill:var(--iui-ink);font:600 8.5px/1 inherit;paint-order:stroke;stroke:var(--iui-paper);stroke-width:2.4px}")
+        b.push_str(".iui-geo-drawer{border:1px solid var(--iui-line);border-radius:12px;padding:10px 12px;background:var(--iui-paper);display:grid;gap:6px}")
+        b.push_str("@media(prefers-reduced-motion:no-preference){.iui-geo-pulse{transform-box:fill-box;transform-origin:center;animation:iui-pulse 2.4s ease-out infinite}}@keyframes iui-pulse{0%{transform:scale(.85);opacity:.65}70%{transform:scale(1.35);opacity:.12}100%{transform:scale(.85);opacity:.65}}\n")
+    }
+}
+
+priv fn push_scenario_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-scenario]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-scenario')||'{}');\n")
+    b.push_str("  function safeEval(src,vars){if(typeof window.iuiEvalExpr==='function')return window.iuiEvalExpr(src,vars);\n")
+    b.push_str("    var s=String(src||''),p=0,n=s.length,fns={min:Math.min,max:Math.max,abs:Math.abs,sqrt:Math.sqrt,round:Math.round,floor:Math.floor,ceil:Math.ceil,clamp:function(x,a,b){return Math.max(a,Math.min(b,x));}};\n")
+    b.push_str("    function ws(){while(p<n&&s.charCodeAt(p)<=32)p++;}\n")
+    b.push_str("    function num(){ws();var st=p;while(p<n&&/[0-9.]/.test(s[p]))p++;var v=parseFloat(s.slice(st,p));return isFinite(v)?v:0;}\n")
+    b.push_str("    function id(){ws();var st=p;while(p<n&&/[a-zA-Z0-9_]/.test(s[p]))p++;return s.slice(st,p);}\n")
+    b.push_str("    function atom(d){if(d>24)return 0;ws();if(p>=n)return 0;var c=s[p];if(c==='('){p++;var v=add(d+1);ws();if(s[p]===')')p++;return v;}if(c==='-'){p++;return -atom(d+1);}if(c==='+'){p++;return atom(d+1);}if(/[0-9.]/.test(c))return num();if(/[a-zA-Z_]/.test(c)){var k=id();ws();if(s[p]==='('){p++;var a=[];while(p<n&&s[p]!==')'){a.push(add(d+1));ws();if(s[p]===',')p++;}if(s[p]===')')p++;var fn=fns[k];var r=fn?fn.apply(null,a):0;return isFinite(r)?r:0;}return Object.prototype.hasOwnProperty.call(vars,k)?vars[k]:0;}return 0;}\n")
+    b.push_str("    function pow(d){var v=atom(d);ws();if(s[p]==='^'){p++;var r=Math.pow(v,pow(d+1));return isFinite(r)?r:0;}return v;}\n")
+    b.push_str("    function mul(d){var v=pow(d);while(p<n){ws();var c=s[p];if(c!=='*'&&c!=='/')break;p++;var r=pow(d);v=c==='*'?v*r:(Math.abs(r)<1e-12?0:v/r);}return isFinite(v)?v:0;}\n")
+    b.push_str("    function add(d){var v=mul(d);while(p<n){ws();var c=s[p];if(c!=='+'&&c!=='-')break;p++;var r=mul(d);v=c==='+'?v+r:v-r;}return isFinite(v)?v:0;}\n")
+    b.push_str("    return add(0);}\n")
+    b.push_str("  function fv(v,pre,u){var num=Math.abs(v)>=100?Math.round(v).toLocaleString('en-US'):(Math.abs(v-Math.round(v))<0.005?String(Math.round(v)):v.toFixed(2));return (pre||'')+num+(u==='%'?'%':(u?(' '+u):''));}\n")
+    b.push_str("  var pmap={};(cfg.params||[]).forEach(function(p){pmap[p.id]=p;});\n")
+    b.push_str("  function recalc(emit){\n")
+    b.push_str("    var pvars={};root.querySelectorAll('[data-sc-param]').forEach(function(el){var k=el.getAttribute('data-sc-param'),val=+el.value||0,pm=pmap[k]||{};pvars[k]=val;var lb=root.querySelector('[data-sc-pval=\"'+k+'\"]');if(lb)lb.textContent=fv(val,pm.prefix,pm.unit);});\n")
+    b.push_str("    var rows=root.querySelectorAll('[data-sc-row]'),vals=[],ens=[],sum=0,cnt=0;\n")
+    b.push_str("    rows.forEach(function(tr){var tog=tr.querySelector('[data-sc-toggle]'),on=tog?tog.checked:true;tr.setAttribute('data-disabled',String(!on));var vars=Object.assign({},pvars);tr.querySelectorAll('[data-sc-col]').forEach(function(inp){vars[inp.getAttribute('data-sc-col')]=+inp.value||0;});var rv=cfg.row_expr?safeEval(cfg.row_expr,vars):0;var outEl=tr.querySelector('[data-sc-row-out]');if(outEl)outEl.textContent=fv(rv,cfg.row_prefix,cfg.row_unit);vals.push(rv);ens.push(on);if(on){sum+=rv;cnt++;}});\n")
+    b.push_str("    var tv=Object.assign({},pvars,{SUM:sum,COUNT:cnt}),summary=[];\n")
+    b.push_str("    (cfg.totals||[]).forEach(function(t,i){var v=safeEval(t.expr,tv),txt=fv(v,t.prefix,t.unit),el=root.querySelector('[data-sc-total=\"'+i+'\"]');if(el)el.textContent=txt;summary.push(t.label+': '+txt);});\n")
+    b.push_str("    var denom=sum>1e-6?sum:1;root.querySelectorAll('[data-sc-seg]').forEach(function(seg){var idx=+seg.getAttribute('data-sc-seg'),w=(ens[idx]&&vals[idx]>0)?(vals[idx]/denom*100):0;seg.style.width=w.toFixed(1)+'%';});\n")
+    b.push_str("    if(emit&&typeof iuiSelect==='function')iuiSelect('scenario_table',cfg.title||'Scenario',summary.join(' · '));\n")
+    b.push_str("  }\n")
+    b.push_str("  root.querySelectorAll('[data-sc-param]').forEach(function(el){el.addEventListener('input',function(){recalc(false);});el.addEventListener('change',function(){recalc(true);});});\n")
+    b.push_str("  root.querySelectorAll('[data-sc-toggle]').forEach(function(el){el.addEventListener('change',function(){recalc(true);});});\n")
+    b.push_str("  root.querySelectorAll('[data-sc-col]').forEach(function(el){el.addEventListener('input',function(){recalc(false);});el.addEventListener('change',function(){recalc(true);});});\n")
+    b.push_str("});\n")
+}
+
+priv fn push_walkthrough_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-walkthrough]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var steps=JSON.parse(root.getAttribute('data-iui-walkthrough')||'[]');if(!steps.length)return;\n")
+    b.push_str("  var prev=root.querySelector('[data-wt-prev]'),next=root.querySelector('[data-wt-next]'),sl=root.querySelector('[data-wt-slider]'),cnt=root.querySelector('[data-wt-count]');\n")
+    b.push_str("  var cells=root.querySelector('[data-wt-cells]'),vars=root.querySelector('[data-wt-vars]'),tEl=root.querySelector('[data-wt-title]'),nEl=root.querySelector('[data-wt-text]');\n")
+    b.push_str("  var idx=0;\n")
+    b.push_str("  function render(i,btn){\n")
+    b.push_str("    idx=Math.max(0,Math.min(steps.length-1,i));var s=steps[idx];\n")
+    b.push_str("    if(sl)sl.value=idx;if(cnt)cnt.textContent=(idx+1)+' / '+steps.length;\n")
+    b.push_str("    if(prev)prev.disabled=(idx===0);if(next)next.disabled=(idx===steps.length-1);\n")
+    b.push_str("    root.querySelectorAll('[data-wt-line]').forEach(function(ln){var n=+ln.getAttribute('data-wt-line');ln.setAttribute('data-active',String(n>=s.line_start&&n<=s.line_end));});\n")
+    b.push_str("    if(cells){if(s.cells&&s.cells.length){cells.innerHTML=s.cells.map(function(c){return '<div class=\"iui-wt-cell\" data-active=\"'+String(!!c.active)+'\"><span class=\"iui-xs\">'+iuiEsc(c.label)+'</span><b>'+iuiEsc(c.value)+'</b></div>';}).join('');cells.hidden=false;}else{cells.hidden=true;}}\n")
+    b.push_str("    if(vars){if(s.vars&&s.vars.length){vars.innerHTML=s.vars.map(function(v){return '<span class=\"iui-wt-var\" data-changed=\"'+String(!!v.changed)+'\"><span>'+iuiEsc(v.name)+'</span><b>'+iuiEsc(v.value)+'</b></span>';}).join('');vars.hidden=false;}else{vars.hidden=true;}}\n")
+    b.push_str("    if(tEl)tEl.textContent=s.title||'';if(nEl)nEl.textContent=s.note||'';\n")
+    b.push_str("    if(btn&&typeof iuiSelect==='function')iuiSelect('code_walkthrough',s.title||'',s.note||'',btn);\n")
+    b.push_str("  }\n")
+    b.push_str("  if(prev)prev.addEventListener('click',function(){render(idx-1,prev);});\n")
+    b.push_str("  if(next)next.addEventListener('click',function(){render(idx+1,next);});\n")
+    b.push_str("  if(sl)sl.addEventListener('input',function(){render(+sl.value,sl);});\n")
+    b.push_str("  render(0,null);\n")
+    b.push_str("});\n")
+}
+
+priv fn push_geomap_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-geomap]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var drawer=root.querySelector('[data-geo-drawer]'),items=root.querySelectorAll('[data-geo-item]');\n")
+    b.push_str("  function openItem(el){\n")
+    b.push_str("    items.forEach(function(x){x.setAttribute('data-active',String(x===el));});\n")
+    b.push_str("    var t=el.getAttribute('data-title')||'',sub=el.getAttribute('data-sub')||'',det=el.getAttribute('data-detail')||'',ms=[];\n")
+    b.push_str("    try{ms=JSON.parse(el.getAttribute('data-metrics')||'[]');}catch(e){ms=[];}\n")
+    b.push_str("    if(drawer){var h='<div class=\"iui-between\"><b>'+iuiEsc(t)+'</b><span class=\"iui-xs\">'+iuiEsc(sub)+'</span></div>';if(det)h+='<div class=\"iui-sub\">'+iuiEsc(det)+'</div>';if(ms.length)h+='<div class=\"iui-stack-sm\" style=\"gap:4px\">'+ms.map(function(m){return '<div class=\"iui-between iui-xs\"><span>'+iuiEsc(m[0])+'</span><b style=\"color:var(--iui-ink)\">'+iuiEsc(m[1])+'</b></div>';}).join('')+'</div>';drawer.innerHTML=h;drawer.hidden=false;}\n")
+    b.push_str("    if(typeof iuiSelect==='function')iuiSelect('geo_map',t,t+(det?(': '+det):''),el);\n")
+    b.push_str("  }\n")
+    b.push_str("  items.forEach(function(el){el.addEventListener('click',function(){openItem(el);});el.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();openItem(el);}});});\n")
+    b.push_str("  root.querySelectorAll('[data-geo-layer-btn]').forEach(function(btn){btn.addEventListener('click',function(){var id=btn.getAttribute('data-geo-layer-btn'),on=btn.getAttribute('aria-pressed')!=='false',next=!on;btn.setAttribute('aria-pressed',String(next));root.querySelectorAll('[data-geo-layer=\"'+id+'\"]').forEach(function(g){g.style.display=next?'':'none';});});});\n")
+    b.push_str("});\n")
+}
+
+pub fn push_advanced_js(mut b: std.bytes.Bytes, features: u64) {
+    if (features & FEAT_SCENARIO_TABLE) != 0 {
+        push_scenario_js(mut b)
+    }
+    if (features & FEAT_CODE_WALKTHROUGH) != 0 {
+        push_walkthrough_js(mut b)
+    }
+    if (features & FEAT_GEO_MAP) != 0 {
+        push_geomap_js(mut b)
+    }
+}
