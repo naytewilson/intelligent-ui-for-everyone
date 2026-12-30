@@ -152,7 +152,7 @@ test "inline mode and sep-1865 mcp app resources" {
         assert rlist is .Some(rl) && rl.contains("text/html;profile=mcp-app") && rl.contains("\"scrollable\":false") && rl.contains("\"prefersBorder\":false")
 
         let rread = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/read\",\"params\":{\"uri\":\"ui://intelligent-ui/viewer.html\"}}")
-        assert rread is .Some(rr) && rr.contains("text/html;profile=mcp-app") && rr.contains("iuiHydrate") && (rr.contains("ui/initialize") || rr.contains("onhostcontextchanged"))
+        assert rread is .Some(rr) && rr.contains("text/html;profile=mcp-app") && rr.contains("iuiHydrate") && (rr.contains("ui/initialize") || rr.contains("onhostcontextchanged")) && rr.contains("com.google.antigravity/toggle-aux-pane")
 
         let rmiss = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"resources/read\",\"params\":{\"uri\":\"ui://missing\"}}")
         assert rmiss is .Some(rm) && rm.contains("-32002")

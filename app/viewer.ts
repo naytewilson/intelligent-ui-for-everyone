@@ -2,6 +2,7 @@ import {
   App,
   applyDocumentTheme,
   applyHostStyleVariables,
+  McpUiOpenLinkResultSchema,
 } from '@modelcontextprotocol/ext-apps';
 
 declare global {
@@ -16,8 +17,48 @@ interface IuiStructuredResult {
   title?: string;
   theme?: string;
   inline?: boolean;
+  output_path?: string;
   body_html?: string;
   error?: string;
+}
+
+function attachSidePanelBar(outputPath: string): void {
+  const root = mount?.querySelector('.iui-root');
+  if (!root || !outputPath.startsWith('/')) return;
+  const parts = outputPath.split('/');
+  const baseName = parts[parts.length - 1] || outputPath;
+  const bar = document.createElement('div');
+  bar.className = 'iui-between iui-rule';
+  const label = document.createElement('span');
+  label.className = 'iui-xs';
+  label.textContent = baseName;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'iui-btn';
+  btn.setAttribute('data-open-sidepane', '');
+  btn.textContent = 'Open in Side Panel';
+  btn.addEventListener('click', async () => {
+    const uri = 'file://' + encodeURI(outputPath);
+    try {
+      const res = await app.request(
+        {
+          method: 'com.google.antigravity/toggle-aux-pane',
+          params: { tabType: 'fileView', uri },
+        },
+        McpUiOpenLinkResultSchema
+      );
+      if (res?.isError) {
+        btn.hidden = true;
+        label.textContent = `Saved to ${baseName}`;
+      }
+    } catch {
+      btn.hidden = true;
+      label.textContent = `Saved to ${baseName}`;
+    }
+  });
+  bar.appendChild(label);
+  bar.appendChild(btn);
+  root.appendChild(bar);
 }
 
 function escHtml(s: unknown): string {
@@ -96,6 +137,9 @@ app.ontoolresult = (result) => {
     mount.innerHTML = sc.body_html;
     if (window.iuiHydrate) window.iuiHydrate(mount);
     if (window.iuiContrast) window.iuiContrast();
+    if (typeof sc.output_path === 'string' && sc.output_path.startsWith('/')) {
+      attachSidePanelBar(sc.output_path);
+    }
     return;
   }
   showMessage(
