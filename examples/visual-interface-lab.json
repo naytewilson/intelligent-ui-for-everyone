@@ -1,7 +1,7 @@
 {
   "eyebrow": "Intelligent UI for Everyone · Blood 0.0.28 Showcase",
   "title": "Visual Interface Laboratory",
-  "subtitle": "All 25 interactive visual explanation patterns compiled from one declarative JSON spec into a single offline HTML file.",
+  "subtitle": "All 34 interactive visual explanation patterns compiled from one declarative JSON spec into a single offline HTML file.",
   "theme": "auto",
   "footnote": "Simulated demonstration data compiled deterministically by iui (pure Blood 0.0.28). Zero external dependencies; works statically with JavaScript disabled and hydrates locally when enabled.",
   "sections": [
@@ -446,6 +446,96 @@
       "title": "24 & 25 — Component specimen",
       "blocks": [
         { "type": "specimen", "code": "iui.render(spec_json) // <1 ms native Blood 0.0.28" }
+      ]
+    },
+    {
+      "title": "26 — v0.3.0 engineering & formula lab",
+      "subtitle": "Dynamic formula evaluator, data table, trace waterfall, RPC sequence, latency distribution, code diff, and clickable topology v2",
+      "blocks": [
+        {
+          "type": "slider_calc",
+          "preset": "formula",
+          "title": "Batch inference cost model",
+          "sliders": [
+            { "id": "tokens", "label": "Tokens / req", "min": 128, "max": 8192, "step": 128, "value": 1024 },
+            { "id": "batch", "label": "Batch size", "min": 1, "max": 64, "step": 1, "value": 8 },
+            { "id": "rate", "label": "Cost / 1M tok", "min": 0.1, "max": 5.0, "step": 0.1, "value": 0.6, "prefix": "$" }
+          ],
+          "outputs": [
+            { "label": "Batch tokens", "expr": "tokens * batch" },
+            { "label": "Est. cost", "expr": "(tokens * batch / 1000000) * rate", "prefix": "$", "positive": true },
+            { "label": "Latency est.", "expr": "round(12 + sqrt(tokens) * 0.45 + batch * 1.8)", "unit": "ms" }
+          ],
+          "curve": { "x_var": "batch", "min": 1, "max": 64, "expr": "12 + sqrt(tokens) * 0.45 + batch * 1.8", "label": "Latency vs batch size" }
+        },
+        {
+          "type": "data_table",
+          "title": "Compiler gate summary",
+          "columns": [
+            { "key": "gate", "label": "Gate" },
+            { "key": "ms", "label": "Time", "align": "right", "bar": true, "unit": "ms" },
+            { "key": "status", "label": "Status" }
+          ],
+          "rows": [
+            { "gate": "blood check --all-errors", "ms": 320, "status": "pass" },
+            { "gate": "blood test --release", "ms": 840, "status": "pass" },
+            { "gate": "blood lint", "ms": 110, "status": "pass" },
+            { "gate": "bandage complexity", "ms": 95, "status": "pass" }
+          ]
+        },
+        {
+          "type": "waterfall",
+          "title": "Request trace waterfall",
+          "unit": "ms",
+          "spans": [
+            { "name": "iui_render RPC", "start": 0, "duration": 24, "depth": 0, "detail": "Total MCP roundtrip" },
+            { "name": "parse JSON cursor", "start": 1, "duration": 3, "depth": 1, "detail": "Zero-copy std.json.Cursor" },
+            { "name": "compile HTML + SVG", "start": 4, "duration": 9, "depth": 1, "detail": "Tree-shaken runtime JS" },
+            { "name": "critic audit", "start": 13, "duration": 4, "depth": 1, "detail": "Math drift & density checks" },
+            { "name": "atomic write 0644", "start": 17, "duration": 5, "depth": 1, "detail": "AtomicFile commit" }
+          ]
+        },
+        {
+          "type": "sequence",
+          "title": "Two-way MCP App steering",
+          "actors": ["Host", "Viewer", "iui MCP"],
+          "steps": [
+            { "from": "Host", "to": "iui MCP", "label": "tools/call iui_render", "detail": "inline: true omits duplicate HTML text", "latency": "1 ms" },
+            { "from": "iui MCP", "to": "Host", "label": "structuredContent.body_html", "detail": "Compact payload + metadata", "latency": "2 ms", "dashed": true },
+            { "from": "Host", "to": "Viewer", "label": "ontoolresult", "detail": "Hydrates scoped DOM safely", "latency": "1 ms" },
+            { "from": "Viewer", "to": "Host", "label": "updateModelContext", "detail": "User click steers follow-up turn", "latency": "0.5 ms" }
+          ]
+        },
+        {
+          "type": "distribution",
+          "title": "Compile latency distribution",
+          "unit": "ms",
+          "values": [0.4, 0.5, 0.5, 0.6, 0.6, 0.7, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.5, 1.9, 2.4, 3.8],
+          "markers": [
+            { "label": "Target", "value": 1.0, "color": "#29ab80" },
+            { "label": "Budget", "value": 3.0, "color": "#f59e0b" }
+          ]
+        },
+        {
+          "type": "code_diff",
+          "title": "Safe division guard",
+          "lines": [
+            { "op": "ctx", "text": "let gb = cur_f64(c, \"gb\", 10.0)" },
+            { "op": "del", "text": "let eff = cur_f64(c, \"efficiency\", 80.0)" },
+            { "op": "add", "text": "let eff = std.f64.clamp(cur_f64(c, \"efficiency\", 80.0), 1.0, 100.0)" }
+          ]
+        },
+        {
+          "type": "topology",
+          "title": "Interactive v0.3.0 topology",
+          "subtitle": "Click any node to inspect details & metrics",
+          "edge_labels": ["MCP stdio", "AtomicFile 0644"],
+          "layers": [
+            [{ "title": "AI Agent", "subtitle": "Antigravity · Claude · Codex", "color": "#588bd9", "detail": "Calls iui_render inline or iui_dashboard in Side Panel", "metrics": [{ "label": "Protocol", "value": "MCP 2026-07-28" }] }],
+            [{ "title": "iui v0.3.0", "subtitle": "Pure Blood native / Wasm", "color": "#29ab80", "active": true, "detail": "34 primitives, visual critic, SVG/TSV/CSV/MD export", "metrics": [{ "label": "Footprint", "value": "~1 MiB RSS" }, { "label": "Runtime deps", "value": "0" }] }],
+            [{ "title": "Artifacts", "subtitle": "Inline MCP App · HTML · SVG", "color": "#9370ce", "detail": "Works offline with strict tiered CSP", "metrics": [{ "label": "Styles", "value": "5 presets" }] }]
+          ]
+        }
       ]
     }
   ]

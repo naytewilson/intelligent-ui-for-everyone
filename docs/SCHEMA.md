@@ -8,6 +8,8 @@ Top-level document object:
   "title": "Main heading",
   "subtitle": "Concise context line",
   "theme": "auto",
+  "style": "default",
+  "inline": false,
   "footnote": "Provenance, methodology, or accounting disclaimer",
   "sections": [
     {
@@ -23,22 +25,22 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 
 ---
 
-## Block Reference (29 Primitives)
+## Block Reference (34 Primitives · 35 Type Aliases)
 
 | `type` | Key Fields |
 |---|---|
 | `kpi_grid` | `columns` (`2`\|`3`), `items: [{ label, icon?, value?, delta?, positive?, sub?, before?, after?, unit?, approx?, hero?, sparkline?: [f64], color? }]` |
 | `bar_compare` | `groups?: [str]`, `before_label?`, `after_label?`, `mode_selector?`, `rows: [{ title, sub?, group?, before, after, unit?, approx?, delta_label?, ratio_label?, note? }]` |
-| `line_chart` | `title`, `unit?`, `labels: [str]`, `series: [{ name, color?, area?, dashed?, values: [f64] }]` |
+| `line_chart` | `title`, `unit?`, `scale?` (`"linear"`\|`"log"`), `labels: [str]`, `series: [{ name, color?, area?, dashed?, values: [f64] }]`, `annotations?: [{ index, label, color? }]` |
 | `radial_gauges` | `nodes: [{ tab?, name, subtitle?, status?, icon?, gauges: [{ label, value?, sub?, percent, color? }], meta?: [{ label, value }], bar_label?, bar_value?, bar_percent? }]` |
-| `donut` | `unit?`, `slices: [{ label, value, color? }]` |
-| `scatter` | `x_label`, `y_label`, `series: [{ name, color?, points: [{ x, y }] }]` |
+| `donut` | `unit?`, `slices: [{ label, value, color? }]` (auto-rolls >6 slices into `"Other"` preserving exact total) |
+| `scatter` | `x_label`, `y_label`, `scale?` (`"linear"`\|`"log"`), `series: [{ name, color?, points: [{ x, y }] }]` |
 | `heatmap` | `title`, `rows: [str]`, `col_labels?: [str]`, `values: [[f64]]` |
 | `storage_treemap` | `title`, `used_label?`, `capacity_label?`, `unit?`, `items: [{ label, value, color? }]` |
 | `efficiency_bar` | `label`, `before`, `after`, `color?`, `takeaway?` |
-| `topology` | `title?`, `subtitle?`, `dot_grid?`, `footer_left?`, `footer_right?`, `layers: [[{ title, subtitle?, value?, delta?, icon?, color?, active? }]]`, `split?: { label, unit?, items: [{ label, value, color? }] }` |
+| `topology` | `title?`, `subtitle?`, `dot_grid?`, `edge_labels?: [str]`, `footer_left?`, `footer_right?`, `layers: [[{ title, subtitle?, value?, delta?, icon?, color?, active?, detail?, metrics?: [{ label, value }] }]]`, `split?: { label, unit?, items: [{ label, value, color? }] }` |
 | `chip_floorplan` | `title`, `footer?`, `note?`, `blocks: [{ name, cores?, color? }]` |
-| `slider_calc` | `preset`: `"compound"` (`start`, `monthly`, `years`, `rate`) \| `"projectile"` (`title?`, `angle`, `speed`) \| `"transfer"` (`gb`, `efficiency`) \| `"color_studio"` (`hue`, `saturation`, `lightness`) |
+| `slider_calc` | `preset`: `"compound"` (`start`, `monthly`, `years`, `rate`) \| `"projectile"` (`title?`, `angle`, `speed`) \| `"transfer"` (`gb`, `efficiency`, clamped `1..100%`) \| `"color_studio"` (`hue`, `saturation`, `lightness`) \| `"formula"` (`title?`, `sliders: [{ id, label, min, max, step, value, unit?, prefix? }]`, `outputs: [{ label, expr, unit?, prefix?, positive? }]`, `curve?: { x_var, min, max, expr, label? }`) |
 | `checklist` | `title`, `subtitle?`, `items: [{ title, category?, done? }]` |
 | `kanban` | `columns: [{ name, color?, cards: [{ id, title, assignee? }] }]` |
 | `gantt` | `columns?: [str]`, `current?: f64`, `caption?`, `tasks: [{ name, start, span, color? }]` |
@@ -49,13 +51,22 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 | `directory` | `placeholder?`, `categories?: [str]`, `items: [{ name, category, detail?, badge? }]` |
 | `calendar` | `month`, `days`, `start_weekday` (`0`=Sun..`6`=Sat), `selected`, `events: [{ day, title, time? }]` |
 | `quiz` | `question`, `choices: [str]`, `answer`, `explanation` |
-| `orbit_sim` | `title?`, `note?` |
-| `editorial` | `lead?`, `caption?`, `mosaic?: [{ image?, alt? }]`, `features?: [{ image?, title, body, meta1?, meta2? }]`, `gallery_title?`, `gallery?: [{ image?, title, subtitle? }]` |
+| `orbit_sim` | `title?`, `note?` (speed slider `step="0.1"`) |
+| `editorial` | `lead?`, `caption?`, `mosaic?: [{ image?, alt? }]`, `features?: [{ image?, title, body, meta1?, meta2? }]`, `gallery_title?`, `gallery?: [{ image?, title, subtitle? }]` (note: inline MCP App CSP blocks remote `https://` images; use inline SVG or `data:` URIs inline) |
 | `hud_card` | `eyebrow?`, `title`, `subtitle?`, `bar_label?`, `bar_text?`, `bar_percent`, `stats?: [{ label, value, icon? }]`, `slots_title?`, `slots?: [{ label, icon?, color? }]` |
 | `skill_tree` | `title?`, `nodes: [{ id, name, parent? }]` |
 | `accordion` | `items: [{ title, body, open? }]` |
 | `alerts` | `items: [{ kind: "success"|"warning"|"error"|"info", title, body }]`, `empty_title?`, `empty_body?` |
 | `specimen` | `code?` |
+| `data_table` | `title?`, `columns: [{ key, label, align?, bar?, unit? }]`, `rows: [{ ... }]` (sort, search, status pills, mobile stacked cards, TSV export) |
+| `waterfall` | `title?`, `unit?`, `total_ms?`, `spans: [{ name, start, duration, depth?, color?, detail? }]` (click-to-inspect detail drawer) |
+| `flamegraph` | Alias of `waterfall` sharing the interactive span drawer renderer |
+| `sequence` | `title?`, `actors: [str]`, `steps: [{ from, to, label, detail?, latency?, color?, dashed? }]` (Prev/Next + slider scrubber) |
+| `distribution` | `title?`, `unit?`, `values: [f64]`, `markers?: [{ label, value, color? }]` (histogram + `p50`/`p95`/`p99` + box/whisker) |
+| `code_diff` | `title?`, `lines: [{ op: "add"|"del"|"ctx", text }]` (strictly escaped gutter) |
+
+## Style Presets (`"style"` or `--style`)
+`default` (standard 4-tier depth), `minimal`, `editorial`, `blueprint`, `high_contrast`. Scoped strictly to `.iui-root[data-style="..."]` (zero `:root` overrides).
 
 ## Built-in Icons
 `cpu`, `bolt`, `layers`, `activity`, `laptop`, `desktop`, `cloud`, `drive`, `folder`, `branch`, `sword`, `shield`, `gem`, `crown`, `check`, `alert`, `error`, `info`, `clock`, `heart`, `brain`, `copy`, `server`.

@@ -352,6 +352,34 @@ pub fn export_tabular(src: str, delim: Delim) -> Option<str> {
     .None
 }
 
+priv fn push_md_data_table(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let cols = parse_table_cols(blk)
+    if cols.len() == 0 { return }
+    out.push_byte(124)
+    for ci in 0..cols.len() { out.push_str(" ${cols[ci].label} |") }
+    out.push_byte(10)
+    out.push_byte(124)
+    for _ in 0..cols.len() { out.push_str(" --- |") }
+    out.push_byte(10)
+    if cur_opt_field(blk, "rows") is .Some(rc) {
+        let ra = rc
+        let ri: u64 = 0
+        loop () {
+            if ri >= 200 { break }
+            let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(row) = nxt else { break }
+            out.push_byte(124)
+            for ci in 0..cols.len() {
+                out.push_str(" ${cur_str(row, cols[ci].key, "")} |")
+            }
+            out.push_byte(10)
+            ri += 1
+            continue()
+        }
+    }
+    out.push_byte(10)
+}
+
 priv fn push_md_block(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
     let kind = cur_str(blk, "type", "")
     let title = cur_str(blk, "title", "")
@@ -389,6 +417,8 @@ priv fn push_md_block(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
             }
             out.push_byte(10)
         }
+    } else if kind == "data_table" {
+        push_md_data_table(blk, mut out)
     } else {
         out.push_str("_Block: ${kind}_\n\n")
     }

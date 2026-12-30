@@ -8,7 +8,7 @@ priv const BIT_DATA_TABLE: u64 = 262144
 priv const BIT_WATERFALL: u64 = 524288
 priv const BIT_SEQUENCE: u64 = 1048576
 
-priv struct TableCol {
+pub struct TableCol {
     pub key: str
     pub label: str
     pub align: str
@@ -42,7 +42,7 @@ priv struct DistMarker {
     pub color: str
 }
 
-priv fn parse_table_cols(c: std.json.Cursor) -> Vec<TableCol> {
+pub fn parse_table_cols(c: std.json.Cursor) -> Vec<TableCol> {
     let cols = Vec.new<TableCol>()
     let .Some(cc) = cur_opt_field(c, "columns") else { return cols }
     let ca = cc

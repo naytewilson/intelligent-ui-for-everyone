@@ -65,6 +65,11 @@ priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
     if kind == "accordion" { render_accordion(blk, mut out); return true }
     if kind == "alerts" { render_alerts(blk, mut out); return true }
     if kind == "specimen" { render_specimen(blk, mut out); return true }
+    if kind == "data_table" { render_data_table(blk, mut ctx, mut out); return true }
+    if kind == "waterfall" || kind == "flamegraph" { render_waterfall(blk, mut ctx, mut out); return true }
+    if kind == "sequence" { render_sequence(blk, mut ctx, mut out); return true }
+    if kind == "distribution" { render_distribution(blk, mut out); return true }
+    if kind == "code_diff" { render_code_diff(blk, mut out); return true }
     ctx.warnings.push("unknown block type: ${kind}")
     false
 }
@@ -144,6 +149,10 @@ pub fn compile_json(src: str, theme_override: str) -> CompileResult {
 }
 
 pub fn compile_json_layout(src: str, theme_override: str, layout: LayoutMode) -> CompileResult {
+    compile_json_styled(src, theme_override, layout, "")
+}
+
+pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, style_override: str) -> CompileResult {
     let trimmed = src.trim()
     if trimmed.is_empty() {
         return fail_result("empty JSON input")
@@ -166,6 +175,8 @@ pub fn compile_json_layout(src: str, theme_override: str, layout: LayoutMode) ->
     let subtitle = cur_str(root, "subtitle", "")
     let footnote = cur_str(root, "footnote", "")
     let theme = if !theme_override.is_empty() { theme_override.clone() } else { cur_str(root, "theme", "auto") }
+    let style_raw = if !style_override.is_empty() { style_override.clone() } else { cur_str(root, "style", "") }
+    let style_attr = style_preset_attr(parse_style_preset(style_raw))
     let inline_mode = match layout {
         .Inline => true
         .Standalone => cur_bool(root, "inline", false)
@@ -175,7 +186,11 @@ pub fn compile_json_layout(src: str, theme_override: str, layout: LayoutMode) ->
     let body = std.bytes.Bytes.with_capacity(8192)
     let block_count: u64 = 0
 
-    body.push_str("<main class=\"iui-root\"><header class=\"iui-header\">")
+    if style_attr.is_empty() {
+        body.push_str("<main class=\"iui-root\"><header class=\"iui-header\">")
+    } else {
+        body.push_str("<main class=\"iui-root\" data-style=\"${style_attr}\"><header class=\"iui-header\">")
+    }
     if !eyebrow.is_empty() {
         body.push_str("<div class=\"iui-eyebrow\">${html_escape(eyebrow)}</div>")
     }
@@ -238,19 +253,19 @@ pub fn compile_json_layout(src: str, theme_override: str, layout: LayoutMode) ->
 
 pub fn catalog_json() -> str {
     let b = std.bytes.Bytes.with_capacity(4096)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.2.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.3.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
-    b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag and slider scrubbing\"},")
+    b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag scrubbing, legend toggle, annotations, and optional log scale\"},")
     b.push_str("{\"type\":\"radial_gauges\",\"use\":\"Host/system telemetry monitor with tabs, status badge, round-cap ring gauges, and storage bar\"},")
-    b.push_str("{\"type\":\"donut\",\"use\":\"Segmented SVG donut distribution chart with 3-column vertical-bar legend\"},")
-    b.push_str("{\"type\":\"scatter\",\"use\":\"Multi-series X/Y scatter plot with interactive crosshair tooltip\"},")
+    b.push_str("{\"type\":\"donut\",\"use\":\"Segmented SVG donut distribution chart (auto-rolls >6 slices into Other) with 3-column vertical-bar legend\"},")
+    b.push_str("{\"type\":\"scatter\",\"use\":\"Multi-series X/Y scatter plot with interactive crosshair tooltip, legend toggle, and optional log scale\"},")
     b.push_str("{\"type\":\"heatmap\",\"use\":\"Row-by-column intensity matrix\"},")
     b.push_str("{\"type\":\"storage_treemap\",\"use\":\"Multi-segment capacity bar plus algorithmic area-proportional squarified treemap\"},")
     b.push_str("{\"type\":\"efficiency_bar\",\"use\":\"Retained vs. recovered full-width efficiency bar with takeaway\"},")
-    b.push_str("{\"type\":\"topology\",\"use\":\"Dot-grid architecture diagram with multi-layer tinted nodes, orthogonal connectors, and optional recovery split\"},")
+    b.push_str("{\"type\":\"topology\",\"use\":\"Dot-grid architecture diagram with multi-layer clickable tinted nodes, inline detail drawer, edge labels, and recovery split\"},")
     b.push_str("{\"type\":\"chip_floorplan\",\"use\":\"Conceptual SoC / subsystem block floorplan\"},")
-    b.push_str("{\"type\":\"slider_calc\",\"use\":\"Interactive slider calculators & simulators: preset=compound|projectile|transfer|color_studio\"},")
+    b.push_str("{\"type\":\"slider_calc\",\"use\":\"Interactive slider calculators & simulators: preset=compound|projectile|transfer|color_studio|formula\"},")
     b.push_str("{\"type\":\"checklist\",\"use\":\"Interactive milestone checklist with live strikethrough progress bar\"},")
     b.push_str("{\"type\":\"kanban\",\"use\":\"Horizontal-scroll Kanban columns with inverted ticket surfaces\"},")
     b.push_str("{\"type\":\"gantt\",\"use\":\"Multi-week delivery schedule chart with dashed current marker\"},")
@@ -267,7 +282,13 @@ pub fn catalog_json() -> str {
     b.push_str("{\"type\":\"skill_tree\",\"use\":\"Interactive dependency-gated SVG skill tree\"},")
     b.push_str("{\"type\":\"accordion\",\"use\":\"Collapsible technical documentation sections\"},")
     b.push_str("{\"type\":\"alerts\",\"use\":\"Semantic success/warning/error/info cards plus optional empty state\"},")
-    b.push_str("{\"type\":\"specimen\",\"use\":\"Typography scale, code block, and semantic color palette specimen\"}")
+    b.push_str("{\"type\":\"specimen\",\"use\":\"Typography scale, code block, and semantic color palette specimen\"},")
+    b.push_str("{\"type\":\"data_table\",\"use\":\"Sortable, searchable data table with inline bars, status pills, mobile stacked cards, and TSV export\"},")
+    b.push_str("{\"type\":\"waterfall\",\"use\":\"Interactive trace waterfall span timeline with click-to-inspect detail drawer\"},")
+    b.push_str("{\"type\":\"flamegraph\",\"use\":\"Flamegraph span visualization sharing the interactive waterfall renderer\"},")
+    b.push_str("{\"type\":\"sequence\",\"use\":\"Interactive step-by-step RPC sequence diagram with Prev/Next and slider scrubber\"},")
+    b.push_str("{\"type\":\"distribution\",\"use\":\"Statistical histogram with p50/p95/p99 quantiles, box/whisker plot, and optional markers\"},")
+    b.push_str("{\"type\":\"code_diff\",\"use\":\"Mobile-safe syntax-safe code diff card with add/del/ctx gutter\"}")
     b.push_str("]}")
     bytes_to_str(b)
 }

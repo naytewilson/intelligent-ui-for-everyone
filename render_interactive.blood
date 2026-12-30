@@ -388,6 +388,8 @@ pub fn render_slider_calc(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.b
         render_calc_transfer(c, mut ctx, mut out)
     } else if preset == "color_studio" {
         render_calc_color(c, mut ctx, mut out)
+    } else if preset == "formula" {
+        render_calc_formula(c, mut ctx, mut out)
     } else {
         render_calc_compound(c, mut ctx, mut out)
     }

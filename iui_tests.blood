@@ -143,7 +143,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.2.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.3.0\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -159,6 +159,84 @@ test "inline mode and sep-1865 mcp app resources" {
 
         let render_req = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_render\",\"arguments\":{\"inline\":true,\"spec\":{\"title\":\"Inline Call\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"OK\",\"value\":\"1\"}]}]}}}}"
         let rendered = handle_mcp_line(render_req)
-        assert rendered is .Some(rd) && rd.contains("\"structuredContent\"") && rd.contains("\"body_html\"") && rd.contains("\"inline\":true")
+        assert rendered is .Some(rd) && rd.contains("\"structuredContent\"") && rd.contains("\"body_html\"") && rd.contains("\"inline\":true") && !rd.contains("\"html\":")
+    }
+}
+
+test "v0.3.0 core fixes: transfer clamp, orbit step, style presets, media print, donut rollover" {
+    let spec = "{\"title\":\"V030\",\"style\":\"blueprint\",\"blocks\":[{\"type\":\"slider_calc\",\"preset\":\"transfer\",\"gb\":0,\"efficiency\":0},{\"type\":\"orbit_sim\",\"title\":\"Orbit\"},{\"type\":\"donut\",\"unit\":\"%\",\"slices\":[{\"label\":\"A\",\"value\":25},{\"label\":\"B\",\"value\":20},{\"label\":\"C\",\"value\":15},{\"label\":\"D\",\"value\":12},{\"label\":\"E\",\"value\":10},{\"label\":\"F\",\"value\":8},{\"label\":\"G\",\"value\":6},{\"label\":\"H\",\"value\":4}]}]}"
+    let r = compile_json(spec, "")
+    assert r.ok
+    assert r.html.contains("data-style=\"blueprint\"")
+    assert r.html.contains("@media print")
+    assert r.html.contains("Math.max(1,+ins[1].value)")
+    assert r.html.contains("step=\"0.1\"")
+    assert r.html.contains("Other")
+    assert r.html.contains("18.0%") || r.html.contains("18%")
+    assert style_preset_attr(parse_style_preset("Editorial")) == "editorial"
+    assert style_preset_attr(parse_style_preset("high_contrast")) == "high_contrast"
+    assert style_preset_attr(parse_style_preset("default")) == ""
+
+    provide { std.sys.MemFs } {
+        let wr = try write_text_mode644("iui-v030-mode-test.html", r.html)
+        assert wr is .Ok(())
+    }
+}
+
+test "v0.3.0 formula, engineering primitives, topology v2, and chart enhancements" {
+    let spec = "{\"title\":\"Eng\",\"blocks\":[{\"type\":\"slider_calc\",\"preset\":\"formula\",\"title\":\"Latency\",\"sliders\":[{\"id\":\"n\",\"label\":\"Items\",\"min\":1,\"max\":100,\"step\":1,\"value\":10},{\"id\":\"d\",\"label\":\"Div\",\"min\":0,\"max\":10,\"step\":1,\"value\":0}],\"outputs\":[{\"label\":\"Cost\",\"expr\":\"n * 2 + 1\",\"unit\":\"ms\"},{\"label\":\"SafeDiv\",\"expr\":\"n / d\",\"unit\":\"x\"}],\"curve\":{\"x_var\":\"n\",\"min\":1,\"max\":100,\"expr\":\"sqrt(n) * 3\",\"label\":\"Scaling\"}},{\"type\":\"data_table\",\"title\":\"Bench\",\"columns\":[{\"key\":\"name\",\"label\":\"Name\"},{\"key\":\"ms\",\"label\":\"Latency\",\"align\":\"right\",\"bar\":true,\"unit\":\"ms\"},{\"key\":\"status\",\"label\":\"Status\"}],\"rows\":[{\"name\":\"A\",\"ms\":1.2,\"status\":\"pass\"},{\"name\":\"B\",\"ms\":4.8,\"status\":\"warn\"}]},{\"type\":\"waterfall\",\"title\":\"Trace\",\"spans\":[{\"name\":\"root\",\"start\":0,\"duration\":10,\"depth\":0,\"detail\":\"top\"},{\"name\":\"child\",\"start\":2,\"duration\":5,\"depth\":1}]},{\"type\":\"flamegraph\",\"title\":\"Flame\",\"spans\":[{\"name\":\"fn\",\"start\":0,\"duration\":8,\"depth\":0}]},{\"type\":\"sequence\",\"title\":\"RPC\",\"actors\":[\"Client\",\"Server\"],\"steps\":[{\"from\":\"Client\",\"to\":\"Server\",\"label\":\"POST\",\"detail\":\"payload\",\"latency\":\"2ms\"},{\"from\":\"Server\",\"to\":\"Client\",\"label\":\"200\",\"dashed\":true}]},{\"type\":\"distribution\",\"title\":\"Lat\",\"unit\":\"ms\",\"values\":[1,2,2,3,4,5,6,8,10,12,20],\"markers\":[{\"label\":\"SLA\",\"value\":10,\"color\":\"#f59e0b\"}]},{\"type\":\"code_diff\",\"title\":\"Patch\",\"lines\":[{\"op\":\"ctx\",\"text\":\"let x = 1\"},{\"op\":\"del\",\"text\":\"let y = x / 0\"},{\"op\":\"add\",\"text\":\"let y = x / max(1, d)\"}]},{\"type\":\"topology\",\"title\":\"Topo\",\"edge_labels\":[\"gRPC\"],\"layers\":[[{\"title\":\"API\",\"detail\":\"Edge\",\"metrics\":[{\"label\":\"P99\",\"value\":\"4 ms\"}]}],[{\"title\":\"DB\"}]]},{\"type\":\"line_chart\",\"title\":\"Log\",\"scale\":\"log\",\"labels\":[\"D1\",\"D2\"],\"series\":[{\"name\":\"S1\",\"values\":[1,100]}],\"annotations\":[{\"index\":1,\"label\":\"Spike\"}]}]}"
+    let r = compile_json(spec, "")
+    assert r.ok
+    assert r.block_count == 9
+    assert r.html.contains("data-iui-formula=")
+    assert r.html.contains("data-formula-curve")
+    assert r.html.contains("data-formula-var=\"n\"")
+    assert r.html.contains("data-iui-table")
+    assert r.html.contains("data-table-export-tsv")
+    assert r.html.contains("data-iui-waterfall")
+    assert r.html.contains("data-wf-drawer")
+    assert r.html.contains("data-iui-sequence")
+    assert r.html.contains("data-seq-counter")
+    assert r.html.contains("p50") && r.html.contains("p95") && r.html.contains("p99")
+    assert r.html.contains("max(1, d)")
+    assert r.html.contains("data-iui-topo") && r.html.contains("gRPC")
+    assert r.html.contains("data-series-toggle=\"0\"")
+    assert r.html.contains("Spike")
+    assert r.html.contains("iuiEvalExpr")
+    assert r.html.contains("iuiSelect(")
+}
+
+test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
+    let bad = "{\"title\":\"Bad\",\"blocks\":[{\"type\":\"slider_calc\",\"preset\":\"transfer\",\"gb\":10,\"efficiency\":0},{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"This KPI label is intentionally much longer than forty eight characters to trigger critic\",\"before\":100,\"after\":50,\"delta_label\":\"-10%\"}]},{\"type\":\"donut\",\"slices\":[{\"label\":\"1\",\"value\":1},{\"label\":\"2\",\"value\":1},{\"label\":\"3\",\"value\":1},{\"label\":\"4\",\"value\":1},{\"label\":\"5\",\"value\":1},{\"label\":\"6\",\"value\":1},{\"label\":\"7\",\"value\":1}]}]}"
+    let warns = run_visual_critic(bad, .Inline)
+    assert warns.len() >= 3
+
+    let tbl = "{\"title\":\"ExportTest\",\"blocks\":[{\"type\":\"data_table\",\"title\":\"Scores\",\"columns\":[{\"key\":\"k\",\"label\":\"Key\"},{\"key\":\"v\",\"label\":\"Val\"}],\"rows\":[{\"k\":\"alpha\",\"v\":42},{\"k\":\"beta\",\"v\":99}]},{\"type\":\"donut\",\"slices\":[{\"label\":\"A\",\"value\":60},{\"label\":\"B\",\"value\":40}]}]}"
+    let r = compile_json(tbl, "")
+    assert r.ok
+    let svg = export_primary_svg(r.html)
+    assert svg is .Some(s) && s.contains("xmlns=\"http://www.w3.org/2000/svg\"")
+    let tsv = export_tabular(tbl, .Tab)
+    assert tsv is .Some(t) && t.contains("Key\tVal") && t.contains("alpha\t42")
+    let csv = export_tabular(tbl, .Comma)
+    assert csv is .Some(c) && c.contains("Key,Val") && c.contains("beta,99")
+    let md = export_markdown(tbl)
+    assert md.contains("# ExportTest") && md.contains("alpha")
+
+    let cat = catalog_json()
+    assert cat.contains("\"version\":\"0.3.0\"") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"")
+
+    provide { std.sys.MemFs } {
+        let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+        assert list is .Some(l) && l.contains("iui_dashboard") && l.contains("iui_export") && l.contains("aux_pane") && l.contains("Intelligent UI Dashboard")
+
+        let dash = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_dashboard\",\"arguments\":{}}}")
+        assert dash is .Some(d) && d.contains("\"isError\":false") && d.contains("\"structuredContent\"") && d.contains("\"body_html\"")
+
+        let val_strict = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_validate\",\"arguments\":{\"strict\":true,\"spec\":${bad}}}}")
+        assert val_strict is .Some(vs) && vs.contains("\\\"ok\\\":false") && vs.contains("\\\"critic_warnings\\\":[")
+
+        let exp = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_export\",\"arguments\":{\"format\":\"csv\",\"spec\":${tbl}}}}")
+        assert exp is .Some(e) && e.contains("\"isError\":false") && e.contains("Key,Val")
     }
 }

@@ -1,6 +1,6 @@
 namespace iui
 
-// Pure-Blood NDJSON stdio MCP server exposing iui_render, iui_validate, and iui_catalog.
+// Pure-Blood NDJSON stdio MCP server exposing iui_render, iui_dashboard, iui_validate, iui_export, and iui_catalog.
 // Supports MCP 2025-11-25 and 2026-07-28 handshakes with ~1 MiB resident footprint.
 
 priv fn extract_json_id_raw(line: str) -> str {
@@ -59,11 +59,15 @@ priv fn mcp_error_envelope(id_raw: str, code: i64, msg: str) -> str {
 }
 
 priv fn tools_manifest_json() -> str {
-    let b = std.bytes.Bytes.with_capacity(2048)
+    let b = std.bytes.Bytes.with_capacity(4096)
     b.push_str("{\"tools\":[")
-    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into an interactive, mobile-first visual rendered directly inline in chat (via SEP-1865 MCP App ui://intelligent-ui/viewer.html) and/or saved as self-contained offline HTML with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), optional 'inline' (bool), optional 'output_path', and optional 'include_html'.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"inline\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"ui/resourceUri\":\"ui://intelligent-ui/viewer.html\"}},")
-    b.push_str("{\"name\":\"iui_validate\",\"description\":\"Validate a visual explanation JSON spec for schema, bounds, and block types without writing HTML.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"}}}},")
-    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 29 supported visual primitives and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}")
+    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into an interactive, mobile-first visual rendered directly inline in chat (via SEP-1865 MCP App ui://intelligent-ui/viewer.html) and/or saved as self-contained offline HTML with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), optional 'style' (default|minimal|editorial|blueprint|high_contrast), optional 'inline' (bool), optional 'output_path', and optional 'include_html'.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"inline\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"ui/resourceUri\":\"ui://intelligent-ui/viewer.html\"}},")
+    b.push_str("{\"name\":\"iui_dashboard\",\"description\":\"Open an interactive Intelligent UI dashboard in the Antigravity Side Panel (aux_pane). Calling with empty {} renders a live overview dashboard of all 34 primitives and capabilities; or pass 'spec'/'spec_json' to render a custom dashboard.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"output_path\":{\"type\":\"string\"}}},\"_meta\":")
+    b.push_str(mcp_app_dashboard_meta_json())
+    b.push_str("},")
+    b.push_str("{\"name\":\"iui_validate\",\"description\":\"Validate a visual explanation JSON spec for schema, bounds, and block types without writing HTML. Pass 'strict': true to run the visual critic (math drift, donut >6 slices, KPI label length, inline height, transfer efficiency) and fail on critic warnings.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"strict\":{\"type\":\"boolean\"}}}},")
+    b.push_str("{\"name\":\"iui_export\",\"description\":\"Export a visual explanation JSON spec to primary SVG ('svg'), tabular TSV ('tsv'), RFC 4180 CSV ('csv'), or Markdown ('md'). Optionally pass 'output_path' to write the output file with 0644 permissions.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"format\":{\"type\":\"string\",\"enum\":[\"svg\",\"tsv\",\"csv\",\"md\"]},\"output_path\":{\"type\":\"string\"}},\"required\":[\"format\"]}},")
+    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 34 supported visual primitives (35 type aliases including flamegraph) and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}")
     b.push_str("]}")
     bytes_to_str(b)
 }
@@ -113,21 +117,13 @@ priv fn push_render_meta_fields(mut b: std.bytes.Bytes, res: CompileResult, csp_
     }
 }
 
-priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
-    let .Some(spec_str) = extract_spec_str(args) else {
-        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
-    }
-    let theme = cur_str(args, "theme", "")
-    let out_path = cur_str(args, "output_path", "")
-    let inline_arg = cur_bool(args, "inline", false)
-    let include_html = cur_bool(args, "include_html", out_path.is_empty())
-    let layout: LayoutMode = if inline_arg { .Inline } else { .Standalone }
-    let res = compile_json_layout(spec_str, theme, layout)
-    if !res.ok {
-        return mcp_tool_err(id_raw, "compile failed: ${res.error}")
-    }
+priv fn default_dashboard_spec() -> str {
+    "{\"title\":\"Intelligent UI Dashboard\",\"eyebrow\":\"iui v0.3.0 · Side Panel\",\"subtitle\":\"34 visual primitives compiled by pure Blood with zero runtime dependencies.\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Primitives\",\"value\":\"34\",\"note\":\"35 type aliases\"},{\"label\":\"Style Presets\",\"value\":\"5\",\"note\":\"default · minimal · editorial · blueprint · high_contrast\"},{\"label\":\"Export Formats\",\"value\":\"4\",\"note\":\"svg · tsv · csv · md\"}]},{\"type\":\"alerts\",\"items\":[{\"kind\":\"info\",\"title\":\"Ready for specs\",\"text\":\"Call iui_render inline in chat or pass a spec to iui_dashboard to inspect interactive visuals here.\"}]}]}"
+}
+
+priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, include_html: bool) -> str needs { std.sys.Fs } {
     if !out_path.is_empty() {
-        let wr = try std.sys.write_text(out_path, res.html)
+        let wr = try write_text_mode644(out_path, res.html)
         if wr is .Err(std.sys.IoError { kind, .. }) {
             return mcp_tool_err(id_raw, "failed writing ${out_path}: ${kind}")
         }
@@ -151,14 +147,120 @@ priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.s
     mcp_tool_ok_structured(id_raw, bytes_to_str(txt), bytes_to_str(sc))
 }
 
+priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+    let .Some(spec_str) = extract_spec_str(args) else {
+        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
+    }
+    let theme = cur_str(args, "theme", "")
+    let style = cur_str(args, "style", "")
+    let out_path = cur_str(args, "output_path", "")
+    let inline_arg = cur_bool(args, "inline", false)
+    let default_inc = out_path.is_empty() && !inline_arg
+    let include_html = cur_bool(args, "include_html", default_inc)
+    let layout: LayoutMode = if inline_arg { .Inline } else { .Standalone }
+    let res = compile_json_styled(spec_str, theme, layout, style)
+    if !res.ok {
+        return mcp_tool_err(id_raw, "compile failed: ${res.error}")
+    }
+    write_and_reply_render(id_raw, res, out_path, include_html)
+}
+
+priv fn dispatch_dashboard(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+    let spec_str = match extract_spec_str(args) {
+        .Some(s) => s
+        .None => default_dashboard_spec()
+    }
+    let theme = cur_str(args, "theme", "")
+    let style = cur_str(args, "style", "")
+    let out_path = cur_str(args, "output_path", "")
+    let res = compile_json_styled(spec_str, theme, .Standalone, style)
+    if !res.ok {
+        return mcp_tool_err(id_raw, "dashboard compile failed: ${res.error}")
+    }
+    write_and_reply_render(id_raw, res, out_path, false)
+}
+
+priv fn dispatch_export(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+    let .Some(spec_str) = extract_spec_str(args) else {
+        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
+    }
+    let fmt = cur_str(args, "format", "md")
+    let out_path = cur_str(args, "output_path", "")
+    let content = ""
+    if fmt == "svg" {
+        let res = compile_json(spec_str, "")
+        if !res.ok {
+            return mcp_tool_err(id_raw, "compile failed: ${res.error}")
+        }
+        let .Some(svg) = export_primary_svg(res.html) else {
+            return mcp_tool_err(id_raw, "no SVG found in compiled output")
+        }
+        content = svg
+    } else if fmt == "tsv" {
+        let .Some(tsv) = export_tabular(spec_str, .Tab) else {
+            return mcp_tool_err(id_raw, "no tabular data found in spec")
+        }
+        content = tsv
+    } else if fmt == "csv" {
+        let .Some(csv) = export_tabular(spec_str, .Comma) else {
+            return mcp_tool_err(id_raw, "no tabular data found in spec")
+        }
+        content = csv
+    } else if fmt == "md" {
+        content = export_markdown(spec_str)
+    } else {
+        return mcp_tool_err(id_raw, "unsupported format '${fmt}' (expected svg|tsv|csv|md)")
+    }
+    if !out_path.is_empty() {
+        let wr = try write_text_mode644(out_path, content)
+        if wr is .Err(std.sys.IoError { kind, .. }) {
+            return mcp_tool_err(id_raw, "failed writing ${out_path}: ${kind}")
+        }
+        let b = std.bytes.Bytes.with_capacity(256)
+        b.push_str("{\"ok\":true,\"format\":")
+        json_escape_push(mut b, fmt)
+        b.push_str(",\"bytes\":")
+        b.push_u64(content.len())
+        b.push_str(",\"output_path\":")
+        json_escape_push(mut b, out_path)
+        b.push_byte(125)
+        return mcp_tool_ok(id_raw, bytes_to_str(b))
+    }
+    let b = std.bytes.Bytes.with_capacity(content.len() + 128)
+    b.push_str("{\"ok\":true,\"format\":")
+    json_escape_push(mut b, fmt)
+    b.push_str(",\"bytes\":")
+    b.push_u64(content.len())
+    b.push_str(",\"content\":")
+    json_escape_push(mut b, content)
+    b.push_byte(125)
+    mcp_tool_ok(id_raw, bytes_to_str(b))
+}
+
 priv fn dispatch_validate(id_raw: str, args: std.json.Cursor) -> str {
     let .Some(spec_str) = extract_spec_str(args) else {
         return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
     }
+    let strict = cur_bool(args, "strict", false)
     let res = compile_json(spec_str, "")
-    let b = std.bytes.Bytes.with_capacity(256)
+    let critic_warnings = if res.ok {
+        run_visual_critic(spec_str, .Standalone)
+    } else {
+        Vec.new<str>()
+    }
+    let all_warnings = Vec.new<str>()
+    for i in 0..res.warnings.len() {
+        all_warnings.push(res.warnings[i].clone())
+    }
+    for i in 0..critic_warnings.len() {
+        all_warnings.push(critic_warnings[i].clone())
+    }
+    let ok = res.ok && (!strict || critic_warnings.len() == 0)
+    let b = std.bytes.Bytes.with_capacity(512)
     b.push_str("{\"ok\":")
-    b.push_str(if res.ok { "true" } else { "false" })
+    b.push_str(if ok { "true" } else { "false" })
+    b.push_str(",\"strict\":")
+    b.push_str(if strict { "true" } else { "false" })
     b.push_str(",\"block_count\":")
     b.push_u64(res.block_count)
     b.push_str(",\"interactive\":")
@@ -166,7 +268,9 @@ priv fn dispatch_validate(id_raw: str, args: std.json.Cursor) -> str {
     b.push_str(",\"error\":")
     json_escape_push(mut b, res.error)
     b.push_str(",\"warnings\":")
-    push_warnings_json(mut b, res.warnings)
+    push_warnings_json(mut b, all_warnings)
+    b.push_str(",\"critic_warnings\":")
+    push_warnings_json(mut b, critic_warnings)
     b.push_byte(125)
     mcp_tool_ok(id_raw, bytes_to_str(b))
 }
@@ -200,7 +304,7 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
         } else {
             "2025-11-25"
         }
-        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.2.0\"}}"
+        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.3.0\"}}"
         return .Some(mcp_result_envelope(id_raw, res))
     }
     if method == "ping" {
@@ -229,7 +333,9 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
         let name = cur_str(params, "name", "")
         let args = cur_opt_field(params, "arguments") ?? std.json.Cursor.new(std.bytes.of_str("{}"))
         if name == "iui_render" { return .Some(dispatch_render(id_raw, args)) }
+        if name == "iui_dashboard" { return .Some(dispatch_dashboard(id_raw, args)) }
         if name == "iui_validate" { return .Some(dispatch_validate(id_raw, args)) }
+        if name == "iui_export" { return .Some(dispatch_export(id_raw, args)) }
         if name == "iui_catalog" { return .Some(mcp_tool_ok(id_raw, catalog_json())) }
         return .Some(mcp_tool_err(id_raw, "unknown tool: ${name}"))
     }
