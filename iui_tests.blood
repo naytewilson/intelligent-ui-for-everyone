@@ -275,6 +275,18 @@ test "v0.4.0 css tree-shaking, mobile table, waterfall, interactive topo, mcp fi
     assert tbl_css.contains(".iui-tbl-pill[data-tone=info]")
     assert tbl_css.contains(".iui-tbl-pill[data-tone=ok]")
 
+    let bc_spec = "{\"title\":\"BC\",\"blocks\":[{\"type\":\"bar_compare\",\"rows\":[{\"title\":\"A\",\"before\":10,\"after\":5}]}]}"
+    let rbc = compile_json(bc_spec, "")
+    assert rbc.ok && rbc.html.contains(".iui-legend-inline{")
+
+    let st_spec = "{\"title\":\"ST\",\"blocks\":[{\"type\":\"stepper\",\"mode\":\"steps\",\"steps\":[{\"title\":\"One\",\"desc\":\"First\"},{\"title\":\"Two\",\"desc\":\"Second\"}]}]}"
+    let rst = compile_json(st_spec, "")
+    assert rst.ok && rst.html.contains(".iui-range{")
+
+    let dm_spec = "{\"title\":\"DM\",\"blocks\":[{\"type\":\"distribution\",\"title\":\"Edge\",\"unit\":\"ms\",\"values\":[0.1,0.5,0.8,1.0],\"markers\":[{\"label\":\"1 ms target\",\"value\":1.0,\"color\":\"#f59e0b\"},{\"label\":\"0.1 floor\",\"value\":0.1,\"color\":\"#34c759\"}]}]}"
+    let rdm = compile_json(dm_spec, "")
+    assert rdm.ok && rdm.html.contains("text-anchor=\"end\"") && rdm.html.contains("text-anchor=\"start\"")
+
     let eng_spec = "{\"title\":\"EngV4\",\"blocks\":[{\"type\":\"data_table\",\"title\":\"Scale\",\"columns\":[{\"key\":\"k\",\"label\":\"Key\"},{\"key\":\"v\",\"label\":\"Val\",\"bar\":true,\"unit\":\"s\"},{\"key\":\"e\",\"label\":\"Exp\",\"bar\":true,\"max\":10},{\"key\":\"st\",\"label\":\"State\"}],\"rows\":[{\"k\":\"fast\",\"v\":0.27,\"e\":2.5,\"st\":\"ok\"},{\"k\":\"slow\",\"v\":3.70,\"e\":5,\"st\":\"info\"}]},{\"type\":\"waterfall\",\"title\":\"WF\",\"spans\":[{\"name\":\"s1\",\"start\":0,\"duration\":4,\"depth\":0}]},{\"type\":\"sequence\",\"title\":\"SEQ\",\"actors\":[\"A\",\"B\"],\"steps\":[{\"from\":\"A\",\"to\":\"B\",\"label\":\"ping\"},{\"from\":\"B\",\"to\":\"A\",\"label\":\"pong\"}]}]}"
     let re = compile_json(eng_spec, "")
     assert re.ok

@@ -462,8 +462,9 @@ priv fn render_dist_histogram_values(
     for m in 0..markers.len() {
         let mv = std.f64.min(std.f64.max(markers[m].value, vmin), vmax)
         let mx = 22.0 + ((mv - vmin) / denom) * 296.0
+        let anchor = if mx > 275.0 { "end" } else if mx < 65.0 { "start" } else { "middle" }
         out.push_str("<line x1=\"${fmt_f1(mx)}\" y1=\"16\" x2=\"${fmt_f1(mx)}\" y2=\"108\" stroke=\"${markers[m].color}\" stroke-width=\"1.8\" stroke-dasharray=\"3 3\"/>")
-        out.push_str("<text x=\"${fmt_f1(mx)}\" y=\"12\" text-anchor=\"middle\" style=\"fill:${markers[m].color};font-size:10px\">${html_escape(markers[m].label)}</text>")
+        out.push_str("<text x=\"${fmt_f1(mx)}\" y=\"12\" text-anchor=\"${anchor}\" style=\"fill:${markers[m].color};font-size:10px\">${html_escape(markers[m].label)}</text>")
     }
     out.push_str("<text x=\"22\" y=\"156\">${fmt_clean(vmin)}${unit_s}</text><text x=\"318\" y=\"156\" text-anchor=\"end\">${fmt_clean(vmax)}${unit_s}</text></svg>")
 }
