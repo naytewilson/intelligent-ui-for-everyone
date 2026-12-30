@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Intelligent UI for Everyone — Live Blood Wasm Playground</title>
+<title>Intelligent UI for Everyone — Live Blood Wasm Playground (iui v0.3.0)</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161618'/%3E%3Cpath d='M8 22l5-10 5 6 6-10' fill='none' stroke='%2334c759' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   html { color-scheme: light dark; margin: 0; padding: 0; }
@@ -52,6 +52,7 @@
     cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
   }
   .btn:hover { border-color: var(--green); }
+  select.btn { padding-right: 10px; }
   .metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 12px; color: var(--dim); }
   .badge {
     display: inline-flex; align-items: center; gap: 6px;
@@ -101,11 +102,18 @@
 <main class="wrap">
   <header class="topbar">
     <div class="brand">
-      <div class="eyebrow">Pure Blood 0.0.28 · Zero Runtime Deps · Wasm32</div>
+      <div class="eyebrow">iui v0.3.0 · Pure Blood 0.0.28 · Zero Runtime Deps · Wasm32</div>
       <h1>Intelligent UI for Everyone</h1>
-      <p class="sub">ChatGPT-6-grade interactive visual explanations compiled live in your browser by a 416 KB zero-import Blood WebAssembly module.</p>
+      <p class="sub">ChatGPT-6-grade interactive visual explanations compiled live in your browser by a <span id="wasm-size-inline">zero-import</span> Blood WebAssembly module.</p>
     </div>
     <div class="controls">
+      <select id="style-select" class="btn" aria-label="Style preset">
+        <option value="default">Style: Default</option>
+        <option value="minimal">Style: Minimal</option>
+        <option value="editorial">Style: Editorial</option>
+        <option value="blueprint">Style: Blueprint</option>
+        <option value="high-contrast">Style: High Contrast</option>
+      </select>
       <div class="pill-group" role="tablist" aria-label="Theme">
         <button type="button" class="tab" data-theme-btn="auto" aria-pressed="true">Auto</button>
         <button type="button" class="tab" data-theme-btn="dark" aria-pressed="false">Dark</button>
@@ -143,7 +151,9 @@
         <div class="errbox" id="err-box" hidden></div>
         <div class="metrics">
           <button type="button" class="btn" id="btn-compile">Compile now</button>
+          <button type="button" class="btn" id="btn-share">Share link</button>
           <button type="button" class="btn" id="btn-download">Download HTML</button>
+          <button type="button" class="btn" id="btn-download-svg">Download SVG</button>
           <span>Edit JSON to see live re-compilation inside the sandboxed preview.</span>
         </div>
       </div>
@@ -175,54 +185,57 @@
   </section>
 
   <footer class="foot">
-    <span>Built with pure Blood 0.0.28 (<code>std</code>-only, zero FFI in CLI/MCP, zero imports in <code>iui.wasm</code>).</span>
+    <span><code>iui v0.3.0</code> · ~840 KB Linux x86_64 · ~715 KB macOS arm64 · pure Blood 0.0.28 (<code>std</code>-only, zero imports in <code>iui.wasm</code>).</span>
     <span>Docs: <a href="DESIGN.md">DESIGN</a> · <a href="SCHEMA.md">SCHEMA</a> · <a href="PLAN.md">PLAN</a></span>
   </footer>
 </main>
 
 <script>
 (function () {
-  const QUICK_DEMO = JSON.stringify({
-    eyebrow: "Live Wasm Compilation",
-    title: "Zero-Dependency Visuals",
-    subtitle: "Compiled directly in your browser by pure Blood 0.0.28 (iui.wasm)",
-    sections: [
-      {
-        title: "Speed & Footprint",
-        blocks: [
-          {
-            type: "kpi_grid",
-            columns: 2,
-            items: [
-              { label: "Wasm Module", value: "416 KB", sub: "Zero host imports", icon: "cpu", positive: true },
-              { label: "Native Binary", value: "559 KB", sub: "Linux x86_64 · LTO", icon: "shield", positive: true }
-            ]
-          },
-          {
-            type: "efficiency_bar",
-            label: "Memory Footprint vs Headless JS Stack",
-            before: 142.05,
-            after: 28.60,
-            takeaway: "Edit this JSON on the left to watch Blood Wasm recompile instantly."
-          },
-          {
-            type: "storage_treemap",
-            title: "Bundle breakdown (illustrative)",
-            used_label: "682 KB",
-            capacity_label: "of 1 MB",
-            unit: "KB",
-            items: [
-              { label: "Renderers", value: 320, color: "blue" },
-              { label: "Runtime JS", value: 180, color: "violet" },
-              { label: "Theme CSS", value: 120, color: "green" },
-              { label: "Math/CSP", value: 62, color: "amber" }
-            ]
-          }
-        ]
-      }
-    ]
-  }, null, 2);
+  function buildQuickDemo(wasmKbLabel) {
+    return JSON.stringify({
+      eyebrow: "iui v0.3.0 · Live Wasm Compilation",
+      title: "Zero-Dependency Visuals",
+      subtitle: "Compiled directly in your browser by pure Blood 0.0.28 (iui.wasm)",
+      sections: [
+        {
+          title: "Speed & Footprint",
+          blocks: [
+            {
+              type: "kpi_grid",
+              columns: 2,
+              items: [
+                { label: "Wasm Module", value: wasmKbLabel, sub: "Zero host imports", icon: "cpu", positive: true },
+                { label: "Native Binary", value: "~840 KB", sub: "Linux x86_64 · ~715 KB macOS arm64", icon: "shield", positive: true }
+              ]
+            },
+            {
+              type: "efficiency_bar",
+              label: "Memory Footprint vs Headless JS Stack",
+              before: 142.05,
+              after: 28.60,
+              takeaway: "Edit this JSON on the left to watch Blood Wasm recompile instantly."
+            },
+            {
+              type: "storage_treemap",
+              title: "Bundle breakdown (illustrative)",
+              used_label: "682 KB",
+              capacity_label: "of 1 MB",
+              unit: "KB",
+              items: [
+                { label: "Renderers", value: 320, color: "blue" },
+                { label: "Runtime JS", value: 180, color: "violet" },
+                { label: "Theme CSS", value: 120, color: "green" },
+                { label: "Math/CSP", value: 62, color: "amber" }
+              ]
+            }
+          ]
+        }
+      ]
+    }, null, 2);
+  }
 
+  const KNOWN_STYLES = new Set(['default', 'minimal', 'editorial', 'blueprint', 'high-contrast']);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const specInput = document.getElementById('spec-input');
@@ -230,13 +243,73 @@
   const frame = document.getElementById('preview-frame');
   const wasmDot = document.getElementById('wasm-dot');
   const wasmStatus = document.getElementById('wasm-status');
+  const wasmSizeInline = document.getElementById('wasm-size-inline');
   const statMs = document.getElementById('stat-ms');
   const statKb = document.getElementById('stat-kb');
+  const styleSelect = document.getElementById('style-select');
+  const btnShare = document.getElementById('btn-share');
 
   let wasmExports = null;
   let currentTheme = 'auto';
+  let currentStyle = 'default';
   let lastHtml = '';
   let debounceTimer = null;
+  let loadedFromHash = false;
+  let shareResetTimer = null;
+  let activePreset = 'demo';
+
+  function base64UrlEncode(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  function base64UrlDecode(b64u) {
+    let s = b64u.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = s.length % 4;
+    if (pad) s += '='.repeat(4 - pad);
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  async function compressSpecToHash(text) {
+    if (typeof CompressionStream === 'undefined') {
+      throw new Error('CompressionStream is not supported in this browser.');
+    }
+    const stream = new Blob([enc.encode(text)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const ab = await new Response(stream).arrayBuffer();
+    return base64UrlEncode(new Uint8Array(ab));
+  }
+
+  async function decompressHashToSpec(b64u) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('DecompressionStream is not supported in this browser.');
+    }
+    const compressed = base64UrlDecode(b64u);
+    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    const ab = await new Response(stream).arrayBuffer();
+    return dec.decode(ab);
+  }
+
+  function applyStyleToSpec(rawSpec, styleValue) {
+    if (!styleValue || styleValue === 'default') return rawSpec;
+    try {
+      const parsed = JSON.parse(rawSpec);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        parsed.style = styleValue;
+        return JSON.stringify(parsed);
+      }
+    } catch (_) {
+      // Let iui.wasm report JSON syntax errors on the original input.
+    }
+    return rawSpec;
+  }
 
   function compileInWasm(specStr, themeStr) {
     const e = wasmExports;
@@ -270,8 +343,9 @@
 
   function runCompile() {
     if (!wasmExports) return;
+    const effectiveSpec = applyStyleToSpec(specInput.value, currentStyle);
     const t0 = performance.now();
-    const res = compileInWasm(specInput.value, currentTheme);
+    const res = compileInWasm(effectiveSpec, currentTheme);
     const dt = performance.now() - t0;
     if (!res.ok) {
       errBox.textContent = res.error;
@@ -284,6 +358,14 @@
     frame.srcdoc = res.html;
     statMs.textContent = 'Compile: ' + dt.toFixed(2) + ' ms';
     statKb.textContent = 'Output: ' + (res.bytes / 1024).toFixed(1) + ' KB';
+  }
+
+  function setShareFeedback(label) {
+    btnShare.textContent = label;
+    clearTimeout(shareResetTimer);
+    shareResetTimer = setTimeout(function () {
+      btnShare.textContent = 'Share link';
+    }, 1800);
   }
 
   document.querySelectorAll('[data-view-tab]').forEach(function (btn) {
@@ -313,14 +395,23 @@
     });
   });
 
+  styleSelect.addEventListener('change', function () {
+    currentStyle = styleSelect.value;
+    runCompile();
+  });
+
+  let dynamicDemoJson = buildQuickDemo('Loading…');
+
   document.querySelectorAll('[data-preset]').forEach(function (btn) {
     btn.addEventListener('click', async function () {
       const name = btn.getAttribute('data-preset');
+      activePreset = name;
+      loadedFromHash = false;
       document.querySelectorAll('[data-preset]').forEach(function (x) {
         x.setAttribute('aria-pressed', String(x === btn));
       });
       if (name === 'demo') {
-        specInput.value = QUICK_DEMO;
+        specInput.value = dynamicDemoJson;
         runCompile();
         return;
       }
@@ -340,11 +431,36 @@
   });
 
   specInput.addEventListener('input', function () {
+    activePreset = 'custom';
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(runCompile, 120);
   });
 
   document.getElementById('btn-compile').addEventListener('click', runCompile);
+
+  btnShare.addEventListener('click', async function () {
+    try {
+      const payload = applyStyleToSpec(specInput.value, currentStyle);
+      const encoded = await compressSpecToHash(payload);
+      const newHash = '#spec=' + encoded;
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', newHash);
+      } else {
+        window.location.hash = newHash;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(window.location.href);
+        setShareFeedback('Link copied');
+      } else {
+        setShareFeedback('Hash updated');
+      }
+    } catch (err) {
+      errBox.textContent = 'Could not create share link: ' + err.message;
+      errBox.hidden = false;
+      setShareFeedback('Share failed');
+    }
+  });
+
   document.getElementById('btn-download').addEventListener('click', function () {
     if (!lastHtml) return;
     const blob = new Blob([lastHtml], { type: 'text/html;charset=utf-8' });
@@ -355,18 +471,79 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   });
 
-  specInput.value = QUICK_DEMO;
+  document.getElementById('btn-download-svg').addEventListener('click', function () {
+    const src = frame.srcdoc || lastHtml;
+    if (!src) return;
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(src, 'text/html');
+    const svg = doc.querySelector('svg');
+    if (!svg) {
+      errBox.textContent = 'No <svg> element found in the current preview.';
+      errBox.hidden = false;
+      return;
+    }
+    if (!svg.getAttribute('xmlns')) {
+      svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    }
+    const serialized = new XMLSerializer().serializeToString(svg);
+    const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'intelligent-ui.svg';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
 
-  (async function initWasm() {
+  async function tryLoadHashSpec() {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#spec=')) return false;
+    const raw = hash.slice(6);
+    if (!raw) return false;
+    try {
+      const text = await decompressHashToSpec(raw);
+      if (!text || !text.trim()) throw new Error('Empty payload');
+      specInput.value = text;
+      loadedFromHash = true;
+      activePreset = 'custom';
+      document.querySelectorAll('[data-preset]').forEach(function (x) {
+        x.setAttribute('aria-pressed', 'false');
+      });
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.style === 'string' && KNOWN_STYLES.has(parsed.style)) {
+          currentStyle = parsed.style;
+          styleSelect.value = parsed.style;
+        }
+      } catch (_) {
+        // Invalid JSON will be surfaced by runCompile().
+      }
+      return true;
+    } catch (err) {
+      errBox.textContent = 'Invalid #spec= share link ignored (' + err.message + '). Loaded default demo.';
+      errBox.hidden = false;
+      return false;
+    }
+  }
+
+  specInput.value = dynamicDemoJson;
+
+  (async function init() {
+    await tryLoadHashSpec();
     try {
       const resp = await fetch('iui.wasm');
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
+      const wasmKbLabel = (bytes.byteLength / 1024).toFixed(0) + ' KB';
+      dynamicDemoJson = buildQuickDemo(wasmKbLabel);
+      wasmSizeInline.textContent = wasmKbLabel + ' zero-import';
+      if (!loadedFromHash && activePreset === 'demo') {
+        specInput.value = dynamicDemoJson;
+      }
       const { instance } = await WebAssembly.instantiate(bytes, {});
       wasmExports = instance.exports;
       if (wasmExports.__wasm_call_ctors) wasmExports.__wasm_call_ctors();
       wasmDot.className = 'dot ok';
-      wasmStatus.textContent = 'iui.wasm ready (' + (bytes.byteLength / 1024).toFixed(0) + ' KB)';
+      wasmStatus.textContent = 'iui.wasm v0.3.0 ready (' + wasmKbLabel + ')';
       runCompile();
     } catch (err) {
       wasmDot.className = 'dot err';
