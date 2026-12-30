@@ -17,6 +17,8 @@ interface IuiStructuredResult {
   title?: string;
   theme?: string;
   inline?: boolean;
+  uri?: string;
+  resourceUri?: string;
   output_path?: string;
   body_html?: string;
   error?: string;
@@ -28,8 +30,23 @@ interface IuiSelection {
   summary: string;
 }
 
+interface IuiResourceContent {
+  text?: string;
+  blob?: string;
+}
+
+interface IuiToolInputArgs {
+  uri?: string;
+  theme?: string;
+  style?: string;
+  spec?: { title?: string };
+  file?: { name?: string; resourceUri?: string };
+}
+
 type HostCtx = {
   theme?: string;
+  uri?: string;
+  file?: { name?: string; resourceUri?: string };
   styles?: { variables?: Record<string, string | undefined> };
 };
 
@@ -43,6 +60,12 @@ let attachBtn: HTMLButtonElement | null = null;
 let askBtn: HTMLButtonElement | null = null;
 let statusEl: HTMLSpanElement | null = null;
 let baseStatus = '';
+let activeFileUri: string | null = null;
+let activeFileName = '';
+let activeFileTheme: string | undefined;
+let activeFileStyle: string | undefined;
+let inFlightFileUri: string | null = null;
+let lastLoadedFileUri: string | null = null;
 
 function slugName(title?: string): string {
   const s = (title || 'intelligent-ui')
@@ -145,7 +168,7 @@ function attachActionFooter(outputPath?: string): void {
 
   const hasAbsPath = typeof outputPath === 'string' && outputPath.startsWith('/');
   const parts = hasAbsPath ? outputPath.split('/') : [];
-  baseStatus = hasAbsPath ? parts[parts.length - 1] || outputPath : '';
+  baseStatus = hasAbsPath ? parts[parts.length - 1] || outputPath : activeFileName;
 
   const bar = document.createElement('div');
   bar.className = 'iui-row-wrap iui-rule';
@@ -163,6 +186,15 @@ function attachActionFooter(outputPath?: string): void {
   actions.style.flexWrap = 'wrap';
   actions.style.alignItems = 'center';
   actions.style.gap = '6px';
+
+  if (activeFileUri) {
+    const uriToReload = activeFileUri;
+    const reloadBtn = makeFooterBtn('Reload', () => {
+      void loadAntigravityFile(uriToReload);
+    });
+    reloadBtn.setAttribute('data-iui-reload', '');
+    actions.appendChild(reloadBtn);
+  }
 
   attachBtn = makeFooterBtn('Attach context', () => {
     const sel = currentSelection;
@@ -296,7 +328,7 @@ function parseResult(result: unknown): IuiStructuredResult {
   return { ok: false, error: 'No renderable payload received.' };
 }
 
-function showMessage(heading: string, detail: string): void {
+function showMessage(heading: string, detail: string, allowReload = false): void {
   currentSelection = null;
   attachBtn = null;
   askBtn = null;
@@ -308,6 +340,119 @@ function showMessage(heading: string, detail: string): void {
     `<div style="font-weight:600">${escHtml(heading)}</div>` +
     `<div class="iui-sub">${escHtml(detail)}</div>` +
     '</article></main>';
+  if (allowReload && activeFileUri) {
+    const article = mount.querySelector('article');
+    if (article) {
+      const uriToReload = activeFileUri;
+      const row = document.createElement('div');
+      row.style.marginTop = '8px';
+      const btn = makeFooterBtn('Reload', () => {
+        void loadAntigravityFile(uriToReload);
+      });
+      btn.setAttribute('data-iui-reload', '');
+      row.appendChild(btn);
+      article.appendChild(row);
+    }
+  }
+}
+
+function extractAntigravityFileUri(src: { uri?: string; file?: { name?: string; resourceUri?: string } } | undefined): string | null {
+  if (!src) return null;
+  const direct = typeof src.uri === 'string' && src.uri.startsWith('antigravity-file://') ? src.uri : '';
+  if (direct) return direct;
+  const nested =
+    typeof src.file?.resourceUri === 'string' && src.file.resourceUri.startsWith('antigravity-file://')
+      ? src.file.resourceUri
+      : '';
+  return nested || null;
+}
+
+function basenameFromUri(uri: string): string {
+  const clean = uri.split('?')[0].split('#')[0];
+  const parts = clean.split('/');
+  const last = parts[parts.length - 1] || '';
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
+function decodeResourceText(contents: IuiResourceContent[] | undefined): string {
+  const first = contents && contents.length > 0 ? contents[0] : undefined;
+  if (!first) throw new Error('Empty resource contents.');
+  if (typeof first.text === 'string') return first.text;
+  if (typeof first.blob === 'string') {
+    const bin = atob(first.blob);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  throw new Error('Resource entry has neither text nor blob.');
+}
+
+function renderStructuredResult(sc: IuiStructuredResult): void {
+  currentResult = sc;
+  currentSelection = null;
+  if (sc.ok === false) {
+    showMessage('Intelligent UI render error', sc.error || 'Compilation failed.', Boolean(activeFileUri));
+    return;
+  }
+  if (sc.theme === 'dark' || sc.theme === 'light') {
+    forcedTheme = sc.theme;
+    clearHostColorOverrides();
+    applyDocumentTheme(sc.theme);
+    document.documentElement.style.colorScheme = sc.theme;
+  } else {
+    forcedTheme = null;
+    document.documentElement.style.colorScheme = 'light dark';
+  }
+  if (typeof sc.body_html === 'string' && sc.body_html.length > 0 && mount) {
+    mount.innerHTML = sc.body_html;
+    if (window.iuiHydrate) window.iuiHydrate(mount);
+    if (window.iuiContrast) window.iuiContrast();
+    attachActionFooter(sc.output_path);
+    return;
+  }
+  showMessage(
+    sc.title || 'Visual rendered',
+    'Payload exceeded the inline trajectory limit; open the generated HTML file directly.',
+    Boolean(activeFileUri)
+  );
+}
+
+async function loadAntigravityFile(uri: string): Promise<void> {
+  if (!uri.startsWith('antigravity-file://')) return;
+  activeFileUri = uri;
+  if (!activeFileName) activeFileName = basenameFromUri(uri);
+  inFlightFileUri = uri;
+  showMessage(`Loading ${activeFileName || 'visual spec'}…`, 'Reading via resources/read');
+  try {
+    const readRes = (await app.request(
+      { method: 'resources/read', params: { uri } },
+      McpUiOpenLinkResultSchema
+    )) as { contents?: IuiResourceContent[] };
+    const rawText = decodeResourceText(readRes?.contents);
+    let spec: unknown;
+    try {
+      spec = JSON.parse(rawText);
+    } catch {
+      throw new Error('File is not valid JSON.');
+    }
+    const toolArgs: Record<string, unknown> = { spec, inline: true };
+    if (activeFileTheme) toolArgs.theme = activeFileTheme;
+    if (activeFileStyle) toolArgs.style = activeFileStyle;
+    const renderRes = await app.callServerTool({
+      name: 'iui_render',
+      arguments: toolArgs,
+    });
+    lastLoadedFileUri = uri;
+    renderStructuredResult(parseResult(renderRes));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    showMessage('Intelligent UI file error', msg, true);
+  } finally {
+    if (inFlightFileUri === uri) inFlightFileUri = null;
+  }
 }
 
 function applyHostCtx(ctx: HostCtx | undefined): void {
@@ -341,39 +486,33 @@ window.addEventListener('iui:select', (ev: Event) => {
 });
 
 app.ontoolinput = ({ arguments: args }) => {
-  const spec = (args as { spec?: { title?: string } } | undefined)?.spec;
-  const label = typeof spec?.title === 'string' && spec.title ? spec.title : 'Visual explanation';
+  const input = args as IuiToolInputArgs | undefined;
+  if (typeof input?.theme === 'string' && input.theme) activeFileTheme = input.theme;
+  if (typeof input?.style === 'string' && input.style) activeFileStyle = input.style;
+  if (typeof input?.file?.name === 'string' && input.file.name) activeFileName = input.file.name;
+  const fileUri = extractAntigravityFileUri(input);
+  if (fileUri) {
+    if (inFlightFileUri !== fileUri) {
+      void loadAntigravityFile(fileUri);
+    }
+    return;
+  }
+  const label = typeof input?.spec?.title === 'string' && input.spec.title ? input.spec.title : 'Visual explanation';
   showMessage(`Rendering ${label}…`, 'Compiling via pure Blood 0.0.28');
 };
 
 app.ontoolresult = (result) => {
   const sc = parseResult(result);
-  currentResult = sc;
-  currentSelection = null;
-  if (sc.ok === false) {
-    showMessage('Intelligent UI render error', sc.error || 'Compilation failed.');
+  const fileUri = typeof sc.uri === 'string' && sc.uri.startsWith('antigravity-file://') ? sc.uri : null;
+  if (fileUri && !sc.body_html) {
+    activeFileUri = fileUri;
+    if (!activeFileName) activeFileName = basenameFromUri(fileUri);
+    if (inFlightFileUri !== fileUri && lastLoadedFileUri !== fileUri) {
+      void loadAntigravityFile(fileUri);
+    }
     return;
   }
-  if (sc.theme === 'dark' || sc.theme === 'light') {
-    forcedTheme = sc.theme;
-    clearHostColorOverrides();
-    applyDocumentTheme(sc.theme);
-    document.documentElement.style.colorScheme = sc.theme;
-  } else {
-    forcedTheme = null;
-    document.documentElement.style.colorScheme = 'light dark';
-  }
-  if (typeof sc.body_html === 'string' && sc.body_html.length > 0 && mount) {
-    mount.innerHTML = sc.body_html;
-    if (window.iuiHydrate) window.iuiHydrate(mount);
-    if (window.iuiContrast) window.iuiContrast();
-    attachActionFooter(sc.output_path);
-    return;
-  }
-  showMessage(
-    sc.title || 'Visual rendered',
-    'Payload exceeded the inline trajectory limit; open the generated HTML file directly.'
-  );
+  renderStructuredResult(sc);
 };
 
 app.onhostcontextchanged = (ctx) => {
@@ -381,6 +520,12 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 void app.connect().then(() => {
-  applyHostCtx(app.getHostContext() as HostCtx | undefined);
+  const ctx = app.getHostContext() as HostCtx | undefined;
+  applyHostCtx(ctx);
   syncSteeringButtons();
+  const ctxUri = extractAntigravityFileUri(ctx);
+  if (ctxUri && inFlightFileUri !== ctxUri && lastLoadedFileUri !== ctxUri) {
+    if (typeof ctx?.file?.name === 'string' && ctx.file.name) activeFileName = ctx.file.name;
+    void loadAntigravityFile(ctxUri);
+  }
 });

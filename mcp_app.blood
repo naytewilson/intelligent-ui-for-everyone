@@ -15,6 +15,10 @@ pub fn mcp_app_dashboard_meta_json() -> str {
     "{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"com.google.antigravity/ui\":{\"entrypoints\":[{\"type\":\"aux_pane\",\"title\":\"Intelligent UI Dashboard\"},{\"type\":\"global\",\"title\":\"Intelligent UI\"}]}}"
 }
 
+pub fn mcp_app_file_meta_json() -> str {
+    "{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"com.google.antigravity/ui\":{\"entrypoints\":[{\"type\":\"file\",\"fileExtensions\":[\".iui.json\"],\"title\":\"Intelligent UI Viewer\"}]}}"
+}
+
 pub fn mcp_app_viewer_html() -> str {
     let b = std.bytes.Bytes.with_capacity(270336)
     b.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
