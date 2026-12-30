@@ -74,32 +74,67 @@ priv fn is_status_pill(s: str) -> bool {
     lo == "active" || lo == "idle" || lo == "error"
 }
 
-priv fn status_pill_color(s: str) -> str {
+priv fn status_pill_tone(s: str) -> str {
     let lo = s.lower()
     if lo == "pass" || lo == "passed" || lo == "ok" || lo == "okay" || lo == "done" || lo == "active" {
-        return "#29ab80"
+        return "ok"
     }
     if lo == "fail" || lo == "failed" || lo == "error" || lo == "blocked" {
-        return "#db6262"
+        return "err"
     }
     if lo == "warn" || lo == "warning" || lo == "pending" {
-        return "#e2a93b"
+        return "warn"
     }
-    "#588bd9"
+    "info"
 }
 
-priv fn render_table_cell(col: TableCol, row: std.json.Cursor, mut out: std.bytes.Bytes) {
-    let align_s = if col.align == "right" { "text-align:right" } else if col.align == "center" { "text-align:center" } else { "text-align:left" }
+priv fn update_row_col_maxes(row: std.json.Cursor, cols: Vec<TableCol>, mut maxes: Vec<f64>) {
+    for ci in 0..cols.len() {
+        if !cols[ci].bar || cols[ci].max_val > 0.0 { continue }
+        if cur_opt_f64(row, cols[ci].key) is .Some(v) {
+            if v > maxes[ci] { maxes[ci] = v }
+        }
+    }
+}
+
+priv fn compute_table_col_maxes(c: std.json.Cursor, cols: Vec<TableCol>) -> Vec<f64> {
+    let maxes = Vec.new<f64>()
+    let need_scan = false
+    for ci in 0..cols.len() {
+        let explicit = cols[ci].max_val
+        if explicit > 0.0 {
+            maxes.push(explicit)
+        } else {
+            maxes.push(0.0)
+            if cols[ci].bar { need_scan = true }
+        }
+    }
+    if !need_scan { return maxes }
+    let .Some(rc) = cur_opt_field(c, "rows") else { return maxes }
+    let ra = rc
+    let ri: u64 = 0
+    loop () {
+        if ri >= 200 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(row) = nxt else { break }
+        update_row_col_maxes(row, cols, mut maxes)
+        ri += 1
+        continue()
+    }
+    maxes
+}
+
+priv fn render_table_cell(col: TableCol, col_max: f64, row: std.json.Cursor, mut out: std.bytes.Bytes) {
     let raw_s = cur_str(row, col.key, "")
     let opt_n = cur_opt_f64(row, col.key)
-    out.push_str("<td data-label=\"${html_escape(col.label)}\" style=\"padding:10px 8px;border-top:1px solid var(--iui-line);vertical-align:middle;${align_s}\">")
+    out.push_str("<td data-label=\"${html_escape(col.label)}\">")
     if col.bar {
         if opt_n is .Some(v) {
-            let denom = if col.max_val > 0.0 { col.max_val } else { 100.0 }
+            let denom = if col_max > 0.0 { col_max } else { 100.0 }
             let wp = bar_pct(v, denom)
             let unit_s = if col.unit.is_empty() { "" } else { " ${html_escape(col.unit)}" }
-            out.push_str("<div style=\"display:grid;gap:4px;min-width:84px\"><span style=\"font-size:13px;font-weight:600\">${fmt_clean(v)}${unit_s}</span>")
-            out.push_str("<div class=\"iui-track-sm\"><div class=\"iui-fill iui-after\" style=\"width:${fmt_f1(wp)}%\"></div></div></div>")
+            out.push_str("<div style=\"display:grid;gap:2px;min-width:84px\"><span style=\"font-size:13px;font-weight:600;font-variant-numeric:tabular-nums\">${fmt_clean(v)}${unit_s}</span>")
+            out.push_str("<div class=\"iui-tbl-bar\"><i style=\"width:${fmt_f1(wp)}%\"></i></div></div>")
             out.push_str("</td>")
             return
         }
@@ -108,9 +143,8 @@ priv fn render_table_cell(col: TableCol, row: std.json.Cursor, mut out: std.byte
         let unit_s = if col.unit.is_empty() { "" } else { " ${html_escape(col.unit)}" }
         out.push_str("<span style=\"font-variant-numeric:tabular-nums;font-weight:500\">${fmt_clean(v)}${unit_s}</span>")
     } else if is_status_pill(raw_s) {
-        let bg = status_pill_color(raw_s)
-        let ink = pick_ink(bg)
-        out.push_str("<span style=\"display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:${bg};color:${ink}\">${html_escape(raw_s)}</span>")
+        let tone = status_pill_tone(raw_s)
+        out.push_str("<span class=\"iui-tbl-pill\" data-tone=\"${tone}\">${html_escape(raw_s)}</span>")
     } else {
         out.push_str(html_escape(raw_s))
     }
@@ -122,20 +156,20 @@ pub fn render_data_table(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.by
     let title = html_escape(cur_str(c, "title", "Data table"))
     let cols = parse_table_cols(c)
     if cols.len() == 0 { return }
+    let col_maxes = compute_table_col_maxes(c, cols)
     let tid = ctx_next_id(mut ctx, "tbl")
+    let search_id = "iui-tbl-search-${tid}"
 
     out.push_str("<article id=\"${tid}\" class=\"iui-surface iui-stack-sm\" data-iui-table>")
     out.push_str("<div class=\"iui-row-wrap\"><h3 class=\"iui-h3\">${title}</h3>")
     out.push_str("<div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap\" class=\"iui-js-only\">")
-    out.push_str("<input class=\"iui-search\" type=\"search\" data-table-search placeholder=\"Filter rows\" aria-label=\"Filter table rows\" style=\"border:1px solid var(--iui-line);border-radius:999px;background:var(--iui-paper);color:var(--iui-ink);padding:6px 12px;font:inherit;font-size:12px;max-width:160px\">")
+    out.push_str("<input id=\"${search_id}\" name=\"${search_id}\" class=\"iui-search\" type=\"search\" data-table-search placeholder=\"Filter rows\" aria-label=\"Filter table rows\" style=\"border:1px solid var(--iui-line);border-radius:999px;background:var(--iui-paper);color:var(--iui-ink);padding:6px 12px;font:inherit;font-size:12px;max-width:160px\">")
     out.push_str("<button type=\"button\" class=\"iui-btn\" data-table-export-tsv style=\"padding:6px 12px;font-size:12px\">Export .tsv</button>")
     out.push_str("</div></div>")
 
-    out.push_str("<div style=\"overflow-x:auto\"><table style=\"width:100%;border-collapse:collapse;font-size:13px\"><thead><tr>")
+    out.push_str("<div class=\"iui-tbl-wrap\"><table class=\"iui-tbl\"><thead><tr>")
     for i in 0..cols.len() {
-        let align_s = if cols[i].align == "right" { "text-align:right" } else if cols[i].align == "center" { "text-align:center" } else { "text-align:left" }
-        out.push_str("<th style=\"padding:8px;${align_s};font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--iui-dim);white-space:nowrap\">")
-        out.push_str("<button type=\"button\" data-table-sort=\"${i}\" style=\"background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0\">${html_escape(cols[i].label)}</button></th>")
+        out.push_str("<th><button type=\"button\" class=\"iui-tbl-sort\" data-table-sort=\"${i}\">${html_escape(cols[i].label)}</button></th>")
     }
     out.push_str("</tr></thead><tbody>")
 
@@ -148,7 +182,7 @@ pub fn render_data_table(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.by
             let .Some(row) = nxt else { break }
             out.push_str("<tr data-table-row>")
             for ci in 0..cols.len() {
-                render_table_cell(cols[ci], row, mut out)
+                render_table_cell(cols[ci], col_maxes[ci], row, mut out)
             }
             out.push_str("</tr>")
             ri += 1
@@ -202,8 +236,8 @@ pub fn render_waterfall(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byt
 
     out.push_str("<article id=\"${wid}\" class=\"iui-surface iui-stack-sm\" data-iui-waterfall>")
     out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3><span class=\"iui-xs\">${fmt_clean(total_ms)} ${unit} total</span></div>")
-    out.push_str("<div class=\"iui-between iui-xs\" style=\"padding:0 2px;border-bottom:1px solid var(--iui-line);padding-bottom:4px\"><span>0</span><span>${fmt_clean(total_ms * 0.25)}</span><span>${fmt_clean(total_ms * 0.5)}</span><span>${fmt_clean(total_ms * 0.75)}</span><span>${fmt_clean(total_ms)} ${unit}</span></div>")
-    out.push_str("<div class=\"iui-stack-sm\" style=\"gap:6px\">")
+    out.push_str("<div class=\"iui-wf-axis\"><span>0</span><span>${fmt_clean(total_ms * 0.25)}</span><span>${fmt_clean(total_ms * 0.5)}</span><span>${fmt_clean(total_ms * 0.75)}</span><span>${fmt_clean(total_ms)} ${unit}</span></div>")
+    out.push_str("<div class=\"iui-wf\">")
     for i in 0..spans.len() {
         let sp = spans[i]
         let left_pct = std.f64.min(99.0, (sp.start / total_ms) * 100.0)
@@ -211,14 +245,13 @@ pub fn render_waterfall(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byt
         let indent = std.num.min(sp.depth, 6) * 10
         let detail_attr = html_escape(sp.detail)
         let info_line = "${fmt_clean(sp.duration)} ${unit} @ +${fmt_clean(sp.start)} ${unit}"
-        out.push_str("<button type=\"button\" data-wf-span data-wf-name=\"${html_escape(sp.name)}\" data-wf-info=\"${info_line}\" data-wf-detail=\"${detail_attr}\" style=\"width:100%;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:2px 0;display:grid;gap:3px\">")
-        out.push_str("<div class=\"iui-between\" style=\"padding-left:${indent}px;font-size:12px\"><span style=\"font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">${html_escape(sp.name)}</span><span class=\"iui-xs\">${fmt_clean(sp.duration)} ${unit}</span></div>")
-        out.push_str("<div style=\"position:relative;height:14px;border-radius:6px;background:var(--iui-track);overflow:hidden\">")
-        out.push_str("<div style=\"position:absolute;top:0;bottom:0;left:${fmt_f2(left_pct)}%;width:${fmt_f2(width_pct)}%;background:${sp.color};border-radius:6px\"></div>")
-        out.push_str("</div></button>")
+        out.push_str("<div class=\"iui-wf-row\">")
+        out.push_str("<div class=\"iui-wf-label\" style=\"padding-left:${indent}px\" title=\"${html_escape(sp.name)}\">${html_escape(sp.name)}</div>")
+        out.push_str("<div class=\"iui-wf-track\"><button type=\"button\" class=\"iui-wf-bar\" data-wf-span data-wf-name=\"${html_escape(sp.name)}\" data-wf-info=\"${info_line}\" data-wf-detail=\"${detail_attr}\" aria-label=\"${html_escape(sp.name)} ${info_line}\" style=\"left:${fmt_f2(left_pct)}%;width:${fmt_f2(width_pct)}%;background:${sp.color}\"></button></div>")
+        out.push_str("</div>")
     }
     out.push_str("</div>")
-    out.push_str("<div class=\"iui-note\" data-wf-drawer hidden></div></article>")
+    out.push_str("<div class=\"iui-wf-detail\" data-wf-drawer hidden></div></article>")
 }
 
 priv fn parse_seq_steps(c: std.json.Cursor) -> Vec<SeqStep> {
@@ -260,11 +293,11 @@ priv fn render_seq_arrow(
     idx: u64,
     mut out: std.bytes.Bytes,
 ) {
-    let opacity = if idx == 0 { "1" } else { "0.42" }
+    let active_attr = if idx == 0 { " data-active=\"true\"" } else { "" }
     let dash = if step.dashed { " stroke-dasharray=\"5 4\"" } else { "" }
     let detail_a = html_escape(step.detail)
     let lat_s = if step.latency.is_empty() { "" } else { " (${html_escape(step.latency)})" }
-    out.push_str("<g data-seq-step=\"${idx}\" data-seq-label=\"${html_escape(step.label)}${lat_s}\" data-seq-detail=\"${detail_a}\" style=\"opacity:${opacity};transition:opacity .18s\">")
+    out.push_str("<g class=\"iui-seq-step\" data-seq-step=\"${idx}\" data-seq-label=\"${html_escape(step.label)}${lat_s}\" data-seq-detail=\"${detail_a}\"${active_attr}>")
     if std.f64.abs(x2 - x1) < 1.0 {
         out.push_str("<path d=\"M${fmt_f1(x1)} ${fmt_f1(y)}h26v16h-26\" fill=\"none\" stroke=\"${step.color}\" stroke-width=\"2\"${dash}/>")
         out.push_str("<text x=\"${fmt_f1(x1 + 32.0)}\" y=\"${fmt_f1(y + 11.0)}\" style=\"font-size:10px\">${html_escape(step.label)}${lat_s}</text>")
@@ -294,7 +327,7 @@ pub fn render_sequence(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
 
     out.push_str("<article id=\"${sid}\" class=\"iui-surface iui-stack-sm\" data-iui-sequence data-seq-total=\"${steps.len()}\">")
     out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3><span class=\"iui-xs\" data-seq-counter>1 / ${steps.len()}</span></div>")
-    out.push_str("<svg class=\"iui-svg\" viewBox=\"0 0 360 ${fmt_fixed(svg_h, 0)}\" role=\"img\" aria-label=\"${title}\">")
+    out.push_str("<div class=\"iui-seq-stage\"><svg class=\"iui-svg\" viewBox=\"0 0 360 ${fmt_fixed(svg_h, 0)}\" role=\"img\" aria-label=\"${title}\">")
     for i in 0..na {
         let cx = col_w * (i.to_f64() + 0.5)
         let bx = cx - std.f64.min(44.0, col_w * 0.44)
@@ -311,16 +344,17 @@ pub fn render_sequence(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
         let y = 58.0 + s.to_f64() * 38.0
         render_seq_arrow(x1, x2, y, steps[s], s, mut out)
     }
-    out.push_str("</svg>")
-    out.push_str("<div class=\"iui-note\" data-seq-note><b>${html_escape(steps[0].label)}</b>")
+    out.push_str("</svg></div>")
+    out.push_str("<div class=\"iui-seq-note\" data-seq-note><b>${html_escape(steps[0].label)}</b>")
     if !steps[0].detail.is_empty() {
         out.push_str(" — ${html_escape(steps[0].detail)}")
     }
     out.push_str("</div>")
     if steps.len() > 1 {
+        let slider_id = "iui-seq-slider-${sid}"
         out.push_str("<div class=\"iui-row-wrap iui-js-only\" style=\"gap:8px\">")
         out.push_str("<button type=\"button\" class=\"iui-btn\" data-seq-prev disabled>Prev</button>")
-        out.push_str("<input class=\"iui-range\" type=\"range\" min=\"0\" max=\"${last_idx}\" value=\"0\" data-seq-slider aria-label=\"Sequence step\" style=\"flex:1;margin:0\">")
+        out.push_str("<input id=\"${slider_id}\" name=\"${slider_id}\" class=\"iui-range\" type=\"range\" min=\"0\" max=\"${last_idx}\" value=\"0\" data-seq-slider aria-label=\"Sequence step\" style=\"flex:1;margin:0\">")
         out.push_str("<button type=\"button\" class=\"iui-btn\" data-seq-next>Next</button></div>")
     }
     out.push_str("</article>")
@@ -403,10 +437,10 @@ priv fn render_dist_histogram_values(
     }
     let unit_s = if unit.is_empty() { "" } else { " ${html_escape(unit)}" }
 
-    out.push_str("<div class=\"iui-trio\">")
-    out.push_str("<div><div class=\"iui-xs\">p50</div><b style=\"font-size:17px\">${fmt_clean(p50)}${unit_s}</b></div>")
-    out.push_str("<div><div class=\"iui-xs\">p95</div><b style=\"font-size:17px\">${fmt_clean(p95)}${unit_s}</b></div>")
-    out.push_str("<div><div class=\"iui-xs\">p99</div><b style=\"font-size:17px\">${fmt_clean(p99)}${unit_s}</b></div>")
+    out.push_str("<div class=\"iui-dist-stats\">")
+    out.push_str("<div class=\"iui-dist-stat\"><div class=\"iui-xs\">p50</div><b style=\"font-size:17px\">${fmt_clean(p50)}${unit_s}</b></div>")
+    out.push_str("<div class=\"iui-dist-stat\"><div class=\"iui-xs\">p95</div><b style=\"font-size:17px\">${fmt_clean(p95)}${unit_s}</b></div>")
+    out.push_str("<div class=\"iui-dist-stat\"><div class=\"iui-xs\">p99</div><b style=\"font-size:17px\">${fmt_clean(p99)}${unit_s}</b></div>")
     out.push_str("</div>")
 
     let bw = 296.0 / n_bins.to_f64()
@@ -484,13 +518,14 @@ pub fn render_code_diff(c: std.json.Cursor, mut out: std.bytes.Bytes) {
     let file = cur_str(c, "file", "")
     let .Some(lc) = cur_opt_field(c, "lines") else { return }
     out.push_str("<article class=\"iui-surface iui-stack-sm\" style=\"padding:12px\">")
+    out.push_str("<div class=\"iui-diff\">")
     if !title.is_empty() || !file.is_empty() {
-        out.push_str("<div class=\"iui-between\">")
-        if !title.is_empty() { out.push_str("<h3 class=\"iui-h3\">${html_escape(title)}</h3>") }
+        out.push_str("<div class=\"iui-diff-head iui-between\">")
+        if !title.is_empty() { out.push_str("<span>${html_escape(title)}</span>") }
         if !file.is_empty() { out.push_str("<code class=\"iui-xs\">${html_escape(file)}</code>") }
         out.push_str("</div>")
     }
-    out.push_str("<div style=\"overflow-x:auto;border:1px solid var(--iui-line);border-radius:10px;background:var(--iui-paper);font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace\">")
+    out.push_str("<div class=\"iui-diff-body\">")
     let la = lc
     let i: u64 = 0
     loop () {
@@ -501,16 +536,16 @@ pub fn render_code_diff(c: std.json.Cursor, mut out: std.bytes.Bytes) {
         let text = cur_str(el, "text", "")
         let old_ln = cur_str(el, "old_ln", "")
         let new_ln = cur_str(el, "new_ln", "")
-        let bg = if kind == "add" { "color-mix(in srgb,var(--iui-green) 14%,transparent)" } else if kind == "del" { "color-mix(in srgb,var(--iui-red) 14%,transparent)" } else { "transparent" }
+        let row_cls = if kind == "add" { "iui-diff-line iui-diff-add" } else if kind == "del" { "iui-diff-line iui-diff-del" } else { "iui-diff-line" }
+        let row_bg = if kind == "add" { ";background:color-mix(in srgb,var(--iui-green) 14%,transparent)" } else if kind == "del" { ";background:color-mix(in srgb,var(--iui-red) 14%,transparent)" } else { "" }
         let sig = if kind == "add" { "+" } else if kind == "del" { "-" } else { " " }
-        let sig_c = if kind == "add" { "var(--iui-green)" } else if kind == "del" { "var(--iui-red)" } else { "var(--iui-dim)" }
-        out.push_str("<div style=\"display:grid;grid-template-columns:28px 28px 16px 1fr;gap:4px;padding:1px 8px;background:${bg};white-space:pre\">")
-        out.push_str("<span style=\"color:var(--iui-dim);text-align:right;user-select:none\">${html_escape(old_ln)}</span>")
-        out.push_str("<span style=\"color:var(--iui-dim);text-align:right;user-select:none\">${html_escape(new_ln)}</span>")
-        out.push_str("<span style=\"color:${sig_c};font-weight:700;text-align:center;user-select:none\">${sig}</span>")
+        out.push_str("<div class=\"${row_cls}\" style=\"grid-template-columns:28px 28px 16px 1fr${row_bg}\">")
+        out.push_str("<span class=\"iui-diff-ln\">${html_escape(old_ln)}</span>")
+        out.push_str("<span class=\"iui-diff-ln\">${html_escape(new_ln)}</span>")
+        out.push_str("<span class=\"iui-diff-sig\">${sig}</span>")
         out.push_str("<span>${html_escape(text)}</span></div>")
         i += 1
         continue()
     }
-    out.push_str("</div></article>")
+    out.push_str("</div></div></article>")
 }
