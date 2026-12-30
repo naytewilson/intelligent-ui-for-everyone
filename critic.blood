@@ -38,6 +38,12 @@ priv fn critic_block_height(kind: str) -> u64 {
     if kind == "slider_calc" || kind == "calc_formula" { return 280 }
     if kind == "data_table" || kind == "waterfall" || kind == "flamegraph" || kind == "sequence" { return 260 }
     if kind == "distribution" || kind == "code_diff" { return 220 }
+    if kind == "prose" { return 140 }
+    if kind == "math_eq" { return 120 }
+    if kind == "diagram_2d" { return 340 }
+    if kind == "scenario_table" { return 300 }
+    if kind == "code_walkthrough" { return 280 }
+    if kind == "geo_map" { return 280 }
     160
 }
 
@@ -81,7 +87,8 @@ priv fn critic_inspect_bars(blk: std.json.Cursor, mut st: CriticState) {
 }
 
 priv fn critic_inspect_block(blk: std.json.Cursor, mut st: CriticState) {
-    let kind = cur_str(blk, "type", "")
+    let raw_kind = cur_str(blk, "type", "")
+    let (kind, preset_hint) = normalize_block_kind(raw_kind)
     st.est_height_px += critic_block_height(kind)
     if kind == "kpi_grid" {
         critic_inspect_kpi(blk, mut st)
@@ -95,7 +102,8 @@ priv fn critic_inspect_block(blk: std.json.Cursor, mut st: CriticState) {
             }
         }
     } else if kind == "slider_calc" {
-        if cur_str(blk, "preset", "") == "transfer" {
+        let preset = cur_str(blk, "preset", preset_hint)
+        if preset == "transfer" {
             let eff = cur_f64(blk, "efficiency", 90.0)
             if eff <= 0.0 {
                 st.warnings.push("critic: transfer efficiency <= 0 (${fmt_clean(eff)}%); division-by-zero risk")

@@ -144,7 +144,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.4.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.5.0\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -230,7 +230,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.4.0\"") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"")
+    assert cat.contains("\"version\":\"0.5.0\"") && cat.contains("\"canonical_count\":40") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"")
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
@@ -331,4 +331,118 @@ test "v0.4.0 css tree-shaking, mobile table, waterfall, interactive topo, mcp fi
         assert report.contains("\"fnv1a64\":\"")
         assert report.contains("\"median_ms\":")
     }
+}
+
+test "v0.5.0 aliases, narrative prose, math_eq, formula trig, and thin-lens diagram_2d" {
+    let alias_checks = [
+        ("calc_formula", "slider_calc", "formula"),
+        ("formula", "slider_calc", "formula"),
+        ("compound_calc", "slider_calc", "compound"),
+        ("table", "data_table", ""),
+        ("bar_chart", "bar_compare", ""),
+        ("bars", "bar_compare", ""),
+        ("line", "line_chart", ""),
+        ("area_chart", "line_chart", ""),
+        ("pie", "donut", ""),
+        ("gauges", "radial_gauges", ""),
+        ("treemap", "storage_treemap", ""),
+        ("diff", "code_diff", ""),
+        ("trace", "waterfall", ""),
+        ("kpi", "kpi_grid", ""),
+        ("metrics", "kpi_grid", ""),
+        ("arch", "topology", ""),
+        ("compare", "product_compare", ""),
+        ("markdown", "prose", ""),
+        ("callout", "prose", "callout"),
+        ("equation", "math_eq", ""),
+        ("latex", "math_eq", ""),
+        ("optics", "diagram_2d", ""),
+        ("physics", "diagram_2d", ""),
+        ("geometry", "diagram_2d", ""),
+        ("what_if", "scenario_table", ""),
+        ("planner", "scenario_table", ""),
+        ("code_stepper", "code_walkthrough", ""),
+        ("walkthrough", "code_walkthrough", ""),
+        ("map", "geo_map", ""),
+        ("spatial", "geo_map", ""),
+        ("choropleth", "geo_map", "")
+    ]
+    for i in 0..alias_checks.len() {
+        let (raw, want_kind, want_hint) = alias_checks[i]
+        let (got_kind, got_hint) = normalize_block_kind(raw)
+        assert got_kind == want_kind
+        assert got_hint == want_hint
+    }
+
+    let nm_spec = "{\"title\":\"Optics\",\"blocks\":[{\"type\":\"callout\",\"body\":\"Adjust [[d_o|Object distance]] and [[f|Focal length]]\"},{\"type\":\"equation\",\"tex\":\"\\\\frac{1}{f} = \\\\sqrt{x} + \\\\Delta\",\"live_expr\":\"(d_o * f) / (d_o - f)\",\"unit\":\"cm\"}]}"
+    let nm = compile_json(nm_spec, "")
+    assert nm.ok
+    assert nm.block_count == 2
+    assert nm.warnings.len() == 0
+    assert nm.html.contains("iui-callout")
+    assert nm.html.contains("iui-var-pill")
+    assert nm.html.contains("data-var-target=\"d_o\"")
+    assert nm.html.contains("iui-eq-frac")
+    assert nm.html.contains("iui-eq-sqrt")
+    assert nm.html.contains("&Delta;")
+    assert nm.html.contains("data-math-live=")
+    assert nm.html.contains("window.iuiEvalExpr")
+    assert !nm.html.contains("eval(")
+    assert !nm.html.contains("new Function")
+
+    let fvars = Vec.new<FormulaVar>()
+    fvars.push(FormulaVar { name: "d_o", val: 20.0 })
+    fvars.push(FormulaVar { name: "f", val: 10.0 })
+    let di = eval_formula_public("(d_o * f) / (d_o - f)", fvars)
+    assert di is .Some(v) && std.f64.abs(v - 20.0) < 0.001
+    let tr = eval_formula_public("sin(pi / 2) + cos(0) + ln(e) + pow(2, 3)", fvars)
+    assert tr is .Some(v) && std.f64.abs(v - 11.0) < 0.001
+
+    let lens_spec = "{\"title\":\"Lens\",\"blocks\":[{\"type\":\"optics\",\"x_range\":[-30,30],\"y_range\":[-10,10],\"sliders\":[{\"id\":\"d_o\",\"label\":\"d_o\",\"min\":12,\"max\":28,\"step\":1,\"value\":20},{\"id\":\"f\",\"label\":\"f\",\"min\":5,\"max\":11,\"step\":0.5,\"value\":10}],\"vars\":[{\"id\":\"d_i\",\"expr\":\"(d_o * f) / (d_o - f)\"}],\"outputs\":[{\"label\":\"d_i\",\"expr\":\"d_i\",\"unit\":\"cm\"}],\"elements\":[{\"type\":\"lens\",\"kind\":\"convex_lens\",\"cx\":0,\"cy\":0,\"height\":16},{\"type\":\"point\",\"x\":\"d_i\",\"y\":0,\"label\":\"I\"},{\"type\":\"hotspot\",\"x\":0,\"y\":6,\"label\":\"Plane\",\"detail\":\"Thin lens\"}]}]}"
+    let rl = compile_json(lens_spec, "")
+    assert rl.ok
+    assert rl.warnings.len() == 0
+    assert rl.html.contains("20 cm")
+    assert rl.html.contains("data-d2d-drawer")
+    assert rl.html.contains("window.iuiEvalExpr")
+    assert !rl.html.contains("new Function")
+}
+
+test "v0.5.0 scenario_table, code_walkthrough, geo_map, export, and css size budget" {
+    let adv_spec = "{\"title\":\"Adv\",\"blocks\":[{\"type\":\"what_if\",\"title\":\"Plan\",\"cols\":[{\"key\":\"qty\",\"label\":\"Qty\",\"editable\":true,\"type\":\"number\"},{\"key\":\"rate\",\"label\":\"Rate\",\"editable\":true,\"type\":\"number\"}],\"row_expr\":\"qty * rate\",\"rows\":[{\"label\":\"Neo\",\"enabled\":true,\"qty\":10,\"rate\":2}],\"totals\":[{\"label\":\"Total\",\"expr\":\"SUM\",\"prefix\":\"$\"}]},{\"type\":\"code_stepper\",\"title\":\"Step\",\"lines\":[\"let x = 1\",\"let y = x + 2\"],\"steps\":[{\"title\":\"Init\",\"line_start\":1,\"line_end\":1,\"note\":\"set x\",\"vars\":[{\"name\":\"x\",\"value\":\"1\",\"changed\":true}],\"cells\":[{\"label\":\"slot0\",\"value\":\"1\",\"active\":true}]}]},{\"type\":\"map\",\"title\":\"Map\",\"scope\":\"world\",\"pins\":[{\"id\":\"me\",\"label\":\"Maine\",\"lat\":44.3,\"lon\":-69.8}],\"routes\":[{\"from\":[44.3,-69.8],\"to\":[51.5,-0.1],\"label\":\"TLS\"}]}]}"
+    let ra = compile_json(adv_spec, "")
+    assert ra.ok
+    assert ra.block_count == 3
+    assert ra.warnings.len() == 0
+    assert ra.html.contains("data-iui-scenario")
+    assert ra.html.contains("data-sc-col=")
+    assert ra.html.contains("data-iui-walkthrough")
+    assert ra.html.contains("iui-wt-cell")
+    assert ra.html.contains("data-iui-geomap")
+    assert ra.html.contains("iui-geo-route")
+    assert !ra.html.contains("eval(")
+    assert !ra.html.contains("new Function")
+
+    let csv = export_tabular(adv_spec, .Comma)
+    assert csv is .Some(c) && c.contains("label,enabled,Qty,Rate") && c.contains("Neo,true,10,2")
+    let md = export_markdown(adv_spec)
+    assert md.contains("```csv") && md.contains("**Init**") && md.contains("| Maine |")
+
+    let kpi_spec = "{\"title\":\"KPI\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\":\"1\"}]}]}"
+    let rk = compile_json(kpi_spec, "")
+    assert rk.ok
+    assert rk.html.len() < 8000
+    assert !rk.html.contains(".iui-prose")
+    assert !rk.html.contains(".iui-d2d-")
+    assert !rk.html.contains(".iui-sc-")
+    assert !rk.html.contains(".iui-wt-")
+    assert !rk.html.contains(".iui-geo-")
+
+    let full_js = emit_hydrate_fn(FEAT_ALL)
+    assert full_js.contains("window.iuiEvalExpr")
+    assert full_js.contains("window.iuiCollectState")
+    assert full_js.contains("window.iuiApplyState")
+    assert full_js.contains("window.iuiTweenText")
+    assert !full_js.contains("eval(")
+    assert !full_js.contains("new Function")
 }

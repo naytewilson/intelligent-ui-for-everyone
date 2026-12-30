@@ -32,12 +32,18 @@ Choose the smallest set of primitives that makes the user's answer obvious in 2 
 | Comparing 2 products/options | `product_compare` (never clips on mobile) |
 | Moodboards / visual direction | `editorial` (1+2 mosaic, split cards, swipe gallery; avoid remote `https://` images inside inline MCP App) |
 | Searchable inventory | `directory` + `alerts` |
+| Narrative prose & callouts | `prose` (inline `[[var_id|Label]]` interactive tokens) |
+| Equations & live math | `math_eq` (`\frac`, `\sqrt`, `\sum`, Greek, `live_expr`) |
+| 2D geometry, optics & vectors | `diagram_2d` (sliders, derived vars, rays, lenses, angles, pins) |
+| Interactive budget / what-if planner | `scenario_table` (editable cells, toggle rows, `SUM`/`COUNT`) |
+| Code execution walkthrough | `code_walkthrough` (highlighted lines, memory cells, var badges) |
+| Spatial / network geo maps | `geo_map` (`world`, `us_regions`, `custom`, Bezier route arcs) |
 | Tables, traces, RPCs, latency, diffs | `data_table`, `waterfall`/`flamegraph`, `sequence`, `distribution`, `code_diff` |
 
 ## Execution Workflow
 
 1. **Extract exact context:** Never invent numbers. Mark illustrative data explicitly in `subtitle` or `footnote`. If comparing across measurement methodologies (e.g., macOS `vmmap` vs. Linux `PSS + Swap`), state it in `footnote`.
-2. **Call `iui_catalog`** if you need a quick refresher on all 34 primitives (35 aliases including `flamegraph`), style presets (`default|minimal|editorial|blueprint|high_contrast`), and fields.
+2. **Call `iui_catalog`** if you need a quick refresher on all 40 canonical primitives (51+ shorthand aliases), style presets (`default|minimal|editorial|blueprint|high_contrast`), and fields.
 3. **Validate complex specs with `iui_validate({ spec, strict: true })`** (or `iui validate --strict`) to catch math drift, donut >6 slices, long KPI labels, inline height >450px, and transfer efficiency `<= 0`.
 4. **Choose the inline, Side Panel, or export path:**
    - **Native Inline MCP App (default in Antigravity / MCP Apps hosts):** Call `iui_render({ spec: { title, subtitle, style?, sections: [...] }, inline: true })`. `include_html` defaults to `false` when `inline: true` to save context tokens. The viewer supports two-way steering (`Attach context`, `Ask agent`, SVG/HTML downloads, `Copy MD`) and enforces CSP that blocks remote `https://` images inline — use inline SVG or `data:` URIs inline.

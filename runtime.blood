@@ -455,7 +455,7 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     b.push_str("var _iuiAnchor=null;document.addEventListener('pointerdown',function(e){var t=e.target;if(t&&t.closest)t=t.closest('button,a,input,tr,[data-wf-span],[data-topo-node],[data-pin],svg')||t;_iuiAnchor=t;},true);\n")
     b.push_str("function iuiSelect(kind,label,summary,el){var a=el||_iuiAnchor||document.activeElement,rect=null;if(a&&a.getBoundingClientRect){var r=a.getBoundingClientRect();rect={top:r.top,left:r.left,right:r.right,bottom:r.bottom,width:r.width,height:r.height};}window.dispatchEvent(new CustomEvent('iui:select',{detail:{kind:String(kind),label:String(label),summary:String(summary),rect:rect}}));}\n")
     push_tween_js(mut b)
-    if (features & (FEAT_FORMULA | 8388608 | 16777216 | 33554432)) != 0 {
+    if (features & (FEAT_FORMULA | FEAT_NARRATIVE | FEAT_DIAGRAM2D | FEAT_SCENARIO_TABLE)) != 0 {
         push_eval_expr_js(mut b)
     }
     if features != 0 || (features & FEAT_STATE_SYNC) != 0 {
@@ -503,6 +503,15 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     }
     if (features & FEAT_CHART_LEGEND) != 0 {
         push_chart_legend_js(mut b)
+    }
+    if (features & FEAT_NARRATIVE) != 0 {
+        push_narrative_js(mut b)
+    }
+    if (features & FEAT_DIAGRAM2D) != 0 {
+        push_diagram2d_js(mut b)
+    }
+    if (features & (FEAT_SCENARIO_TABLE | FEAT_CODE_WALKTHROUGH | FEAT_GEO_MAP)) != 0 {
+        push_advanced_js(mut b, features)
     }
     b.push_str("}\nwindow.iuiHydrate=iuiHydrate;\n")
     bytes_to_str(b)

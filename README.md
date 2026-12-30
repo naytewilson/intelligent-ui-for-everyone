@@ -1,4 +1,4 @@
-# Intelligent UI for Everyone (`iui` v0.4.0)
+# Intelligent UI for Everyone (`iui` v0.5.0)
 
 **ChatGPT-6-grade interactive visual explanations for every AI assistant—compiled in sub-millisecond pure Blood (`0.0.28`) into zero-dependency, offline, mobile-first HTML.**
 
@@ -7,7 +7,7 @@ When LLMs write raw HTML/CSS from scratch, mobile viewports truncate labels, col
 ## Why `iui`?
 
 - **One tiny native binary (~1.0 MiB Linux x86_64, zero runtime deps, zero FFI):** Runs via CLI (`iui render`), native stdio MCP server (`iui mcp`), or zero-dep `npx` Wasm runner (`npm/bin/iui-wasm.mjs`).
-- **34 composable visual primitives (35 type aliases including `flamegraph`):** Executive KPI grids with area sparklines, interactive comparison explorers (tabs + Absolute / Normalized / Recovered delta), pointer-scrubbable line charts (with legend toggle, annotations & log scale), round-cap radial gauges, SVG donuts (auto-rolling >6 slices into `Other`), crosshair scatter plots, heatmaps, **algorithmic area-proportional squarified treemaps**, clickable dot-grid topology v2 graphs (inline detail drawer + edge labels), live slider calculators (compound finance, projectile physics, transfer speed, HSL color studio, and **safe recursive-descent `formula` evaluator** with curve SVG), **sortable/searchable `data_table`**, **trace `waterfall`/`flamegraph`**, **step-by-step RPC `sequence`**, **statistical `distribution` (`p50`/`p95`/`p99` + box/whisker)**, **strictly escaped `code_diff`**, checklists, Kanban boards, Gantt charts, stepped visual explainers, mobile-safe product comparisons, weighted decision matrices, search directories, calendars, quizzes, editorial mosaics, and themed HUD/skill trees.
+- **40 composable visual primitives (51+ shorthand LLM aliases including `flamegraph`):** Executive KPI grids with area sparklines, interactive comparison explorers (tabs + Absolute / Normalized / Recovered delta), pointer-scrubbable line charts (with legend toggle, annotations & log scale), round-cap radial gauges, SVG donuts (auto-rolling >6 slices into `Other`), crosshair scatter plots, heatmaps, **algorithmic area-proportional squarified treemaps**, clickable dot-grid topology v2 graphs (inline detail drawer + edge labels), live slider calculators (compound finance, projectile physics, transfer speed, HSL color studio, and **safe recursive-descent `formula` evaluator** with curve SVG), **sortable/searchable `data_table`**, **trace `waterfall`/`flamegraph`**, **step-by-step RPC `sequence`**, **statistical `distribution` (`p50`/`p95`/`p99` + box/whisker)**, **strictly escaped `code_diff`**, **narrative `prose`/callouts with interactive `[[var_id|Label]]` tokens**, **zero-CDN TeX-lite `math_eq`**, **analytical `diagram_2d` optics/vector/geometry diagrams**, **editable `scenario_table` what-if planners**, **step-by-step `code_walkthrough`**, **offline `geo_map`**, checklists, Kanban boards, Gantt charts, stepped visual explainers, mobile-safe product comparisons, weighted decision matrices, search directories, calendars, quizzes, editorial mosaics, and themed HUD/skill trees.
 - **4-tier depth hierarchy + 5 scoped style presets:** `default`, `minimal`, `editorial`, `blueprint`, and `high_contrast` scoped strictly to `.iui-root[data-style="..."]` (zero `:root` overrides), plus `@media print` stylesheet.
 - **Static-SSR first + tree-shaken local JS:** Every visual renders cleanly even with JavaScript disabled; interactive widgets inject only the minimal local JS handlers they actually use (zero extra LLM round-trips).
 - **Visual critic, multi-format export & hard security guarantees:**
@@ -60,8 +60,9 @@ Tools exposed (`MCP 2025-11-25` & `2026-07-28`):
 - `iui_dashboard` — opens the **Antigravity Side Panel (`aux_pane`)** entrypoint `Intelligent UI Dashboard` (empty `{}` renders a live capability overview, or pass a custom `spec`).
 - `iui_validate` — validates a spec; pass `strict: true` to run the visual critic (`critic_warnings`).
 - `iui_export` — exports `svg`, `tsv`, `csv`, or `md` (optional `output_path` written atomically with `0644`).
-- `iui_catalog` — returns the compact 34-primitive catalog (35 aliases including `flamegraph`).
-- Resource `ui://intelligent-ui/viewer.html` — embeds the bundled `@modelcontextprotocol/ext-apps` SDK directly inside pure Blood for live theme sync, **two-way steering** (`iui:select` → `Attach context`, `Ask agent`, SVG/HTML downloads, `Copy MD`), and one-click **"Open in Side Panel"**. Note: inline MCP App CSP blocks remote `https://` images; use inline SVG or `data:` URIs inline, or open standalone HTML in the Side Panel.
+- `iui_catalog` — returns the compact 40-primitive catalog (51+ shorthand aliases).
+- `iui_state_save` / `iui_state_load` / `iui_state_read` — atomic `0600` persistent widget state (app-only save/load, model-visible read-only `iui_state_read`).
+- Resource `ui://intelligent-ui/viewer.html` — embeds the bundled `@modelcontextprotocol/ext-apps` SDK directly inside pure Blood for live theme sync, streaming `ontoolinputpartial` previews, **two-way steering** (anchored glass popover with `Ask`, `Deep dive ↗`, `+ Compare (N)`, `Pin`), persistent widget state, and one-click **"Open in Side Panel"**. Note: inline MCP App CSP blocks remote `https://` images; use inline SVG or `data:` URIs inline, or open standalone HTML in the Side Panel.
 
 ### Install the Cross-Agent Skill
 
@@ -84,7 +85,7 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Roadmap
 
-- **v0.4.0 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`) + CSS tree-shaking + clickable composite topology drawer + `iui bench` deterministic FNV-1a harness + mobile `data_table` cards + `.iui.json` file viewer + 34 primitives + formula evaluator + visual critic + multi-format export + 5 scoped style presets + two-way MCP App steering + shareable `#spec=` Wasm playground + zero-dep `npx` runner.
+- **v0.5.0 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_save`, `iui_state_load`, `iui_state_read`) + 40 canonical primitives (51+ LLM aliases) including `prose`, `math_eq`, `diagram_2d`, `scenario_table`, `code_walkthrough`, `geo_map` + streaming MCP App viewer with anchored popover steering + persistent widget state (`--data-dir`) + micro-motion tweening + `hideFloatingComposer: true`.
 
 ## License
 

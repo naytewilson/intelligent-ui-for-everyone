@@ -117,11 +117,3 @@ pub fn geo_scope_regions(scope: str) -> Vec<GeoRegionShape> {
     }
     world_regions()
 }
-
-pub fn emit_geo_scope_paths(scope: str, mut out: std.bytes.Bytes) {
-    let shapes = geo_scope_regions(scope)
-    for i in 0..shapes.len() {
-        let s = shapes[i]
-        out.push_str("<path class=\"iui-geo-land\" data-region-id=\"${html_escape(s.id)}\" d=\"${s.d}\"/>")
-    }
-}

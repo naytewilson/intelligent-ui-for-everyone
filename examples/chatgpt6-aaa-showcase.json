@@ -1,0 +1,252 @@
+{
+  "title": "Intelligent UI v0.5.0 — Interactive Physics, Planning & Code",
+  "eyebrow": "iui v0.5.0 · Pure Blood 0.0.28 · 40 Primitives",
+  "subtitle": "All six Tier 1 & Tier 2 primitives in one offline HTML page: interactive prose tokens, TeX-lite live equations, analytical thin-lens ray tracing, editable scenario planner, Blood Arena walkthrough, and Neo↔Dell↔Cloud geo routes. Note: planner figures and route latencies are illustrative educational values.",
+  "theme": "auto",
+  "footnote": "Compiled with pure Blood 0.0.28 (zero runtime deps, zero remote CDNs, zero eval/new Function). Optical thin-lens equations are exact paraxial geometry; ANVIL compute planner and route latency labels are illustrative.",
+  "sections": [
+    {
+      "title": "1. Thin-Lens Optics — Narrative, Live Math & Ray Tracer",
+      "subtitle": "Click a variable pill in the prose below or drag the sliders to recompute image distance, magnification, and rays in real time.",
+      "blocks": [
+        {
+          "type": "prose",
+          "title": "How a convex lens forms a real image",
+          "body": "Place a lit object at [[d_o|Object distance d_o]] in front of a converging lens with [[f|Focal length f]]. When object distance exceeds the focal length, rays converge on the opposite side to form an inverted real image; moving [[d_o|d_o]] closer to [[f|f]] pushes the image farther away and increases magnification."
+        },
+        {
+          "type": "math_eq",
+          "title": "Gaussian Thin-Lens Equation",
+          "tex": "\\frac{1}{f} = \\frac{1}{d_o} + \\frac{1}{d_i} \\implies d_i = \\frac{d_o \\cdot f}{d_o - f}",
+          "note": "Exact paraxial approximation. Real inverted image forms when d_o > f; virtual upright image forms when d_o < f.",
+          "live_label": "Solved image distance d_i",
+          "live_expr": "(d_o * f) / (d_o - f)",
+          "unit": "cm"
+        },
+        {
+          "type": "diagram_2d",
+          "title": "Interactive Convex-Lens Optical Bench",
+          "subtitle": "Analytical ray tracing with parallel, central, and focal rays driven by safe expression evaluation.",
+          "x_range": [-30, 35],
+          "y_range": [-12, 12],
+          "grid": true,
+          "axes": true,
+          "sliders": [
+            { "id": "d_o", "label": "Object distance (d_o)", "min": 12, "max": 28, "step": 1, "value": 20, "unit": "cm" },
+            { "id": "f", "label": "Focal length (f)", "min": 5, "max": 11, "step": 0.5, "value": 10, "unit": "cm" },
+            { "id": "h_o", "label": "Object height (h_o)", "min": 2, "max": 8, "step": 0.5, "value": 5, "unit": "cm" }
+          ],
+          "vars": [
+            { "id": "d_i", "expr": "(d_o * f) / (d_o - f)" },
+            { "id": "mag", "expr": "-d_i / d_o" },
+            { "id": "h_i", "expr": "mag * h_o" }
+          ],
+          "outputs": [
+            { "label": "Image d_i", "expr": "d_i", "unit": "cm", "positive": true },
+            { "label": "Magnification", "expr": "mag", "unit": "x" },
+            { "label": "Image h_i", "expr": "h_i", "unit": "cm" }
+          ],
+          "elements": [
+            { "type": "lens", "kind": "convex_lens", "cx": 0, "cy": 0, "height": 18, "label": "Convex lens" },
+            { "type": "point", "x": "-f", "y": 0, "r": 3.5, "color": "amber", "label": "-F" },
+            { "type": "point", "x": "f", "y": 0, "r": 3.5, "color": "amber", "label": "+F" },
+            { "type": "vector", "x1": "-d_o", "y1": 0, "x2": "-d_o", "y2": "h_o", "color": "blue", "label": "Object" },
+            { "type": "vector", "x1": "d_i", "y1": 0, "x2": "d_i", "y2": "h_i", "color": "green", "label": "Image" },
+            { "type": "ray", "points": [["-d_o", "h_o"], [0, "h_o"], ["d_i", "h_i"]], "color": "blue" },
+            { "type": "ray", "points": [["-d_o", "h_o"], [0, 0], ["d_i", "h_i"]], "color": "green" },
+            { "type": "ray", "points": [["-d_o", "h_o"], [0, "h_i"], ["d_i", "h_i"]], "color": "amber", "dash": true },
+            { "type": "hotspot", "x": 0, "y": 8.5, "label": "Principal plane", "sub": "x = 0 cm", "detail": "Thin-lens idealization refracts all paraxial rays at the single plane x = 0.", "tone": "info" },
+            { "type": "hotspot", "x": "d_i", "y": "h_i", "label": "Converging focus", "sub": "Real image tip", "detail": "All three principal rays intersect here when d_o > f, confirming an inverted real image.", "tone": "ok" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "2. Editable ANVIL Compute & Budget Planner (Illustrative)",
+      "subtitle": "Toggle rows, adjust quantities or hourly rates, and watch row totals, share bars, and aggregate summaries recompute live.",
+      "blocks": [
+        {
+          "type": "scenario_table",
+          "title": "Monthly Compute Allocation Planner",
+          "subtitle": "Illustrative capacity-planning model (not actual billing)",
+          "params": [
+            { "id": "util", "label": "Utilization factor", "value": 1.0, "min": 0.25, "max": 1.5, "step": 0.05, "unit": "x" }
+          ],
+          "cols": [
+            { "key": "qty", "label": "Hours", "editable": true, "type": "number", "min": 0, "max": 720, "step": 10 },
+            { "key": "rate", "label": "Rate ($/hr)", "editable": true, "type": "number", "prefix": "$", "min": 0, "max": 25, "step": 0.1 }
+          ],
+          "row_expr": "qty * rate * util",
+          "row_label": "Monthly Cost",
+          "row_prefix": "$",
+          "rows": [
+            { "label": "MacBook Neo (local A18 Pro)", "enabled": true, "tone": "green", "qty": 240, "rate": 0.05 },
+            { "label": "Dell anvil-node-02 (local Linux)", "enabled": true, "tone": "blue", "qty": 360, "rate": 0.12 },
+            { "label": "Cloud L4 burst runner", "enabled": true, "tone": "violet", "qty": 20, "rate": 0.80 },
+            { "label": "Cloud A100 evaluation pool", "enabled": false, "tone": "amber", "qty": 8, "rate": 3.50 }
+          ],
+          "totals": [
+            { "label": "Active rows", "expr": "COUNT", "positive": false },
+            { "label": "Projected monthly total", "expr": "SUM", "prefix": "$", "positive": true }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "3. Blood Arena Allocator Walkthrough",
+      "subtitle": "Step through bump-pointer allocation inside a fixed-capacity arena buffer.",
+      "blocks": [
+        {
+          "type": "code_walkthrough",
+          "title": "Zero-Overhead Bump Allocation in Blood",
+          "subtitle": "Interactive 4-step execution trace showing cursor offset, bounds check, and arena cells.",
+          "lang": "blood",
+          "lines": [
+            "struct Arena { buf: Vec<u8>, cursor: u64 }",
+            "fn alloc(mut a: Arena, size: u64) -> Option<u64> {",
+            "    if a.cursor + size > a.buf.len() {",
+            "        return .None",
+            "    }",
+            "    let ptr = a.cursor",
+            "    a.cursor += size",
+            "    .Some(ptr)",
+            "}"
+          ],
+          "steps": [
+            {
+              "title": "1. Enter alloc(size = 16)",
+              "line_start": 2,
+              "line_end": 2,
+              "note": "Caller requests 16 bytes from an arena that currently has 32 bytes already used out of 64.",
+              "vars": [
+                { "name": "a.cursor", "value": "32", "changed": false },
+                { "name": "size", "value": "16", "changed": true },
+                { "name": "cap", "value": "64", "changed": false }
+              ],
+              "cells": [
+                { "label": "0..16", "value": "Used", "active": false },
+                { "label": "16..32", "value": "Used", "active": false },
+                { "label": "32..48", "value": "Free", "active": false },
+                { "label": "48..64", "value": "Free", "active": false }
+              ]
+            },
+            {
+              "title": "2. Bounds check passes",
+              "line_start": 3,
+              "line_end": 5,
+              "note": "32 + 16 = 48 <= 64, so allocation fits inside the contiguous backing buffer without syscall overhead.",
+              "vars": [
+                { "name": "a.cursor", "value": "32", "changed": false },
+                { "name": "end", "value": "48", "changed": true },
+                { "name": "fits", "value": "true", "changed": true }
+              ],
+              "cells": [
+                { "label": "0..16", "value": "Used", "active": false },
+                { "label": "16..32", "value": "Used", "active": false },
+                { "label": "32..48", "value": "Check", "active": true },
+                { "label": "48..64", "value": "Free", "active": false }
+              ]
+            },
+            {
+              "title": "3. Save starting offset ptr",
+              "line_start": 6,
+              "line_end": 6,
+              "note": "Capture ptr = 32 before advancing the bump cursor.",
+              "vars": [
+                { "name": "a.cursor", "value": "32", "changed": false },
+                { "name": "ptr", "value": "32", "changed": true }
+              ],
+              "cells": [
+                { "label": "0..16", "value": "Used", "active": false },
+                { "label": "16..32", "value": "Used", "active": false },
+                { "label": "32..48", "value": "ptr=32", "active": true },
+                { "label": "48..64", "value": "Free", "active": false }
+              ]
+            },
+            {
+              "title": "4. Advance cursor & return .Some(32)",
+              "line_start": 7,
+              "line_end": 8,
+              "note": "Single integer increment reserves bytes 32..48. Bulk reset sets a.cursor = 0 in O(1).",
+              "vars": [
+                { "name": "a.cursor", "value": "48", "changed": true },
+                { "name": "return", "value": ".Some(32)", "changed": true }
+              ],
+              "cells": [
+                { "label": "0..16", "value": "Used", "active": false },
+                { "label": "16..32", "value": "Used", "active": false },
+                { "label": "32..48", "value": "Alloc", "active": true },
+                { "label": "48..64", "value": "Free", "active": false }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "4. Neo ↔ Dell ↔ Cloud Spatial Route Map (Illustrative)",
+      "subtitle": "Offline equirectangular SVG map with clickable node pins, Bezier route arcs, and layer toggles.",
+      "blocks": [
+        {
+          "type": "geo_map",
+          "title": "ANVIL Fleet Topology Map",
+          "subtitle": "Illustrative conceptual map — zero external map tiles or network calls.",
+          "scope": "us_regions",
+          "layers": [
+            { "id": "local", "label": "Local Fleet" },
+            { "id": "cloud", "label": "Cloud Burst" }
+          ],
+          "regions": [
+            { "id": "northeast", "label": "Northeast", "value": "Primary", "tone": "green", "detail": "Home base for Neo (macOS arm64) and Dell (Linux x86_64)." },
+            { "id": "west", "label": "US-West", "value": "Burst", "tone": "blue", "detail": "Illustrative cloud compute & CI region." }
+          ],
+          "routes": [
+            { "from": [44.3, -69.8], "to": [43.65, -70.25], "label": "LAN", "color": "green", "detail": "Direct Tailscale / LAN sync between Neo and Dell." },
+            { "from": [43.65, -70.25], "to": [37.77, -122.42], "label": "Git / CI", "color": "blue", "dash": true, "detail": "Non-force git push & cloud burst artifact sync." }
+          ],
+          "pins": [
+            {
+              "id": "neo",
+              "label": "Neo (Maine)",
+              "lat": 44.3,
+              "lon": -69.8,
+              "tone": "green",
+              "sub": "macOS arm64 · A18 Pro",
+              "detail": "Owns anvil_core, Apple9 Metal 4 validation, and native macOS iui binary.",
+              "metrics": [
+                { "label": "Role", "value": "Core owner" },
+                { "label": "Arch", "value": "arm64" }
+              ]
+            },
+            {
+              "id": "dell",
+              "label": "Dell (anvil-node-02)",
+              "lat": 43.65,
+              "lon": -70.25,
+              "tone": "blue",
+              "sub": "Linux x86_64 · NVMe",
+              "detail": "Portable execution node running Blood builds, tests, Wasm builds, and CI.",
+              "metrics": [
+                { "label": "Role", "value": "Execution" },
+                { "label": "Arch", "value": "x86_64" }
+              ]
+            },
+            {
+              "id": "cloud",
+              "label": "Cloud Region",
+              "lat": 37.77,
+              "lon": -122.42,
+              "tone": "violet",
+              "sub": "Burst / Mirror",
+              "detail": "GitHub remote origin & optional burst evaluation endpoint (illustrative location).",
+              "metrics": [
+                { "label": "Mode", "value": "On-demand" },
+                { "label": "Assets", "value": "Offline SVG" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

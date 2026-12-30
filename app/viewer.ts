@@ -74,7 +74,7 @@ const STATE_SAVE_DEBOUNCE_MS = 350;
 const POPOVER_MARGIN = 8;
 
 const mount = document.getElementById('iui-mount');
-const app = new App({ name: 'Intelligent UI', version: '0.4.0' }, {});
+const app = new App({ name: 'Intelligent UI', version: '0.5.0' }, {});
 
 let forcedTheme: 'dark' | 'light' | null = null;
 let currentSelection: IuiSelection | null = null;

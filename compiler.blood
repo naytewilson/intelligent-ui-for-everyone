@@ -34,8 +34,24 @@ priv fn fail_result(msg: str) -> CompileResult {
     }
 }
 
+priv fn render_block_ext(blk: std.json.Cursor, kind: str, preset_hint: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
+    if kind == "data_table" { ctx_css(mut ctx, CSS_DATA_TABLE | CSS_CONTROLS); render_data_table(blk, mut ctx, mut out); return true }
+    if kind == "waterfall" || kind == "flamegraph" { ctx_css(mut ctx, CSS_WATERFALL); render_waterfall(blk, mut ctx, mut out); return true }
+    if kind == "sequence" { ctx_css(mut ctx, CSS_SEQUENCE | CSS_CONTROLS); render_sequence(blk, mut ctx, mut out); return true }
+    if kind == "distribution" { ctx_css(mut ctx, CSS_DISTRIBUTION); render_distribution(blk, mut out); return true }
+    if kind == "code_diff" { ctx_css(mut ctx, CSS_CODE_DIFF); render_code_diff(blk, mut out); return true }
+    if kind == "prose" { render_prose(blk, preset_hint, mut ctx, mut out); return true }
+    if kind == "math_eq" { render_math_eq(blk, mut ctx, mut out); return true }
+    if kind == "diagram_2d" { render_diagram_2d(blk, mut ctx, mut out); return true }
+    if kind == "scenario_table" { render_scenario_table(blk, mut ctx, mut out); return true }
+    if kind == "code_walkthrough" { render_code_walkthrough(blk, mut ctx, mut out); return true }
+    if kind == "geo_map" { render_geo_map(blk, mut ctx, mut out); return true }
+    false
+}
+
 priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
-    let kind = cur_str(blk, "type", "")
+    let raw_kind = cur_str(blk, "type", "")
+    let (kind, preset_hint) = normalize_block_kind(raw_kind)
     if kind == "kpi_grid" { ctx_css(mut ctx, CSS_BARS); render_kpi_grid(blk, mut out); return true }
     if kind == "bar_compare" { ctx_css(mut ctx, CSS_BARS | CSS_TABS | CSS_CONTROLS); render_bar_compare(blk, mut ctx, mut out); return true }
     if kind == "line_chart" { ctx_css(mut ctx, CSS_CHARTS | CSS_CONTROLS); render_line_chart(blk, mut ctx, mut out); return true }
@@ -47,7 +63,7 @@ priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
     if kind == "efficiency_bar" { ctx_css(mut ctx, CSS_BARS); render_efficiency_bar(blk, mut ctx, mut out); return true }
     if kind == "topology" { render_topology(blk, mut ctx, mut out); return true }
     if kind == "chip_floorplan" { render_chip_floorplan(blk, mut out); return true }
-    if kind == "slider_calc" { ctx_css(mut ctx, CSS_CALC | CSS_CONTROLS | CSS_TABS); render_slider_calc(blk, mut ctx, mut out); return true }
+    if kind == "slider_calc" { ctx_css(mut ctx, CSS_CALC | CSS_CONTROLS | CSS_TABS); render_slider_calc_with_hint(blk, preset_hint, mut ctx, mut out); return true }
     if kind == "checklist" { ctx_css(mut ctx, CSS_TIMELINE | CSS_BARS); render_checklist(blk, mut ctx, mut out); return true }
     if kind == "kanban" { ctx_css(mut ctx, CSS_BOARD); render_kanban(blk, mut out); return true }
     if kind == "gantt" { render_gantt(blk, mut out); return true }
@@ -65,12 +81,8 @@ priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
     if kind == "accordion" { ctx_css(mut ctx, CSS_EDITORIAL); render_accordion(blk, mut out); return true }
     if kind == "alerts" { render_alerts(blk, mut out); return true }
     if kind == "specimen" { ctx_css(mut ctx, CSS_EDITORIAL); render_specimen(blk, mut out); return true }
-    if kind == "data_table" { ctx_css(mut ctx, CSS_DATA_TABLE | CSS_CONTROLS); render_data_table(blk, mut ctx, mut out); return true }
-    if kind == "waterfall" || kind == "flamegraph" { ctx_css(mut ctx, CSS_WATERFALL); render_waterfall(blk, mut ctx, mut out); return true }
-    if kind == "sequence" { ctx_css(mut ctx, CSS_SEQUENCE | CSS_CONTROLS); render_sequence(blk, mut ctx, mut out); return true }
-    if kind == "distribution" { ctx_css(mut ctx, CSS_DISTRIBUTION); render_distribution(blk, mut out); return true }
-    if kind == "code_diff" { ctx_css(mut ctx, CSS_CODE_DIFF); render_code_diff(blk, mut out); return true }
-    ctx.warnings.push("unknown block type: ${kind}")
+    if render_block_ext(blk, kind, preset_hint, mut ctx, mut out) { return true }
+    ctx.warnings.push("unknown block type: ${raw_kind}")
     false
 }
 
@@ -255,8 +267,8 @@ pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, st
 }
 
 pub fn catalog_json() -> str {
-    let b = std.bytes.Bytes.with_capacity(4096)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.4.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    let b = std.bytes.Bytes.with_capacity(5120)
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.5.0\",\"canonical_count\":40,\"alias_count\":51,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
     b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag scrubbing, legend toggle, annotations, and optional log scale\"},")
@@ -291,7 +303,13 @@ pub fn catalog_json() -> str {
     b.push_str("{\"type\":\"flamegraph\",\"use\":\"Flamegraph span visualization sharing the interactive waterfall renderer\"},")
     b.push_str("{\"type\":\"sequence\",\"use\":\"Interactive step-by-step RPC sequence diagram with Prev/Next and slider scrubber\"},")
     b.push_str("{\"type\":\"distribution\",\"use\":\"Statistical histogram with p50/p95/p99 quantiles, box/whisker plot, and optional markers\"},")
-    b.push_str("{\"type\":\"code_diff\",\"use\":\"Mobile-safe syntax-safe code diff card with add/del/ctx gutter\"}")
-    b.push_str("]}")
+    b.push_str("{\"type\":\"code_diff\",\"use\":\"Mobile-safe syntax-safe code diff card with add/del/ctx gutter\"},")
+    b.push_str("{\"type\":\"prose\",\"use\":\"Narrative prose or callout block with inline interactive [[var_id|Label]] tokens linked to calculators/diagrams\"},")
+    b.push_str("{\"type\":\"math_eq\",\"use\":\"Zero-CDN TeX-lite equation renderer (\\frac, \\sqrt, \\sum, Greek) with optional live_expr readout\"},")
+    b.push_str("{\"type\":\"diagram_2d\",\"use\":\"Analytical 2D geometry/optics/vector SVG diagram driven by sliders, derived vars, rays, lenses, angles, and hotspot pins\"},")
+    b.push_str("{\"type\":\"scenario_table\",\"use\":\"Interactive spreadsheet/what-if planner with toggleable rows, editable numeric cells, live row_expr, SUM/COUNT totals, and share bar\"},")
+    b.push_str("{\"type\":\"code_walkthrough\",\"use\":\"Interactive step-by-step code execution stepper with highlighted lines, memory cells, and mutated variable badges\"},")
+    b.push_str("{\"type\":\"geo_map\",\"use\":\"Offline equirectangular world/us_regions/custom SVG map with pins, Bezier route arcs, layer toggles, and detail drawer\"}")
+    b.push_str("],\"aliases_note\":\"51+ shorthand LLM aliases normalized automatically (e.g. table->data_table, bar_chart->bar_compare, pie->donut, calc_formula/formula->slider_calc[formula], markdown/callout->prose, equation/latex->math_eq, optics/vectors/geometry->diagram_2d, what_if/budget->scenario_table, code_stepper->code_walkthrough, map->geo_map).\"}")
     bytes_to_str(b)
 }

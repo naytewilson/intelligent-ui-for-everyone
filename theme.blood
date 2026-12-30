@@ -428,6 +428,15 @@ pub fn stylesheet_css_for(theme_raw: str, css_mask: u64, style_preset: str) -> s
     push_layout_css(mut b, css_mask)
     push_topo_flow_css(mut b, css_mask)
     push_eng_css(mut b, css_mask)
+    if has_css(css_mask, CSS_NARRATIVE) {
+        push_narrative_css(mut b)
+    }
+    if has_css(css_mask, CSS_DIAGRAM2D) {
+        push_diagram2d_css(mut b)
+    }
+    if has_css(css_mask, CSS_SCENARIO | CSS_WALKTHROUGH | CSS_GEOMAP) {
+        push_advanced_css(mut b, css_mask)
+    }
     push_responsive_print_css(mut b, css_mask)
     bytes_to_str(b)
 }

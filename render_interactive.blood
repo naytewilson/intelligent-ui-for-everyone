@@ -595,8 +595,9 @@ priv fn render_calc_color(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.b
     out.push_str("</div><div class=\"iui-between\"><code style=\"font-size:13px;color:var(--iui-dim)\">hsl(${h}, ${s}%, ${l}%)</code><button type=\"button\" class=\"iui-btn iui-js-only\" data-copy>${render_icon("copy", "iui-icon")}<span data-copy-lbl>Copy</span></button></div></article>")
 }
 
-pub fn render_slider_calc(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
-    let preset = cur_str(c, "preset", "compound")
+pub fn render_slider_calc_with_hint(c: std.json.Cursor, preset_hint: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let default_preset = if preset_hint.is_empty() { "compound" } else { preset_hint }
+    let preset = cur_str(c, "preset", default_preset)
     if preset == "projectile" {
         render_calc_projectile(c, mut ctx, mut out)
     } else if preset == "transfer" {

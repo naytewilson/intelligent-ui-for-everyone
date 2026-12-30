@@ -47,28 +47,6 @@ pub fn normalize_block_kind(raw: str) -> (str, str) {
     (low, "")
 }
 
-priv fn try_array_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
-    if key.is_empty() { return .None }
-    let .Some(cur) = cur_opt_field(c, key) else { return .None }
-    let kind = cur.kind() catch { std.json.Bad { .. } => return .None }
-    if kind == std.json.Kind.Array {
-        return .Some(cur)
-    }
-    .None
-}
-
-// Fuzzy array field lookup trying primary first, then common LLM aliases.
-pub fn cur_collection(c: std.json.Cursor, primary: str) -> Option<std.json.Cursor> {
-    if try_array_field(c, primary) is .Some(v) { return .Some(v) }
-    if try_array_field(c, "items") is .Some(v) { return .Some(v) }
-    if try_array_field(c, "rows") is .Some(v) { return .Some(v) }
-    if try_array_field(c, "data") is .Some(v) { return .Some(v) }
-    if try_array_field(c, "entries") is .Some(v) { return .Some(v) }
-    if try_array_field(c, "elements") is .Some(v) { return .Some(v) }
-    if try_array_field(c, "steps") is .Some(v) { return .Some(v) }
-    .None
-}
-
 priv fn normalize_tone(raw: str) -> str {
     let low = std.text.ascii_lower_str(raw.trim())
     if low == "info" || low == "tip" || low == "warn" || low == "ok" {
@@ -557,7 +535,9 @@ pub fn render_math_eq(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes
 
     let title = cur_str(c, "title", "")
     let expr_raw = cur_str(c, "expr", "")
-    let expr = if !expr_raw.is_empty() { expr_raw } else { cur_str(c, "latex", "") }
+    let expr_ltx = if !expr_raw.is_empty() { expr_raw } else { cur_str(c, "latex", "") }
+    let expr_tex = if !expr_ltx.is_empty() { expr_ltx } else { cur_str(c, "tex", "") }
+    let expr = if !expr_tex.is_empty() { expr_tex } else { cur_str(c, "eq", "") }
     let cap_raw = cur_str(c, "caption", "")
     let caption = if !cap_raw.is_empty() { cap_raw } else { cur_str(c, "note", "") }
     let live_expr = cur_str(c, "live_expr", "")

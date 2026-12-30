@@ -176,14 +176,11 @@ priv fn export_kpi_grid_tab(blk: std.json.Cursor, delim: Delim, mut out: std.byt
     i > 0
 }
 
-priv fn export_data_table_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
-    let .Some(cols_c) = cur_opt_field(blk, "columns") else { return false }
-    let keys = Vec.new<str>()
-    let hdr = Vec.new<str>()
+priv fn collect_col_keys(cols_c: std.json.Cursor, max_cols: u64, mut keys: Vec<str>, mut hdr: Vec<str>) {
     let ca = cols_c
     let ci: u64 = 0
     loop () {
-        if ci >= 24 { break }
+        if ci >= max_cols { break }
         let nxt = ca.next_elem() catch { std.json.Bad { .. } => break }
         let .Some(col) = nxt else { break }
         let k = cur_str(col, "key", "c${ci}")
@@ -192,6 +189,24 @@ priv fn export_data_table_tab(blk: std.json.Cursor, delim: Delim, mut out: std.b
         ci += 1
         continue()
     }
+}
+
+priv fn push_keyed_cells(r: std.json.Cursor, keys: Vec<str>, mut row: Vec<str>) {
+    for k in 0..keys.len() {
+        let opt_n = cur_opt_f64(r, keys[k])
+        let s = match opt_n {
+            .Some(v) => fmt_clean(v)
+            .None => cur_str(r, keys[k], "")
+        }
+        row.push(s)
+    }
+}
+
+priv fn export_data_table_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let .Some(cols_c) = cur_opt_field(blk, "columns") else { return false }
+    let keys = Vec.new<str>()
+    let hdr = Vec.new<str>()
+    collect_col_keys(cols_c, 24, mut keys, mut hdr)
     if keys.len() == 0 { return false }
     push_row(mut out, hdr, delim)
     let .Some(rows_c) = cur_opt_field(blk, "rows") else { return true }
@@ -202,14 +217,7 @@ priv fn export_data_table_tab(blk: std.json.Cursor, delim: Delim, mut out: std.b
         let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
         let .Some(r) = nxt else { break }
         let row = Vec.new<str>()
-        for k in 0..keys.len() {
-            let opt_n = cur_opt_f64(r, keys[k])
-            let s = match opt_n {
-                .Some(v) => fmt_clean(v)
-                .None => cur_str(r, keys[k], "")
-            }
-            row.push(s)
-        }
+        push_keyed_cells(r, keys, mut row)
         push_row(mut out, row, delim)
         ri += 1
         continue()
@@ -303,11 +311,39 @@ priv fn export_decision_tab(blk: std.json.Cursor, delim: Delim, mut out: std.byt
     i > 0
 }
 
+priv fn export_scenario_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
+    let .Some(cols_c) = cur_opt_field(blk, "cols") else { return false }
+    let keys = Vec.new<str>()
+    let hdr = Vec.new<str>()
+    hdr.push("label")
+    hdr.push("enabled")
+    collect_col_keys(cols_c, 16, mut keys, mut hdr)
+    if keys.len() == 0 { return false }
+    push_row(mut out, hdr, delim)
+    let .Some(rows_c) = cur_opt_field(blk, "rows") else { return true }
+    let ra = rows_c
+    let ri: u64 = 0
+    loop () {
+        if ri >= 120 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(r) = nxt else { break }
+        let row = Vec.new<str>()
+        row.push(cur_str(r, "label", "Row ${ri + 1}"))
+        row.push(if cur_bool(r, "enabled", true) { "true" } else { "false" })
+        push_keyed_cells(r, keys, mut row)
+        push_row(mut out, row, delim)
+        ri += 1
+        continue()
+    }
+    true
+}
+
 priv fn try_export_block_tab(blk: std.json.Cursor, delim: Delim, mut out: std.bytes.Bytes) -> bool {
-    let kind = cur_str(blk, "type", "")
+    let (kind, _) = normalize_block_kind(cur_str(blk, "type", ""))
     if kind == "bar_compare" { return export_bar_compare_tab(blk, delim, mut out) }
     if kind == "kpi_grid" { return export_kpi_grid_tab(blk, delim, mut out) }
     if kind == "data_table" { return export_data_table_tab(blk, delim, mut out) }
+    if kind == "scenario_table" { return export_scenario_tab(blk, delim, mut out) }
     if kind == "donut" { return export_labeled_values_tab(blk, "slices", delim, mut out) }
     if kind == "storage_treemap" { return export_labeled_values_tab(blk, "items", delim, mut out) }
     if kind == "line_chart" { return export_line_chart_tab(blk, delim, mut out) }
@@ -390,48 +426,114 @@ priv fn push_md_data_table(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
     out.push_byte(10)
 }
 
+priv fn push_md_kpi_grid(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(ic) = cur_opt_field(blk, "items") else { return }
+    out.push_str("| Metric | Value |\n| --- | --- |\n")
+    let ia = ic
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = ia.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(it) = nxt else { break }
+        let v = cur_str(it, "value", cur_str(it, "hero", ""))
+        out.push_str("| ${cur_str(it, "label", "")} | ${v} |\n")
+        i += 1
+        continue()
+    }
+    out.push_byte(10)
+}
+
+priv fn push_md_bar_compare(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(rc) = cur_opt_field(blk, "rows") else { return }
+    out.push_str("| Item | Before | After | Unit |\n| --- | ---: | ---: | --- |\n")
+    let ra = rc
+    let i: u64 = 0
+    loop () {
+        if i >= 64 { break }
+        let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(r) = nxt else { break }
+        out.push_str("| ${cur_str(r, "title", cur_str(r, "label", ""))} | ${fmt_clean(cur_f64(r, "before", 0.0))} | ${fmt_clean(cur_f64(r, "after", 0.0))} | ${cur_str(r, "unit", "")} |\n")
+        i += 1
+        continue()
+    }
+    out.push_byte(10)
+}
+
+priv fn push_md_walkthrough(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(sc) = cur_opt_field(blk, "steps") else {
+        out.push_str("_Block: code_walkthrough_\n\n")
+        return
+    }
+    let sa = sc
+    let si: u64 = 0
+    loop () {
+        if si >= 32 { break }
+        let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(st) = nxt else { break }
+        out.push_str("- **${cur_str(st, "title", "Step")}**: ${cur_str(st, "note", "")}\n")
+        si += 1
+        continue()
+    }
+    out.push_byte(10)
+}
+
+priv fn push_md_geo_map(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let .Some(pc) = cur_opt_field(blk, "pins") else {
+        out.push_str("_Block: geo_map_\n\n")
+        return
+    }
+    out.push_str("| Pin | Lat | Lon |\n| --- | ---: | ---: |\n")
+    let pa = pc
+    let pi: u64 = 0
+    loop () {
+        if pi >= 32 { break }
+        let nxt = pa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(p) = nxt else { break }
+        out.push_str("| ${cur_str(p, "label", "Pin")} | ${fmt_clean(cur_f64(p, "lat", 0.0))} | ${fmt_clean(cur_f64(p, "lon", 0.0))} |\n")
+        pi += 1
+        continue()
+    }
+    out.push_byte(10)
+}
+
+priv fn push_md_prose(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let body = cur_str(blk, "body", cur_str(blk, "text", ""))
+    if !body.is_empty() {
+        out.push_str("${body}\n\n")
+    }
+    let paras = cur_str_vec(blk, "paragraphs")
+    for pi in 0..paras.len() {
+        out.push_str("${paras[pi]}\n\n")
+    }
+}
+
 priv fn push_md_block(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
-    let kind = cur_str(blk, "type", "")
+    let (kind, _) = normalize_block_kind(cur_str(blk, "type", ""))
     let title = cur_str(blk, "title", "")
     if !title.is_empty() {
         out.push_str("### ${title}\n\n")
     }
-    if kind == "kpi_grid" {
-        if cur_opt_field(blk, "items") is .Some(ic) {
-            out.push_str("| Metric | Value |\n| --- | --- |\n")
-            let ia = ic
-            let i: u64 = 0
-            loop () {
-                if i >= 24 { break }
-                let nxt = ia.next_elem() catch { std.json.Bad { .. } => break }
-                let .Some(it) = nxt else { break }
-                let v = cur_str(it, "value", cur_str(it, "hero", ""))
-                out.push_str("| ${cur_str(it, "label", "")} | ${v} |\n")
-                i += 1
-                continue()
-            }
-            out.push_byte(10)
-        }
-    } else if kind == "bar_compare" {
-        if cur_opt_field(blk, "rows") is .Some(rc) {
-            out.push_str("| Item | Before | After | Unit |\n| --- | ---: | ---: | --- |\n")
-            let ra = rc
-            let i: u64 = 0
-            loop () {
-                if i >= 64 { break }
-                let nxt = ra.next_elem() catch { std.json.Bad { .. } => break }
-                let .Some(r) = nxt else { break }
-                out.push_str("| ${cur_str(r, "title", cur_str(r, "label", ""))} | ${fmt_clean(cur_f64(r, "before", 0.0))} | ${fmt_clean(cur_f64(r, "after", 0.0))} | ${cur_str(r, "unit", "")} |\n")
-                i += 1
-                continue()
-            }
-            out.push_byte(10)
-        }
-    } else if kind == "data_table" {
-        push_md_data_table(blk, mut out)
-    } else {
-        out.push_str("_Block: ${kind}_\n\n")
+    if kind == "kpi_grid" { push_md_kpi_grid(blk, mut out); return }
+    if kind == "bar_compare" { push_md_bar_compare(blk, mut out); return }
+    if kind == "data_table" { push_md_data_table(blk, mut out); return }
+    if kind == "prose" { push_md_prose(blk, mut out); return }
+    if kind == "math_eq" {
+        let tex = cur_str(blk, "expr", cur_str(blk, "latex", cur_str(blk, "tex", cur_str(blk, "eq", ""))))
+        if !tex.is_empty() { out.push_str("$$\n${tex}\n$$\n\n") }
+        return
     }
+    if kind == "scenario_table" {
+        let mut_tab = std.bytes.Bytes.with_capacity(256)
+        if export_scenario_tab(blk, .Comma, mut mut_tab) {
+            out.push_str("```csv\n${bytes_to_str(mut_tab)}```\n\n")
+        } else {
+            out.push_str("_Block: scenario_table_\n\n")
+        }
+        return
+    }
+    if kind == "code_walkthrough" { push_md_walkthrough(blk, mut out); return }
+    if kind == "geo_map" { push_md_geo_map(blk, mut out); return }
+    out.push_str("_Block: ${kind}_\n\n")
 }
 
 priv fn push_md_blocks(bc: std.json.Cursor, mut out: std.bytes.Bytes) {

@@ -50,15 +50,7 @@ priv fn state_file_path(data_dir: str, state_id: str) -> str {
 }
 
 priv fn write_text_mode600(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let f = std.sys.AtomicFile.create(path, 0o600)?
-    let raw = std.bytes.of_str(text)
-    f.write_all(raw.view_of()) catch {
-        err => {
-            std.sys.AtomicFile.abort(move f)
-            fail err
-        }
-    }
-    std.sys.AtomicFile.commit(move f)?
+    write_text_mode(path, text, 0o600)?
 }
 
 priv fn count_state_files(data_dir: str) -> u64 needs { std.sys.Fs } {

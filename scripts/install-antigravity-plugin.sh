@@ -14,8 +14,8 @@ mkdir -p "$PLUGIN_DIR/skills/intelligent-ui" "$PLUGIN_DIR/rules"
 cat > "$PLUGIN_DIR/plugin.json" <<'EOF'
 {
   "name": "intelligent-ui",
-  "version": "0.4.0",
-  "description": "Zero-dependency pure Blood visual explanation compiler (iui) exposing iui_render, iui_validate, and iui_catalog over stdio MCP."
+  "version": "0.5.0",
+  "description": "Zero-dependency pure Blood visual explanation compiler (iui) with 40 primitives, streaming MCP App inline views, persistent widget state, and stdio MCP tools (iui_render, iui_dashboard, iui_open_file, iui_validate, iui_export, iui_catalog, iui_state_read)."
 }
 EOF
 
@@ -24,7 +24,7 @@ cat > "$PLUGIN_DIR/mcp_config.json" <<EOF
   "mcpServers": {
     "intelligent-ui": {
       "command": "${IUI_BIN}",
-      "args": ["mcp"]
+      "args": ["mcp", "--data-dir=\${PLUGIN_DATA}"]
     }
   }
 }
@@ -33,10 +33,11 @@ EOF
 cat > "$PLUGIN_DIR/rules/AGENTS.md" <<'EOF'
 # Intelligent UI (`iui`) Plugin Rules
 
-When the user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, timeline, or decision matrix, prefer compiling a compact JSON spec through the `intelligent-ui` MCP server (`iui_render`, `iui_validate`, `iui_catalog`) instead of improvising raw HTML/CSS by hand.
+When the user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, timeline, or decision matrix, prefer compiling a compact JSON spec through the `intelligent-ui` MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`) instead of improvising raw HTML/CSS by hand.
 
-- Call `iui_catalog` when checking supported block types or fields.
-- Pass `inline: true` for inline conversation rendering when supported.
+- Call `iui_catalog` when checking all 40 canonical primitives and 51+ accepted shorthand aliases.
+- Pass `inline: true` for inline conversation rendering (supports streaming partial inputs and persistent widget state via `iui_state_save`/`iui_state_load`/`iui_state_read`).
+- Use `iui_open_file` to view saved `.iui.json` specs in the Side Panel.
 - Never invent numbers; mark illustrative data explicitly in `subtitle` or `footnote`.
 EOF
 

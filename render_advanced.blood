@@ -285,7 +285,7 @@ priv fn render_sc_rows(
         }
         render_sc_row_cells(row, cols, base, ri, mut rvars, mut rows_buf)
         let rval: f64 = if !row_expr.is_empty() {
-            eval_formula_vars(row_expr, rvars).unwrap_or(0.0)
+            eval_formula_public(row_expr, rvars).unwrap_or(0.0)
         } else {
             cur_f64(row, "value", 0.0)
         }
@@ -324,7 +324,7 @@ priv fn render_sc_totals(
         }
         tvars.push(FormulaVar { name: "SUM", val: active_sum })
         tvars.push(FormulaVar { name: "COUNT", val: active_count.to_f64() })
-        let tv = eval_formula_vars(totals[i].expr, tvars).unwrap_or(active_sum)
+        let tv = eval_formula_public(totals[i].expr, tvars).unwrap_or(active_sum)
         let cls = if totals[i].positive { "iui-sc-kpi-val iui-pos" } else { "iui-sc-kpi-val" }
         out.push_str("<div class=\"iui-sc-kpi\"><div class=\"iui-xs\">${html_escape(totals[i].label)}</div><b class=\"${cls}\" data-sc-total=\"${i}\">${html_escape(fmt_sc_val(tv, totals[i].prefix, totals[i].unit))}</b></div>")
     }
@@ -859,16 +859,7 @@ pub fn push_advanced_css(mut b: std.bytes.Bytes, css_mask: u64) {
 priv fn push_scenario_js(mut b: std.bytes.Bytes) {
     b.push_str("scope.querySelectorAll('[data-iui-scenario]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
     b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-scenario')||'{}');\n")
-    b.push_str("  function safeEval(src,vars){if(typeof window.iuiEvalExpr==='function')return window.iuiEvalExpr(src,vars);\n")
-    b.push_str("    var s=String(src||''),p=0,n=s.length,fns={min:Math.min,max:Math.max,abs:Math.abs,sqrt:Math.sqrt,round:Math.round,floor:Math.floor,ceil:Math.ceil,clamp:function(x,a,b){return Math.max(a,Math.min(b,x));}};\n")
-    b.push_str("    function ws(){while(p<n&&s.charCodeAt(p)<=32)p++;}\n")
-    b.push_str("    function num(){ws();var st=p;while(p<n&&/[0-9.]/.test(s[p]))p++;var v=parseFloat(s.slice(st,p));return isFinite(v)?v:0;}\n")
-    b.push_str("    function id(){ws();var st=p;while(p<n&&/[a-zA-Z0-9_]/.test(s[p]))p++;return s.slice(st,p);}\n")
-    b.push_str("    function atom(d){if(d>24)return 0;ws();if(p>=n)return 0;var c=s[p];if(c==='('){p++;var v=add(d+1);ws();if(s[p]===')')p++;return v;}if(c==='-'){p++;return -atom(d+1);}if(c==='+'){p++;return atom(d+1);}if(/[0-9.]/.test(c))return num();if(/[a-zA-Z_]/.test(c)){var k=id();ws();if(s[p]==='('){p++;var a=[];while(p<n&&s[p]!==')'){a.push(add(d+1));ws();if(s[p]===',')p++;}if(s[p]===')')p++;var fn=fns[k];var r=fn?fn.apply(null,a):0;return isFinite(r)?r:0;}return Object.prototype.hasOwnProperty.call(vars,k)?vars[k]:0;}return 0;}\n")
-    b.push_str("    function pow(d){var v=atom(d);ws();if(s[p]==='^'){p++;var r=Math.pow(v,pow(d+1));return isFinite(r)?r:0;}return v;}\n")
-    b.push_str("    function mul(d){var v=pow(d);while(p<n){ws();var c=s[p];if(c!=='*'&&c!=='/')break;p++;var r=pow(d);v=c==='*'?v*r:(Math.abs(r)<1e-12?0:v/r);}return isFinite(v)?v:0;}\n")
-    b.push_str("    function add(d){var v=mul(d);while(p<n){ws();var c=s[p];if(c!=='+'&&c!=='-')break;p++;var r=mul(d);v=c==='+'?v+r:v-r;}return isFinite(v)?v:0;}\n")
-    b.push_str("    return add(0);}\n")
+    b.push_str("  function safeEval(src,vars){return typeof window.iuiEvalExpr==='function'?window.iuiEvalExpr(src,vars):0;}\n")
     b.push_str("  function fv(v,pre,u){var num=Math.abs(v)>=100?Math.round(v).toLocaleString('en-US'):(Math.abs(v-Math.round(v))<0.005?String(Math.round(v)):v.toFixed(2));return (pre||'')+num+(u==='%'?'%':(u?(' '+u):''));}\n")
     b.push_str("  var pmap={};(cfg.params||[]).forEach(function(p){pmap[p.id]=p;});\n")
     b.push_str("  function recalc(emit){\n")
