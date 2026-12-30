@@ -1,0 +1,819 @@
+namespace iui
+
+// Pure-Blood declarative 2D STEM/optics/vector/hotspot diagram renderer.
+// Static SSR computes initial SVG coordinates via eval_formula_public; client JS
+// recomputes derived vars, outputs, and geometry live using window.iuiEvalExpr
+// with zero eval() / new Function().
+
+pub const CSS_DIAGRAM2D: u64 = 2097152
+pub const FEAT_DIAGRAM2D: u64 = 16777216
+
+priv const D2D_VW: f64 = 420.0
+priv const D2D_VH: f64 = 260.0
+priv const D2D_PAD_L: f64 = 36.0
+priv const D2D_PAD_R: f64 = 16.0
+priv const D2D_PAD_T: f64 = 16.0
+priv const D2D_PAD_B: f64 = 26.0
+priv const D2D_PLOT_W: f64 = 368.0
+priv const D2D_PLOT_H: f64 = 218.0
+priv const D2D_EPS: f64 = 0.000001
+priv const D2D_DEG_TO_RAD: f64 = 0.017453292519943295
+
+@derive(Copy)
+priv struct D2dBounds {
+    pub xmin: f64
+    pub xmax: f64
+    pub ymin: f64
+    pub ymax: f64
+}
+
+priv struct D2dSlider {
+    pub id: str
+    pub label: str
+    pub min: f64
+    pub max: f64
+    pub step: f64
+    pub value: f64
+    pub unit: str
+    pub prefix: str
+}
+
+priv struct D2dVar {
+    pub id: str
+    pub expr: str
+}
+
+priv struct D2dOutput {
+    pub label: str
+    pub expr: str
+    pub unit: str
+    pub prefix: str
+    pub positive: bool
+}
+
+priv struct D2dPoint {
+    pub x: str
+    pub y: str
+}
+
+priv struct D2dElem {
+    pub kind: str
+    pub sub_kind: str
+    pub x1: str
+    pub y1: str
+    pub x2: str
+    pub y2: str
+    pub r: str
+    pub a1: str
+    pub a2: str
+    pub color: str
+    pub fill: str
+    pub stroke: str
+    pub opacity: f64
+    pub width: f64
+    pub dash: bool
+    pub label: str
+    pub sub: str
+    pub detail: str
+    pub tone: str
+    pub metrics_json: str
+    pub pts: Vec<D2dPoint>
+    pub pin_idx: u64
+}
+
+priv fn d2d_fmt_num(val: f64) -> str {
+    if !std.f64.is_finite(val) {
+        return "0"
+    }
+    let neg = val < 0.0
+    let mag = std.f64.abs(val)
+    let scaled = std.f64.round(mag * 10000.0).to_u64()
+    if scaled == 0 {
+        return "0"
+    }
+    let whole = scaled / 10000
+    let frac = scaled % 10000
+    let out = std.bytes.Bytes.with_capacity(24)
+    if neg { out.push_byte(45) }
+    out.push_u64(whole)
+    if frac == 0 {
+        return bytes_to_str(out)
+    }
+    out.push_byte(46)
+    let d1 = frac / 1000
+    let d2 = (frac / 100) % 10
+    let d3 = (frac / 10) % 10
+    let d4 = frac % 10
+    out.push_byte((48 + d1).to_u8())
+    if d2 != 0 || d3 != 0 || d4 != 0 {
+        out.push_byte((48 + d2).to_u8())
+        if d3 != 0 || d4 != 0 {
+            out.push_byte((48 + d3).to_u8())
+            if d4 != 0 {
+                out.push_byte((48 + d4).to_u8())
+            }
+        }
+    }
+    bytes_to_str(out)
+}
+
+priv fn d2d_elem_expr(el: std.json.Cursor, fallback: str) -> str {
+    let as_s = try el.as_str()
+    if as_s is .Ok(s) {
+        return s
+    }
+    let as_f = try el.as_f64()
+    if as_f is .Ok(v) {
+        return d2d_fmt_num(v)
+    }
+    fallback.clone()
+}
+
+priv fn d2d_expr_or_num(c: std.json.Cursor, key: str, fallback: str) -> str {
+    let .Some(fc) = cur_opt_field(c, key) else { return fallback.clone() }
+    d2d_elem_expr(fc, fallback)
+}
+
+priv fn d2d_expr_either(c: std.json.Cursor, k1: str, k2: str, fallback: str) -> str {
+    if cur_opt_field(c, k1) is .Some(fc) {
+        return d2d_elem_expr(fc, fallback)
+    }
+    if cur_opt_field(c, k2) is .Some(fc2) {
+        return d2d_elem_expr(fc2, fallback)
+    }
+    fallback.clone()
+}
+
+priv fn d2d_parse_bounds(c: std.json.Cursor) -> D2dBounds {
+    let xr = cur_f64_vec(c, "x_range")
+    let yr = cur_f64_vec(c, "y_range")
+    let xmin: f64 = if xr.len() >= 2 { xr[0] } else { -10.0 }
+    let xmax: f64 = if xr.len() >= 2 { xr[1] } else { 10.0 }
+    let ymin: f64 = if yr.len() >= 2 { yr[0] } else { -6.0 }
+    let ymax: f64 = if yr.len() >= 2 { yr[1] } else { 6.0 }
+    let sx = if (xmax - xmin) < D2D_EPS { -10.0 } else { xmin }
+    let ex = if (xmax - xmin) < D2D_EPS { 10.0 } else { xmax }
+    let sy = if (ymax - ymin) < D2D_EPS { -6.0 } else { ymin }
+    let ey = if (ymax - ymin) < D2D_EPS { 6.0 } else { ymax }
+    D2dBounds { xmin: sx, xmax: ex, ymin: sy, ymax: ey }
+}
+
+priv fn d2d_parse_sliders(c: std.json.Cursor) -> Vec<D2dSlider> {
+    let out = Vec.new<D2dSlider>()
+    let .Some(sc) = cur_opt_field(c, "sliders") else { return out }
+    let sa = sc
+    let i: u64 = 0
+    loop () {
+        if i >= 12 { break }
+        let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "v${i}")
+        let mn = cur_f64(el, "min", 0.0)
+        let mx = cur_f64(el, "max", 100.0)
+        let step = cur_f64(el, "step", 1.0)
+        out.push(D2dSlider {
+            id: id,
+            label: cur_str(el, "label", id),
+            min: mn,
+            max: mx,
+            step: if step > 0.0 { step } else { 1.0 },
+            value: cur_f64(el, "value", mn),
+            unit: cur_str(el, "unit", ""),
+            prefix: cur_str(el, "prefix", ""),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn d2d_parse_vars(c: std.json.Cursor) -> Vec<D2dVar> {
+    let out = Vec.new<D2dVar>()
+    let .Some(vc) = cur_opt_field(c, "vars") else { return out }
+    let va = vc
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = va.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "")
+        let expr = cur_str(el, "expr", "")
+        if !id.is_empty() && !expr.is_empty() {
+            out.push(D2dVar { id: id, expr: expr })
+        }
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn d2d_parse_outputs(c: std.json.Cursor) -> Vec<D2dOutput> {
+    let out = Vec.new<D2dOutput>()
+    let .Some(oc) = cur_opt_field(c, "outputs") else { return out }
+    let oa = oc
+    let i: u64 = 0
+    loop () {
+        if i >= 8 { break }
+        let nxt = oa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        out.push(D2dOutput {
+            label: cur_str(el, "label", "Out ${i + 1}"),
+            expr: cur_str(el, "expr", "0"),
+            unit: cur_str(el, "unit", ""),
+            prefix: cur_str(el, "prefix", ""),
+            positive: cur_bool(el, "positive", i == 0),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn d2d_parse_points(c: std.json.Cursor) -> Vec<D2dPoint> {
+    let out = Vec.new<D2dPoint>()
+    let .Some(pc) = cur_opt_field(c, "points") else { return out }
+    let pa = pc
+    let i: u64 = 0
+    loop () {
+        if i >= 32 { break }
+        let nxt = pa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(pair_cur) = nxt else { break }
+        let pair = pair_cur
+        let x_opt = pair.next_elem() catch { std.json.Bad { .. } => .None }
+        let y_opt = pair.next_elem() catch { std.json.Bad { .. } => .None }
+        if x_opt is .Some(xc) && y_opt is .Some(yc) {
+            out.push(D2dPoint {
+                x: d2d_elem_expr(xc, "0"),
+                y: d2d_elem_expr(yc, "0"),
+            })
+        }
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn d2d_canon_kind(raw: str) -> str {
+    let k = raw.lower()
+    if k == "line" { return "segment" }
+    if k == "circle" { return "lens" }
+    if k == "rect" { return "rect" }
+    if k == "callout_pin" { return "hotspot" }
+    k
+}
+
+priv fn d2d_parse_elem(el: std.json.Cursor, idx: u64, pin_num: u64) -> D2dElem {
+    let raw_kind = cur_str(el, "type", cur_str(el, "kind", "point"))
+    let kind = d2d_canon_kind(raw_kind)
+    let default_sub = if raw_kind.lower() == "circle" { "circle" } else { "convex_lens" }
+    let sub_kind = cur_str(el, "kind", default_sub)
+    let default_col = palette_hex(idx)
+    let color = sanitize_color(cur_str(el, "color", ""), default_col)
+    let stroke = sanitize_color(cur_str(el, "stroke", ""), color)
+    let fill = sanitize_color(cur_str(el, "fill", ""), color)
+    let mb = std.bytes.Bytes.with_capacity(64)
+    let _has_m = push_kv_pairs_json(el, "metrics", 8, mut mb)
+    let x1 = if kind == "lens" || kind == "angle" {
+        d2d_expr_either(el, "cx", "x", "0")
+    } else if kind == "point" || kind == "rect" || kind == "hotspot" {
+        d2d_expr_or_num(el, "x", "0")
+    } else {
+        d2d_expr_or_num(el, "x1", "0")
+    }
+    let y1 = if kind == "lens" || kind == "angle" {
+        d2d_expr_either(el, "cy", "y", "0")
+    } else if kind == "point" || kind == "rect" || kind == "hotspot" {
+        d2d_expr_or_num(el, "y", "0")
+    } else {
+        d2d_expr_or_num(el, "y1", "0")
+    }
+    let x2 = if kind == "rect" {
+        d2d_expr_or_num(el, "w", "1")
+    } else {
+        d2d_expr_or_num(el, "x2", "0")
+    }
+    let y2 = if kind == "rect" {
+        d2d_expr_or_num(el, "h", "1")
+    } else {
+        d2d_expr_or_num(el, "y2", "0")
+    }
+    let r_def = if kind == "point" { "4.5" } else { "2" }
+    let r_val = d2d_expr_either(el, "r", "height", r_def)
+    let w_raw = cur_f64(el, "width", 2.0)
+    let op_raw = cur_f64(el, "opacity", 0.2)
+    D2dElem {
+        kind: kind,
+        sub_kind: sub_kind,
+        x1: x1,
+        y1: y1,
+        x2: x2,
+        y2: y2,
+        r: r_val,
+        a1: d2d_expr_or_num(el, "a1", "0"),
+        a2: d2d_expr_or_num(el, "a2", "45"),
+        color: color,
+        fill: fill,
+        stroke: stroke,
+        opacity: if op_raw < 0.0 { 0.0 } else if op_raw > 1.0 { 1.0 } else { op_raw },
+        width: if w_raw > 0.0 { w_raw } else { 2.0 },
+        dash: cur_bool(el, "dash", false),
+        label: cur_str(el, "label", ""),
+        sub: cur_str(el, "sub", ""),
+        detail: cur_str(el, "detail", ""),
+        tone: cur_str(el, "tone", ""),
+        metrics_json: bytes_to_str(mb),
+        pts: d2d_parse_points(el),
+        pin_idx: pin_num,
+    }
+}
+
+priv fn d2d_parse_elems(c: std.json.Cursor) -> Vec<D2dElem> {
+    let out = Vec.new<D2dElem>()
+    let .Some(ec) = cur_opt_field(c, "elements") else { return out }
+    let ea = ec
+    let i: u64 = 0
+    let pin_num: u64 = 1
+    loop () {
+        if i >= 48 { break }
+        let nxt = ea.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let parsed = d2d_parse_elem(el, i, pin_num)
+        if parsed.kind == "hotspot" { pin_num += 1 }
+        out.push(move parsed)
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn d2d_clone_vars(vars: Vec<FormulaVar>) -> Vec<FormulaVar> {
+    let out = Vec.new<FormulaVar>()
+    for i in 0..vars.len() {
+        out.push(FormulaVar { name: vars[i].name.clone(), val: vars[i].val })
+    }
+    out
+}
+
+priv fn d2d_eval(expr: str, vars: Vec<FormulaVar>, fallback: f64) -> f64 {
+    match eval_formula_public(expr, d2d_clone_vars(vars)) {
+        .Some(v) => v
+        .None => fallback
+    }
+}
+
+priv fn d2d_build_vars(sliders: Vec<D2dSlider>, derived: Vec<D2dVar>) -> Vec<FormulaVar> {
+    let vars = Vec.new<FormulaVar>()
+    for i in 0..sliders.len() {
+        vars.push(FormulaVar { name: sliders[i].id.clone(), val: sliders[i].value })
+    }
+    for i in 0..derived.len() {
+        let v = d2d_eval(derived[i].expr, vars, 0.0)
+        let updated = false
+        for k in 0..vars.len() {
+            if vars[k].name == derived[i].id {
+                vars[k].val = v
+                updated = true
+            }
+        }
+        if !updated {
+            vars.push(FormulaVar { name: derived[i].id.clone(), val: v })
+        }
+    }
+    vars
+}
+
+priv fn d2d_map_x(xv: f64, b: D2dBounds) -> f64 {
+    D2D_PAD_L + ((xv - b.xmin) / (b.xmax - b.xmin)) * D2D_PLOT_W
+}
+
+priv fn d2d_map_y(yv: f64, b: D2dBounds) -> f64 {
+    D2D_PAD_T + ((b.ymax - yv) / (b.ymax - b.ymin)) * D2D_PLOT_H
+}
+
+priv fn d2d_render_grid_axes(b: D2dBounds, grid: bool, axes: bool, mut out: std.bytes.Bytes) {
+    let x1 = D2D_PAD_L
+    let x2 = D2D_PAD_L + D2D_PLOT_W
+    let y1 = D2D_PAD_T
+    let y2 = D2D_PAD_T + D2D_PLOT_H
+    if grid {
+        for i in 0..=4 {
+            let t = i.to_f64() / 4.0
+            let gx = x1 + t * D2D_PLOT_W
+            let gy = y1 + t * D2D_PLOT_H
+            out.push_str("<line x1=\"${fmt_f1(gx)}\" y1=\"${fmt_f1(y1)}\" x2=\"${fmt_f1(gx)}\" y2=\"${fmt_f1(y2)}\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.45\" stroke-dasharray=\"2 3\"/>")
+            out.push_str("<line x1=\"${fmt_f1(x1)}\" y1=\"${fmt_f1(gy)}\" x2=\"${fmt_f1(x2)}\" y2=\"${fmt_f1(gy)}\" stroke=\"var(--iui-line)\" stroke-opacity=\"0.45\" stroke-dasharray=\"2 3\"/>")
+        }
+    }
+    if axes {
+        let oy = if b.ymin <= 0.0 && b.ymax >= 0.0 { d2d_map_y(0.0, b) } else { y2 }
+        let ox = if b.xmin <= 0.0 && b.xmax >= 0.0 { d2d_map_x(0.0, b) } else { x1 }
+        out.push_str("<line x1=\"${fmt_f1(x1)}\" y1=\"${fmt_f1(oy)}\" x2=\"${fmt_f1(x2)}\" y2=\"${fmt_f1(oy)}\" stroke=\"var(--iui-dim)\" stroke-width=\"1.2\"/>")
+        out.push_str("<line x1=\"${fmt_f1(ox)}\" y1=\"${fmt_f1(y1)}\" x2=\"${fmt_f1(ox)}\" y2=\"${fmt_f1(y2)}\" stroke=\"var(--iui-dim)\" stroke-width=\"1.2\"/>")
+        out.push_str("<text x=\"${fmt_f1(x1)}\" y=\"${fmt_f1(y2 + 15.0)}\" font-size=\"10\" fill=\"var(--iui-muted)\">${fmt_clean(b.xmin)}</text>")
+        out.push_str("<text x=\"${fmt_f1(x2)}\" y=\"${fmt_f1(y2 + 15.0)}\" font-size=\"10\" text-anchor=\"end\" fill=\"var(--iui-muted)\">${fmt_clean(b.xmax)}</text>")
+        out.push_str("<text x=\"${fmt_f1(x1 - 5.0)}\" y=\"${fmt_f1(y1 + 8.0)}\" font-size=\"10\" text-anchor=\"end\" fill=\"var(--iui-muted)\">${fmt_clean(b.ymax)}</text>")
+        out.push_str("<text x=\"${fmt_f1(x1 - 5.0)}\" y=\"${fmt_f1(y2)}\" font-size=\"10\" text-anchor=\"end\" fill=\"var(--iui-muted)\">${fmt_clean(b.ymin)}</text>")
+    }
+}
+
+priv fn d2d_render_point(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    let sx = d2d_map_x(d2d_eval(el.x1, vars, 0.0), b)
+    let sy = d2d_map_y(d2d_eval(el.y1, vars, 0.0), b)
+    let rr = d2d_eval(el.r, vars, 4.5)
+    let rad = if rr > 1.0 && rr < 32.0 { rr } else { 4.5 }
+    out.push_str("<circle data-d2d-el=\"${idx}\" cx=\"${fmt_f1(sx)}\" cy=\"${fmt_f1(sy)}\" r=\"${fmt_f1(rad)}\" fill=\"${el.color}\" stroke=\"var(--iui-card)\" stroke-width=\"1.5\"/>")
+    if !el.label.is_empty() {
+        out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1(sx + rad + 4.0)}\" y=\"${fmt_f1(sy + 3.0)}\" font-size=\"11\" font-weight=\"600\" fill=\"var(--iui-ink)\">${html_escape(el.label)}</text>")
+    }
+}
+
+priv fn d2d_render_segment(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    let sx1 = d2d_map_x(d2d_eval(el.x1, vars, 0.0), b)
+    let sy1 = d2d_map_y(d2d_eval(el.y1, vars, 0.0), b)
+    let sx2 = d2d_map_x(d2d_eval(el.x2, vars, 0.0), b)
+    let sy2 = d2d_map_y(d2d_eval(el.y2, vars, 0.0), b)
+    let dsh = if el.dash { " stroke-dasharray=\"5 4\"" } else { "" }
+    out.push_str("<line data-d2d-el=\"${idx}\" x1=\"${fmt_f1(sx1)}\" y1=\"${fmt_f1(sy1)}\" x2=\"${fmt_f1(sx2)}\" y2=\"${fmt_f1(sy2)}\" stroke=\"${el.color}\" stroke-width=\"${fmt_f1(el.width)}\" stroke-linecap=\"round\"${dsh}/>")
+    if !el.label.is_empty() {
+        out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1((sx1 + sx2) * 0.5)}\" y=\"${fmt_f1((sy1 + sy2) * 0.5 - 6.0)}\" font-size=\"10.5\" text-anchor=\"middle\" fill=\"${el.color}\">${html_escape(el.label)}</text>")
+    }
+}
+
+priv fn d2d_render_vector(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    let sx1 = d2d_map_x(d2d_eval(el.x1, vars, 0.0), b)
+    let sy1 = d2d_map_y(d2d_eval(el.y1, vars, 0.0), b)
+    let sx2 = d2d_map_x(d2d_eval(el.x2, vars, 0.0), b)
+    let sy2 = d2d_map_y(d2d_eval(el.y2, vars, 0.0), b)
+    let ang = std.f64.atan2(sy2 - sy1, sx2 - sx1)
+    let hl: f64 = 9.0
+    let ax1 = sx2 - hl * std.f64.cos(ang - 0.42)
+    let ay1 = sy2 - hl * std.f64.sin(ang - 0.42)
+    let ax2 = sx2 - hl * std.f64.cos(ang + 0.42)
+    let ay2 = sy2 - hl * std.f64.sin(ang + 0.42)
+    out.push_str("<g data-d2d-el=\"${idx}\">")
+    out.push_str("<line data-d2d-shaft x1=\"${fmt_f1(sx1)}\" y1=\"${fmt_f1(sy1)}\" x2=\"${fmt_f1(sx2)}\" y2=\"${fmt_f1(sy2)}\" stroke=\"${el.color}\" stroke-width=\"${fmt_f1(el.width)}\" stroke-linecap=\"round\"/>")
+    out.push_str("<polygon data-d2d-head points=\"${fmt_f1(sx2)},${fmt_f1(sy2)} ${fmt_f1(ax1)},${fmt_f1(ay1)} ${fmt_f1(ax2)},${fmt_f1(ay2)}\" fill=\"${el.color}\"/>")
+    out.push_str("</g>")
+    if !el.label.is_empty() {
+        out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1(sx2 + 6.0)}\" y=\"${fmt_f1(sy2 - 5.0)}\" font-size=\"11\" font-weight=\"600\" fill=\"${el.color}\">${html_escape(el.label)}</text>")
+    }
+}
+
+priv fn d2d_render_ray(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    if el.pts.len() < 2 { return }
+    let pb = std.bytes.Bytes.with_capacity(128)
+    let sx0: f64 = 0.0
+    let sy0: f64 = 0.0
+    let sx1: f64 = 0.0
+    let sy1: f64 = 0.0
+    for k in 0..el.pts.len() {
+        let sx = d2d_map_x(d2d_eval(el.pts[k].x, vars, 0.0), b)
+        let sy = d2d_map_y(d2d_eval(el.pts[k].y, vars, 0.0), b)
+        if k == 0 { sx0 = sx; sy0 = sy }
+        if k == 1 { sx1 = sx; sy1 = sy }
+        if k > 0 { pb.push_byte(32) }
+        pb.push_str("${fmt_f1(sx)},${fmt_f1(sy)}")
+    }
+    let mx = (sx0 + sx1) * 0.5
+    let my = (sy0 + sy1) * 0.5
+    let ang = std.f64.atan2(sy1 - sy0, sx1 - sx0)
+    let cl: f64 = 6.5
+    let cx1 = mx - cl * std.f64.cos(ang - 0.55)
+    let cy1 = my - cl * std.f64.sin(ang - 0.55)
+    let cx2 = mx - cl * std.f64.cos(ang + 0.55)
+    let cy2 = my - cl * std.f64.sin(ang + 0.55)
+    let dsh = if el.dash { " stroke-dasharray=\"5 4\"" } else { "" }
+    out.push_str("<g data-d2d-el=\"${idx}\">")
+    out.push_str("<polyline data-d2d-poly points=\"${bytes_to_str(pb)}\" fill=\"none\" stroke=\"${el.color}\" stroke-width=\"${fmt_f1(el.width)}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"${dsh}/>")
+    out.push_str("<path data-d2d-chev d=\"M${fmt_f1(cx1)},${fmt_f1(cy1)}L${fmt_f1(mx)},${fmt_f1(my)}L${fmt_f1(cx2)},${fmt_f1(cy2)}\" fill=\"none\" stroke=\"${el.color}\" stroke-width=\"${fmt_f1(el.width)}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
+    out.push_str("</g>")
+}
+
+priv fn d2d_lens_path(sub: str, cx: f64, cy: f64, half_h: f64) -> str {
+    if sub == "concave_lens" {
+        let w = std.f64.max(8.0, half_h * 0.22)
+        return "M${fmt_f1(cx - w)},${fmt_f1(cy - half_h)} L${fmt_f1(cx + w)},${fmt_f1(cy - half_h)} Q${fmt_f1(cx + 2.0)},${fmt_f1(cy)} ${fmt_f1(cx + w)},${fmt_f1(cy + half_h)} L${fmt_f1(cx - w)},${fmt_f1(cy + half_h)} Q${fmt_f1(cx - 2.0)},${fmt_f1(cy)} ${fmt_f1(cx - w)},${fmt_f1(cy - half_h)} Z"
+    }
+    if sub == "mirror" {
+        let curve = std.f64.max(6.0, half_h * 0.16)
+        return "M${fmt_f1(cx)},${fmt_f1(cy - half_h)} Q${fmt_f1(cx + curve)},${fmt_f1(cy)} ${fmt_f1(cx)},${fmt_f1(cy + half_h)}"
+    }
+    let bulge = std.f64.max(10.0, half_h * 0.28)
+    "M${fmt_f1(cx)},${fmt_f1(cy - half_h)} Q${fmt_f1(cx + bulge)},${fmt_f1(cy)} ${fmt_f1(cx)},${fmt_f1(cy + half_h)} Q${fmt_f1(cx - bulge)},${fmt_f1(cy)} ${fmt_f1(cx)},${fmt_f1(cy - half_h)} Z"
+}
+
+priv fn d2d_render_lens(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    let cx = d2d_map_x(d2d_eval(el.x1, vars, 0.0), b)
+    let cy = d2d_map_y(d2d_eval(el.y1, vars, 0.0), b)
+    let rv = d2d_eval(el.r, vars, 2.0)
+    if el.sub_kind == "circle" {
+        let rx = std.f64.abs(rv) / (b.xmax - b.xmin) * D2D_PLOT_W
+        let ry = std.f64.abs(rv) / (b.ymax - b.ymin) * D2D_PLOT_H
+        out.push_str("<ellipse data-d2d-el=\"${idx}\" cx=\"${fmt_f1(cx)}\" cy=\"${fmt_f1(cy)}\" rx=\"${fmt_f1(rx)}\" ry=\"${fmt_f1(ry)}\" fill=\"${el.fill}\" fill-opacity=\"${fmt_f2(el.opacity)}\" stroke=\"${el.stroke}\" stroke-width=\"${fmt_f1(el.width)}\"/>")
+    } else {
+        let half_h = (std.f64.abs(rv) / (b.ymax - b.ymin)) * D2D_PLOT_H * 0.5
+        let hh = if half_h < 18.0 { 48.0 } else { half_h }
+        let d = d2d_lens_path(el.sub_kind, cx, cy, hh)
+        let fstr = if el.sub_kind == "mirror" { "none" } else { el.fill }
+        let fop = if el.sub_kind == "mirror" { "0" } else { fmt_f2(el.opacity) }
+        out.push_str("<path data-d2d-el=\"${idx}\" d=\"${d}\" fill=\"${fstr}\" fill-opacity=\"${fop}\" stroke=\"${el.stroke}\" stroke-width=\"${fmt_f1(el.width)}\"/>")
+    }
+    if !el.label.is_empty() {
+        out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1(cx)}\" y=\"${fmt_f1(D2D_PAD_T + 12.0)}\" font-size=\"10.5\" text-anchor=\"middle\" font-weight=\"600\" fill=\"var(--iui-ink)\">${html_escape(el.label)}</text>")
+    }
+}
+
+priv fn d2d_render_angle(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    let cx = d2d_map_x(d2d_eval(el.x1, vars, 0.0), b)
+    let cy = d2d_map_y(d2d_eval(el.y1, vars, 0.0), b)
+    let rad_px = std.f64.max(14.0, std.f64.abs(d2d_eval(el.r, vars, 1.5)) / (b.xmax - b.xmin) * D2D_PLOT_W)
+    let a1 = d2d_eval(el.a1, vars, 0.0)
+    let a2 = d2d_eval(el.a2, vars, 45.0)
+    let r1 = a1 * D2D_DEG_TO_RAD
+    let r2 = a2 * D2D_DEG_TO_RAD
+    let sx = cx + rad_px * std.f64.cos(r1)
+    let sy = cy - rad_px * std.f64.sin(r1)
+    let ex = cx + rad_px * std.f64.cos(r2)
+    let ey = cy - rad_px * std.f64.sin(r2)
+    let diff = a2 - a1
+    let large = if std.f64.abs(diff) > 180.0 { "1" } else { "0" }
+    let sweep = if diff >= 0.0 { "0" } else { "1" }
+    let amid = (r1 + r2) * 0.5
+    let lx = cx + (rad_px + 13.0) * std.f64.cos(amid)
+    let ly = cy - (rad_px + 13.0) * std.f64.sin(amid) + 3.0
+    let deg_txt = if el.label.is_empty() { "${fmt_clean(std.f64.abs(diff))}°" } else { el.label }
+    let d = "M${fmt_f1(cx)},${fmt_f1(cy)}L${fmt_f1(sx)},${fmt_f1(sy)}A${fmt_f1(rad_px)},${fmt_f1(rad_px)} 0 ${large} ${sweep} ${fmt_f1(ex)},${fmt_f1(ey)}Z"
+    out.push_str("<path data-d2d-el=\"${idx}\" d=\"${d}\" fill=\"${el.color}\" fill-opacity=\"0.16\" stroke=\"${el.color}\" stroke-width=\"1.4\"/>")
+    out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1(lx)}\" y=\"${fmt_f1(ly)}\" font-size=\"10.5\" text-anchor=\"middle\" font-weight=\"600\" fill=\"${el.color}\">${html_escape(deg_txt)}</text>")
+}
+
+priv fn d2d_render_poly_rect(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    if el.kind == "rect" {
+        let rx = d2d_eval(el.x1, vars, 0.0)
+        let ry = d2d_eval(el.y1, vars, 0.0)
+        let rw = d2d_eval(el.x2, vars, 1.0)
+        let rh = d2d_eval(el.y2, vars, 1.0)
+        let sx = d2d_map_x(rx, b)
+        let sy = d2d_map_y(ry + rh, b)
+        let sw = std.f64.abs(d2d_map_x(rx + rw, b) - sx)
+        let sh = std.f64.abs(d2d_map_y(ry, b) - sy)
+        out.push_str("<rect data-d2d-el=\"${idx}\" x=\"${fmt_f1(sx)}\" y=\"${fmt_f1(sy)}\" width=\"${fmt_f1(sw)}\" height=\"${fmt_f1(sh)}\" rx=\"4\" fill=\"${el.fill}\" fill-opacity=\"${fmt_f2(el.opacity)}\" stroke=\"${el.stroke}\" stroke-width=\"${fmt_f1(el.width)}\"/>")
+        if !el.label.is_empty() {
+            out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1(sx + sw * 0.5)}\" y=\"${fmt_f1(sy + sh * 0.5 + 3.0)}\" font-size=\"10.5\" text-anchor=\"middle\" fill=\"var(--iui-ink)\">${html_escape(el.label)}</text>")
+        }
+        return
+    }
+    if el.pts.len() < 3 { return }
+    let pb = std.bytes.Bytes.with_capacity(128)
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    for k in 0..el.pts.len() {
+        let sx = d2d_map_x(d2d_eval(el.pts[k].x, vars, 0.0), b)
+        let sy = d2d_map_y(d2d_eval(el.pts[k].y, vars, 0.0), b)
+        cx += sx
+        cy += sy
+        if k > 0 { pb.push_byte(32) }
+        pb.push_str("${fmt_f1(sx)},${fmt_f1(sy)}")
+    }
+    let nf = el.pts.len().to_f64()
+    out.push_str("<polygon data-d2d-el=\"${idx}\" points=\"${bytes_to_str(pb)}\" fill=\"${el.fill}\" fill-opacity=\"${fmt_f2(el.opacity)}\" stroke=\"${el.stroke}\" stroke-width=\"${fmt_f1(el.width)}\"/>")
+    if !el.label.is_empty() {
+        out.push_str("<text data-d2d-el-lbl=\"${idx}\" x=\"${fmt_f1(cx / nf)}\" y=\"${fmt_f1(cy / nf + 3.0)}\" font-size=\"10.5\" text-anchor=\"middle\" fill=\"var(--iui-ink)\">${html_escape(el.label)}</text>")
+    }
+}
+
+priv fn d2d_render_elem(el: D2dElem, idx: u64, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    if el.kind == "point" { d2d_render_point(el, idx, b, vars, mut out); return }
+    if el.kind == "segment" { d2d_render_segment(el, idx, b, vars, mut out); return }
+    if el.kind == "vector" { d2d_render_vector(el, idx, b, vars, mut out); return }
+    if el.kind == "ray" { d2d_render_ray(el, idx, b, vars, mut out); return }
+    if el.kind == "lens" { d2d_render_lens(el, idx, b, vars, mut out); return }
+    if el.kind == "angle" { d2d_render_angle(el, idx, b, vars, mut out); return }
+    if el.kind == "polygon" || el.kind == "rect" { d2d_render_poly_rect(el, idx, b, vars, mut out) }
+}
+
+priv fn d2d_render_hotspots(elems: Vec<D2dElem>, b: D2dBounds, vars: Vec<FormulaVar>, mut out: std.bytes.Bytes) {
+    for i in 0..elems.len() {
+        let el = elems[i]
+        if el.kind != "hotspot" { continue }
+        let sx = d2d_map_x(d2d_eval(el.x1, vars, 0.0), b)
+        let sy = d2d_map_y(d2d_eval(el.y1, vars, 0.0), b)
+        let lp = sx / D2D_VW * 100.0
+        let tp = sy / D2D_VH * 100.0
+        let tone_attr = if el.tone.is_empty() { "" } else { " data-tone=\"${html_escape(el.tone)}\"" }
+        out.push_str("<button type=\"button\" class=\"iui-d2d-pin\" data-d2d-pin=\"${i}\" data-d2d-el=\"${i}\" aria-pressed=\"false\"${tone_attr} style=\"left:${fmt_f1(lp)}%;top:${fmt_f1(tp)}%\" data-label=\"${html_escape(el.label)}\" data-sub=\"${html_escape(el.sub)}\" data-detail=\"${html_escape(el.detail)}\" data-metrics=\"${html_escape(el.metrics_json)}\" aria-label=\"${html_escape(el.label)}\">${el.pin_idx}</button>")
+    }
+}
+
+priv fn d2d_push_sliders_json(sliders: Vec<D2dSlider>, mut jb: std.bytes.Bytes) {
+    jb.push_str(",\"sliders\":[")
+    for i in 0..sliders.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, sliders[i].id)
+        jb.push_str(",\"unit\":")
+        json_escape_push(mut jb, sliders[i].unit)
+        jb.push_str(",\"prefix\":")
+        json_escape_push(mut jb, sliders[i].prefix)
+        jb.push_byte(125)
+    }
+    jb.push_byte(93)
+}
+
+priv fn d2d_push_vars_json(vars: Vec<D2dVar>, mut jb: std.bytes.Bytes) {
+    jb.push_str(",\"vars\":[")
+    for i in 0..vars.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, vars[i].id)
+        jb.push_str(",\"expr\":")
+        json_escape_push(mut jb, vars[i].expr)
+        jb.push_byte(125)
+    }
+    jb.push_byte(93)
+}
+
+priv fn d2d_push_outputs_json(outs: Vec<D2dOutput>, mut jb: std.bytes.Bytes) {
+    jb.push_str(",\"outputs\":[")
+    for i in 0..outs.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"label\":")
+        json_escape_push(mut jb, outs[i].label)
+        jb.push_str(",\"expr\":")
+        json_escape_push(mut jb, outs[i].expr)
+        jb.push_str(",\"unit\":")
+        json_escape_push(mut jb, outs[i].unit)
+        jb.push_str(",\"prefix\":")
+        json_escape_push(mut jb, outs[i].prefix)
+        jb.push_byte(125)
+    }
+    jb.push_byte(93)
+}
+
+priv fn d2d_push_elems_json(elems: Vec<D2dElem>, mut jb: std.bytes.Bytes) {
+    jb.push_str(",\"elements\":[")
+    for i in 0..elems.len() {
+        let el = elems[i]
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"k\":")
+        json_escape_push(mut jb, el.kind)
+        jb.push_str(",\"s\":")
+        json_escape_push(mut jb, el.sub_kind)
+        jb.push_str(",\"x1\":")
+        json_escape_push(mut jb, el.x1)
+        jb.push_str(",\"y1\":")
+        json_escape_push(mut jb, el.y1)
+        jb.push_str(",\"x2\":")
+        json_escape_push(mut jb, el.x2)
+        jb.push_str(",\"y2\":")
+        json_escape_push(mut jb, el.y2)
+        jb.push_str(",\"r\":")
+        json_escape_push(mut jb, el.r)
+        jb.push_str(",\"a1\":")
+        json_escape_push(mut jb, el.a1)
+        jb.push_str(",\"a2\":")
+        json_escape_push(mut jb, el.a2)
+        jb.push_str(",\"l\":")
+        json_escape_push(mut jb, el.label)
+        jb.push_str(",\"pts\":[")
+        for p in 0..el.pts.len() {
+            if p > 0 { jb.push_byte(44) }
+            jb.push_byte(91)
+            json_escape_push(mut jb, el.pts[p].x)
+            jb.push_byte(44)
+            json_escape_push(mut jb, el.pts[p].y)
+            jb.push_byte(93)
+        }
+        jb.push_str("]}")
+    }
+    jb.push_byte(93)
+}
+
+priv fn d2d_build_cfg_json(
+    title: str,
+    b: D2dBounds,
+    sliders: Vec<D2dSlider>,
+    dvars: Vec<D2dVar>,
+    outs: Vec<D2dOutput>,
+    elems: Vec<D2dElem>,
+) -> str {
+    let jb = std.bytes.Bytes.with_capacity(768)
+    jb.push_str("{\"title\":")
+    json_escape_push(mut jb, title)
+    jb.push_str(",\"xr\":[${d2d_fmt_num(b.xmin)},${d2d_fmt_num(b.xmax)}],\"yr\":[${d2d_fmt_num(b.ymin)},${d2d_fmt_num(b.ymax)}]")
+    d2d_push_sliders_json(sliders, mut jb)
+    d2d_push_vars_json(dvars, mut jb)
+    d2d_push_outputs_json(outs, mut jb)
+    d2d_push_elems_json(elems, mut jb)
+    jb.push_byte(125)
+    bytes_to_str(jb)
+}
+
+pub fn render_diagram_2d(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_DIAGRAM2D)
+    ctx_css(mut ctx, CSS_DIAGRAM2D)
+    let raw_title = cur_str(c, "title", "2D Diagram")
+    let sub = cur_str(c, "subtitle", "")
+    let grid = cur_bool(c, "grid", true)
+    let axes = cur_bool(c, "axes", true)
+    let bounds = d2d_parse_bounds(c)
+    let sliders = d2d_parse_sliders(c)
+    let dvars = d2d_parse_vars(c)
+    let outputs = d2d_parse_outputs(c)
+    let elems = d2d_parse_elems(c)
+    let vars = d2d_build_vars(sliders, dvars)
+    let fid = ctx_next_id(mut ctx, "d2d")
+    let cfg_s = d2d_build_cfg_json(raw_title, bounds, sliders, dvars, outputs, elems)
+
+    out.push_str("<article id=\"${fid}\" class=\"iui-surface iui-stack iui-d2d\" data-iui-diagram2d=\"${html_escape(cfg_s)}\">")
+    out.push_str("<div><h3 class=\"iui-h3\">${html_escape(raw_title)}</h3>")
+    if !sub.is_empty() { out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>") }
+    out.push_str("</div>")
+
+    if outputs.len() > 0 {
+        let gcls = if outputs.len() >= 3 { "iui-trio" } else if outputs.len() == 2 { "iui-pair" } else { "iui-stack-sm" }
+        out.push_str("<div class=\"${gcls}\" aria-live=\"polite\">")
+        for i in 0..outputs.len() {
+            let txt = match eval_formula_public(outputs[i].expr, d2d_clone_vars(vars)) {
+                .Some(v) => fmt_formula_val(v, outputs[i].prefix, outputs[i].unit)
+                .None => "—"
+            }
+            let cls = if outputs[i].positive { "iui-num iui-pos" } else { "iui-num" }
+            out.push_str("<div><div class=\"iui-xs\">${html_escape(outputs[i].label)}</div><b class=\"${cls}\" style=\"font-size:clamp(18px,4.5vw,24px);margin:2px 0 0\" data-d2d-out=\"${i}\">${html_escape(txt)}</b></div>")
+        }
+        out.push_str("</div>")
+    }
+
+    out.push_str("<div class=\"iui-d2d-stage\">")
+    out.push_str("<svg class=\"iui-svg iui-d2d-svg\" viewBox=\"0 0 420 260\" role=\"img\" aria-label=\"${html_escape(raw_title)}\">")
+    d2d_render_grid_axes(bounds, grid, axes, mut out)
+    for i in 0..elems.len() {
+        d2d_render_elem(elems[i], i, bounds, d2d_clone_vars(vars), mut out)
+    }
+    out.push_str("</svg>")
+    d2d_render_hotspots(elems, bounds, d2d_clone_vars(vars), mut out)
+    out.push_str("</div>")
+
+    out.push_str("<div class=\"iui-d2d-drawer\" data-d2d-drawer hidden></div>")
+
+    if sliders.len() > 0 {
+        out.push_str("<div class=\"iui-rule iui-stack-sm iui-js-only\">")
+        for i in 0..sliders.len() {
+            let s = sliders[i]
+            let sname = html_escape(s.id)
+            let uid = "iui-d2d-${fid}-${sname}"
+            let sval_txt = fmt_formula_val(s.value, s.prefix, s.unit)
+            out.push_str("<div><div class=\"iui-between\"><label class=\"iui-sub\" for=\"${uid}\">${html_escape(s.label)}</label><b data-d2d-sval=\"${sname}\">${html_escape(sval_txt)}</b></div>")
+            out.push_str("<input id=\"${uid}\" name=\"${uid}\" class=\"iui-range\" type=\"range\" data-d2d-var=\"${sname}\" min=\"${d2d_fmt_num(s.min)}\" max=\"${d2d_fmt_num(s.max)}\" step=\"${d2d_fmt_num(s.step)}\" value=\"${d2d_fmt_num(s.value)}\" aria-label=\"${html_escape(s.label)}\"></div>")
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("</article>")
+}
+
+pub fn push_diagram2d_css(mut b: std.bytes.Bytes) {
+    b.push_str(".iui-d2d-stage{position:relative;width:100%;border-radius:10px;background:var(--iui-soft);border:1px solid var(--iui-line);overflow:hidden}")
+    b.push_str(".iui-d2d-svg{display:block;width:100%;height:auto}")
+    b.push_str(".iui-d2d-pin{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:999px;border:2px solid var(--iui-card);background:var(--iui-blue);color:#fff;font-size:11px;font-weight:700;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:0 2px 6px rgba(0,0,0,.28);transition:transform .12s ease,background .12s ease}")
+    b.push_str(".iui-d2d-pin:hover,.iui-d2d-pin[aria-pressed=true]{transform:translate(-50%,-50%) scale(1.16)}")
+    b.push_str(".iui-d2d-pin[data-tone=ok]{background:var(--iui-green)}.iui-d2d-pin[data-tone=warn]{background:var(--iui-amber)}.iui-d2d-pin[data-tone=err]{background:var(--iui-red)}")
+    b.push_str(".iui-d2d-drawer{padding:10px 12px;border-radius:8px;background:var(--iui-soft);border:1px solid var(--iui-line);display:grid;gap:6px;font-size:13px}")
+}
+
+pub fn push_diagram2d_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-diagram2d]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-diagram2d')),ins=root.querySelectorAll('input[data-d2d-var]'),outs=root.querySelectorAll('[data-d2d-out]'),drawer=root.querySelector('[data-d2d-drawer]'),pins=root.querySelectorAll('[data-d2d-pin]');\n")
+    b.push_str("  var xr=cfg.xr||[-10,10],yr=cfg.yr||[-6,6],dx=Math.max(1e-6,xr[1]-xr[0]),dy=Math.max(1e-6,yr[1]-yr[0]);\n")
+    b.push_str("  var smap={};(cfg.sliders||[]).forEach(function(s){smap[s.id]=s;});\n")
+    b.push_str("  function mx(x){return 36+((x-xr[0])/dx)*368;}\n")
+    b.push_str("  function my(y){return 16+((yr[1]-y)/dy)*218;}\n")
+    b.push_str("  function ev(e,vs,fb){var fn=window.iuiEvalExpr;if(typeof fn!=='function')return fb||0;var r=fn(e,vs);return isFinite(r)?r:(fb||0);}\n")
+    b.push_str("  function fv(v,pre,u){var n=Math.abs(v)>=100?Math.round(v).toLocaleString('en-US'):(Math.round(v*100)/100).toString();return (pre||'')+n+(u?(u==='%'?'%':' '+u):'');}\n")
+    b.push_str("  function f1(v){return v.toFixed(1);}\n")
+    b.push_str("  function lensPath(sub,cx,cy,hh){if(sub==='concave_lens'){var w=Math.max(8,hh*0.22);return 'M'+f1(cx-w)+','+f1(cy-hh)+' L'+f1(cx+w)+','+f1(cy-hh)+' Q'+f1(cx+2)+','+f1(cy)+' '+f1(cx+w)+','+f1(cy+hh)+' L'+f1(cx-w)+','+f1(cy+hh)+' Q'+f1(cx-2)+','+f1(cy)+' '+f1(cx-w)+','+f1(cy-hh)+' Z';}if(sub==='mirror'){var cv=Math.max(6,hh*0.16);return 'M'+f1(cx)+','+f1(cy-hh)+' Q'+f1(cx+cv)+','+f1(cy)+' '+f1(cx)+','+f1(cy+hh);}var bg=Math.max(10,hh*0.28);return 'M'+f1(cx)+','+f1(cy-hh)+' Q'+f1(cx+bg)+','+f1(cy)+' '+f1(cx)+','+f1(cy+hh)+' Q'+f1(cx-bg)+','+f1(cy)+' '+f1(cx)+','+f1(cy-hh)+' Z';}\n")
+    b.push_str("  function update(){\n")
+    b.push_str("    var vars={};ins.forEach(function(i){var k=i.getAttribute('data-d2d-var'),v=+i.value,sl=smap[k]||{};vars[k]=v;var sv=root.querySelector('[data-d2d-sval=\"'+k+'\"]');if(sv)sv.textContent=fv(v,sl.prefix,sl.unit);});\n")
+    b.push_str("    (cfg.vars||[]).forEach(function(dv){vars[dv.id]=ev(dv.expr,vars,0);});\n")
+    b.push_str("    (cfg.outputs||[]).forEach(function(o,idx){if(outs[idx])outs[idx].textContent=fv(ev(o.expr,vars,0),o.prefix,o.unit);});\n")
+    b.push_str("    (cfg.elements||[]).forEach(function(el,idx){var node=root.querySelector('[data-d2d-el=\"'+idx+'\"]');if(!node)return;var lbl=root.querySelector('[data-d2d-el-lbl=\"'+idx+'\"]');\n")
+    b.push_str("      if(el.k==='point'){var px=mx(ev(el.x1,vars,0)),py=my(ev(el.y1,vars,0)),pr=Math.max(1,Math.min(32,ev(el.r,vars,4.5)));node.setAttribute('cx',f1(px));node.setAttribute('cy',f1(py));node.setAttribute('r',f1(pr));if(lbl){lbl.setAttribute('x',f1(px+pr+4));lbl.setAttribute('y',f1(py+3));}}\n")
+    b.push_str("      else if(el.k==='segment'){var x1=mx(ev(el.x1,vars,0)),y1=my(ev(el.y1,vars,0)),x2=mx(ev(el.x2,vars,0)),y2=my(ev(el.y2,vars,0));node.setAttribute('x1',f1(x1));node.setAttribute('y1',f1(y1));node.setAttribute('x2',f1(x2));node.setAttribute('y2',f1(y2));if(lbl){lbl.setAttribute('x',f1((x1+x2)/2));lbl.setAttribute('y',f1((y1+y2)/2-6));}}\n")
+    b.push_str("      else if(el.k==='vector'){var vx1=mx(ev(el.x1,vars,0)),vy1=my(ev(el.y1,vars,0)),vx2=mx(ev(el.x2,vars,0)),vy2=my(ev(el.y2,vars,0)),a=Math.atan2(vy2-vy1,vx2-vx1),hl=9;var sh=node.querySelector('[data-d2d-shaft]'),hd=node.querySelector('[data-d2d-head]');if(sh){sh.setAttribute('x1',f1(vx1));sh.setAttribute('y1',f1(vy1));sh.setAttribute('x2',f1(vx2));sh.setAttribute('y2',f1(vy2));}if(hd)hd.setAttribute('points',f1(vx2)+','+f1(vy2)+' '+f1(vx2-hl*Math.cos(a-0.42))+','+f1(vy2-hl*Math.sin(a-0.42))+' '+f1(vx2-hl*Math.cos(a+0.42))+','+f1(vy2-hl*Math.sin(a+0.42)));if(lbl){lbl.setAttribute('x',f1(vx2+6));lbl.setAttribute('y',f1(vy2-5));}}\n")
+    b.push_str("      else if(el.k==='ray'&&(el.pts||[]).length>=2){var ps=el.pts.map(function(pt){return [mx(ev(pt[0],vars,0)),my(ev(pt[1],vars,0))];});var pl=node.querySelector('[data-d2d-poly]'),ch=node.querySelector('[data-d2d-chev]');if(pl)pl.setAttribute('points',ps.map(function(p){return f1(p[0])+','+f1(p[1]);}).join(' '));if(ch){var mxp=(ps[0][0]+ps[1][0])/2,myp=(ps[0][1]+ps[1][1])/2,ra=Math.atan2(ps[1][1]-ps[0][1],ps[1][0]-ps[0][0]),cl=6.5;ch.setAttribute('d','M'+f1(mxp-cl*Math.cos(ra-0.55))+','+f1(myp-cl*Math.sin(ra-0.55))+'L'+f1(mxp)+','+f1(myp)+'L'+f1(mxp-cl*Math.cos(ra+0.55))+','+f1(myp-cl*Math.sin(ra+0.55)));}}\n")
+    b.push_str("      else if(el.k==='lens'){var lx=mx(ev(el.x1,vars,0)),ly=my(ev(el.y1,vars,0)),lr=Math.abs(ev(el.r,vars,2));if(el.s==='circle'){node.setAttribute('cx',f1(lx));node.setAttribute('cy',f1(ly));node.setAttribute('rx',f1(lr/dx*368));node.setAttribute('ry',f1(lr/dy*218));}else{var hh=Math.max(18,lr/dy*218*0.5);node.setAttribute('d',lensPath(el.s,lx,ly,hh));}if(lbl)lbl.setAttribute('x',f1(lx));}\n")
+    b.push_str("      else if(el.k==='angle'){var acx=mx(ev(el.x1,vars,0)),acy=my(ev(el.y1,vars,0)),ar=Math.max(14,Math.abs(ev(el.r,vars,1.5))/dx*368),a1=ev(el.a1,vars,0),a2=ev(el.a2,vars,45),r1=a1*Math.PI/180,r2=a2*Math.PI/180,df=a2-a1,lg=Math.abs(df)>180?1:0,sw=df>=0?0:1;node.setAttribute('d','M'+f1(acx)+','+f1(acy)+'L'+f1(acx+ar*Math.cos(r1))+','+f1(acy-ar*Math.sin(r1))+'A'+f1(ar)+','+f1(ar)+' 0 '+lg+' '+sw+' '+f1(acx+ar*Math.cos(r2))+','+f1(acy-ar*Math.sin(r2))+'Z');if(lbl){var am=(r1+r2)/2;lbl.setAttribute('x',f1(acx+(ar+13)*Math.cos(am)));lbl.setAttribute('y',f1(acy-(ar+13)*Math.sin(am)+3));if(!el.l)lbl.textContent=(Math.round(Math.abs(df)*10)/10)+'°';}}\n")
+    b.push_str("      else if(el.k==='rect'){var rx=ev(el.x1,vars,0),ry=ev(el.y1,vars,0),rw=ev(el.x2,vars,1),rh=ev(el.y2,vars,1),sx=mx(rx),sy=my(ry+rh),sw=Math.abs(mx(rx+rw)-sx),sh=Math.abs(my(ry)-sy);node.setAttribute('x',f1(sx));node.setAttribute('y',f1(sy));node.setAttribute('width',f1(sw));node.setAttribute('height',f1(sh));if(lbl){lbl.setAttribute('x',f1(sx+sw/2));lbl.setAttribute('y',f1(sy+sh/2+3));}}\n")
+    b.push_str("      else if(el.k==='polygon'&&(el.pts||[]).length>=3){var pps=el.pts.map(function(pt){return [mx(ev(pt[0],vars,0)),my(ev(pt[1],vars,0))];});node.setAttribute('points',pps.map(function(p){return f1(p[0])+','+f1(p[1]);}).join(' '));}\n")
+    b.push_str("      else if(el.k==='hotspot'){var hx=mx(ev(el.x1,vars,0)),hy=my(ev(el.y1,vars,0));node.style.left=f1(hx/420*100)+'%';node.style.top=f1(hy/260*100)+'%';}\n")
+    b.push_str("    });\n")
+    b.push_str("  }\n")
+    b.push_str("  ins.forEach(function(i){i.addEventListener('input',update);});\n")
+    b.push_str("  pins.forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("    pins.forEach(function(x){x.setAttribute('aria-pressed',String(x===btn));});\n")
+    b.push_str("    var t=btn.getAttribute('data-label')||'',sb=btn.getAttribute('data-sub')||'',det=btn.getAttribute('data-detail')||'',ms=[];\n")
+    b.push_str("    try{ms=JSON.parse(btn.getAttribute('data-metrics')||'[]');}catch(e){ms=[];}\n")
+    b.push_str("    if(drawer){var h='<div class=\"iui-between\"><b>'+iuiEsc(t)+'</b><span class=\"iui-xs\">'+iuiEsc(sb)+'</span></div>';if(det)h+='<div class=\"iui-sub\">'+iuiEsc(det)+'</div>';if(ms.length)h+='<div class=\"iui-stack-sm\" style=\"gap:4px\">'+ms.map(function(m){return '<div class=\"iui-between iui-xs\"><span>'+iuiEsc(m[0])+'</span><b style=\"color:var(--iui-ink)\">'+iuiEsc(m[1])+'</b></div>';}).join('')+'</div>';drawer.innerHTML=h;drawer.hidden=false;}\n")
+    b.push_str("    iuiSelect('diagram_2d',t,t+(det?(': '+det):''),btn);\n")
+    b.push_str("  });});\n")
+    b.push_str("});\n")
+}

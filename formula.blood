@@ -7,7 +7,7 @@ priv const BIT_FORMULA: u64 = 131072
 priv const MAX_FORMULA_DEPTH: u64 = 32
 priv const FORMULA_EPS: f64 = 0.000000000001
 
-priv struct FormulaVar {
+pub struct FormulaVar {
     pub name: str
     pub val: f64
 }
@@ -178,22 +178,54 @@ priv fn fp_read_args(mut p: FormulaParser) -> Vec<f64> {
     args
 }
 
+priv fn fp_apply_unary(mut p: FormulaParser, name: str, x: f64) -> Option<f64> {
+    if name == "abs" { return .Some(std.f64.abs(x)) }
+    if name == "round" { return .Some(std.f64.round(x)) }
+    if name == "floor" { return .Some(std.f64.floor(x)) }
+    if name == "ceil" { return .Some(std.f64.ceil(x)) }
+    if name == "sin" { return .Some(std.f64.sin(x)) }
+    if name == "cos" { return .Some(std.f64.cos(x)) }
+    if name == "tan" {
+        if std.f64.abs(std.f64.cos(x)) < FORMULA_EPS { p.ok = false; return .Some(0.0) }
+        return .Some(std.f64.tan(x))
+    }
+    if name == "exp" {
+        let r = std.f64.exp(x)
+        if !std.f64.is_finite(r) { p.ok = false; return .Some(0.0) }
+        return .Some(r)
+    }
+    if name == "sqrt" {
+        if x < 0.0 { p.ok = false; return .Some(0.0) }
+        return .Some(std.f64.sqrt(x))
+    }
+    if name == "ln" {
+        if x <= 0.0 { p.ok = false; return .Some(0.0) }
+        return .Some(std.f64.ln(x))
+    }
+    if name == "log10" {
+        if x <= 0.0 { p.ok = false; return .Some(0.0) }
+        return .Some(std.f64.log10(x))
+    }
+    .None
+}
+
 priv fn fp_apply_fn(mut p: FormulaParser, name: str, args: Vec<f64>) -> f64 {
     let n = args.len()
-    if name == "abs" && n == 1 { return std.f64.abs(args[0]) }
-    if name == "round" && n == 1 { return std.f64.round(args[0]) }
-    if name == "floor" && n == 1 { return std.f64.floor(args[0]) }
-    if name == "ceil" && n == 1 { return std.f64.ceil(args[0]) }
-    if name == "sqrt" && n == 1 {
-        if args[0] < 0.0 { p.ok = false; return 0.0 }
-        return std.f64.sqrt(args[0])
+    if n == 1 {
+        if fp_apply_unary(mut p, name, args[0]) is .Some(v) {
+            return v
+        }
     }
-    if name == "log10" && n == 1 {
-        if args[0] <= 0.0 { p.ok = false; return 0.0 }
-        return std.f64.log10(args[0])
+    if n == 2 {
+        if name == "min" { return std.f64.min(args[0], args[1]) }
+        if name == "max" { return std.f64.max(args[0], args[1]) }
+        if name == "pow" {
+            let r = std.f64.pow(args[0], args[1])
+            if !std.f64.is_finite(r) { p.ok = false; return 0.0 }
+            return r
+        }
+        if name == "atan2" { return std.f64.atan2(args[0], args[1]) }
     }
-    if name == "min" && n == 2 { return std.f64.min(args[0], args[1]) }
-    if name == "max" && n == 2 { return std.f64.max(args[0], args[1]) }
     if name == "clamp" && n == 3 {
         return std.f64.min(std.f64.max(args[0], args[1]), args[2])
     }
@@ -228,6 +260,10 @@ priv fn fp_parse_primary(mut p: FormulaParser) -> f64 {
             let opt = fp_lookup_var(p, name)
             if opt is .Some(v) {
                 res = v
+            } else if name == "pi" {
+                res = std.f64.PI
+            } else if name == "e" {
+                res = std.f64.E
             } else {
                 p.ok = false
             }
@@ -337,6 +373,10 @@ priv fn fp_parse_expr(mut p: FormulaParser) -> f64 {
     acc
 }
 
+pub fn eval_formula_public(expr: str, vars: Vec<FormulaVar>) -> Option<f64> {
+    eval_formula_vars(expr, vars)
+}
+
 priv fn eval_formula_vars(expr: str, vars: Vec<FormulaVar>) -> Option<f64> {
     if expr.trim().is_empty() || expr.len() > 512 {
         return .None
@@ -350,7 +390,7 @@ priv fn eval_formula_vars(expr: str, vars: Vec<FormulaVar>) -> Option<f64> {
     .Some(val)
 }
 
-priv fn fmt_formula_val(val: f64, prefix: str, unit: str) -> str {
+pub fn fmt_formula_val(val: f64, prefix: str, unit: str) -> str {
     let num = if prefix == "$" || unit == "$" {
         fmt_int_commas(std.f64.round(val).to_i64())
     } else {
