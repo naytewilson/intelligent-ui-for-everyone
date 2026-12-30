@@ -56,7 +56,7 @@
             { "type": "ray", "points": [["-d_o", "h_o"], [0, 0], ["d_i", "h_i"]], "color": "green" },
             { "type": "ray", "points": [["-d_o", "h_o"], [0, "h_i"], ["d_i", "h_i"]], "color": "amber", "dash": true },
             { "type": "hotspot", "x": 0, "y": 8.5, "label": "Principal plane", "sub": "x = 0 cm", "detail": "Thin-lens idealization refracts all paraxial rays at the single plane x = 0.", "tone": "info" },
-            { "type": "hotspot", "x": "d_i", "y": "h_i", "label": "Converging focus", "sub": "Real image tip", "detail": "All three principal rays intersect here when d_o > f, confirming an inverted real image.", "tone": "ok" }
+            { "type": "hotspot", "x": "d_i + 5", "y": "h_i - 1.5", "label": "Converging focus", "sub": "Real image tip", "detail": "All three principal rays intersect here when d_o > f, confirming an inverted real image.", "tone": "ok" }
           ]
         }
       ]
@@ -201,15 +201,15 @@
             { "id": "west", "label": "US-West", "value": "Burst", "tone": "blue", "detail": "Illustrative cloud compute & CI region." }
           ],
           "routes": [
-            { "from": [44.3, -69.8], "to": [43.65, -70.25], "label": "LAN", "color": "green", "detail": "Direct Tailscale / LAN sync between Neo and Dell." },
-            { "from": [43.65, -70.25], "to": [37.77, -122.42], "label": "Git / CI", "color": "blue", "dash": true, "detail": "Non-force git push & cloud burst artifact sync." }
+            { "from": [44.3, -69.8], "to": [41.5, -75.0], "label": "LAN", "color": "green", "detail": "Direct Tailscale / LAN sync between Neo and Dell." },
+            { "from": [41.5, -75.0], "to": [37.77, -122.42], "label": "Git / CI", "color": "blue", "dash": true, "detail": "Non-force git push & cloud burst artifact sync." }
           ],
           "pins": [
             {
               "id": "neo",
-              "label": "Neo (Maine)",
-              "lat": 44.3,
-              "lon": -69.8,
+              "label": "Neo",
+              "lat": 45.8,
+              "lon": -68.5,
               "tone": "green",
               "sub": "macOS arm64 · A18 Pro",
               "detail": "Owns anvil_core, Apple9 Metal 4 validation, and native macOS iui binary.",
@@ -220,9 +220,9 @@
             },
             {
               "id": "dell",
-              "label": "Dell (anvil-node-02)",
-              "lat": 43.65,
-              "lon": -70.25,
+              "label": "Dell",
+              "lat": 39.2,
+              "lon": -78.2,
               "tone": "blue",
               "sub": "Linux x86_64 · NVMe",
               "detail": "Portable execution node running Blood builds, tests, Wasm builds, and CI.",
@@ -233,7 +233,7 @@
             },
             {
               "id": "cloud",
-              "label": "Cloud Region",
+              "label": "Cloud",
               "lat": 37.77,
               "lon": -122.42,
               "tone": "violet",

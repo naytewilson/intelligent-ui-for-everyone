@@ -529,7 +529,11 @@ pub fn render_radial_gauges(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std
 }
 
 pub fn render_donut(c: std.json.Cursor, mut out: std.bytes.Bytes) {
-    let .Some(sl_cur) = cur_opt_field(c, "slices") else { return }
+    let sl_opt = cur_opt_field(c, "slices")
+    if sl_opt is .None { sl_opt = cur_opt_field(c, "data") }
+    if sl_opt is .None { sl_opt = cur_opt_field(c, "entries") }
+    if sl_opt is .None { sl_opt = cur_opt_field(c, "items") }
+    let .Some(sl_cur) = sl_opt else { return }
     let raw_labels = Vec.new<str>()
     let raw_values = Vec.new<f64>()
     let raw_colors = Vec.new<str>()

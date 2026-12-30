@@ -42,9 +42,44 @@ priv struct DistMarker {
     pub color: str
 }
 
+priv fn cur_table_rows(c: std.json.Cursor) -> Option<std.json.Cursor> {
+    let r = cur_opt_field(c, "rows")
+    if r is .Some(_) { return r }
+    let d = cur_opt_field(c, "data")
+    if d is .Some(_) { return d }
+    let e = cur_opt_field(c, "entries")
+    if e is .Some(_) { return e }
+    cur_opt_field(c, "items")
+}
+
+priv fn infer_table_cols(c: std.json.Cursor) -> Vec<TableCol> {
+    let cols = Vec.new<TableCol>()
+    let .Some(rc) = cur_table_rows(c) else { return cols }
+    let ra = rc
+    let first_opt = ra.next_elem() catch { std.json.Bad { .. } => return cols }
+    let .Some(first) = first_opt else { return cols }
+    let probes = ["name", "label", "title", "key", "id", "host", "type", "metric", "value", "val", "score", "count", "before", "after", "delta", "unit", "status", "state", "note"]
+    for i in 0..probes.len() {
+        let k = probes[i].clone()
+        if cur_opt_field(first, k) is .Some(_) {
+            cols.push(TableCol {
+                key: k.clone(),
+                label: k,
+                align: "left",
+                bar: false,
+                unit: "",
+                max_val: 0.0,
+            })
+        }
+    }
+    cols
+}
+
 pub fn parse_table_cols(c: std.json.Cursor) -> Vec<TableCol> {
     let cols = Vec.new<TableCol>()
-    let .Some(cc) = cur_opt_field(c, "columns") else { return cols }
+    let cc_opt = cur_opt_field(c, "columns")
+    if cc_opt is .None { cc_opt = cur_opt_field(c, "cols") }
+    let .Some(cc) = cc_opt else { return infer_table_cols(c) }
     let ca = cc
     let i: u64 = 0
     loop () {
@@ -110,7 +145,7 @@ priv fn compute_table_col_maxes(c: std.json.Cursor, cols: Vec<TableCol>) -> Vec<
         }
     }
     if !need_scan { return maxes }
-    let .Some(rc) = cur_opt_field(c, "rows") else { return maxes }
+    let .Some(rc) = cur_table_rows(c) else { return maxes }
     let ra = rc
     let ri: u64 = 0
     loop () {
@@ -173,7 +208,7 @@ pub fn render_data_table(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.by
     }
     out.push_str("</tr></thead><tbody>")
 
-    if cur_opt_field(c, "rows") is .Some(rc) {
+    if cur_table_rows(c) is .Some(rc) {
         let ra = rc
         let ri: u64 = 0
         loop () {

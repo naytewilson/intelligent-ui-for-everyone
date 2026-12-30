@@ -709,7 +709,7 @@ priv fn d2d_build_cfg_json(
 
 pub fn render_diagram_2d(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, FEAT_DIAGRAM2D)
-    ctx_css(mut ctx, CSS_DIAGRAM2D)
+    ctx_css(mut ctx, CSS_DIAGRAM2D | CSS_CONTROLS)
     let raw_title = cur_str(c, "title", "2D Diagram")
     let sub = cur_str(c, "subtitle", "")
     let grid = cur_bool(c, "grid", true)

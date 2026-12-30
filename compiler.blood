@@ -268,7 +268,7 @@ pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, st
 
 pub fn catalog_json() -> str {
     let b = std.bytes.Bytes.with_capacity(5120)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.5.0\",\"canonical_count\":40,\"alias_count\":51,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.5.0\",\"canonical_count\":40,\"total_entries\":41,\"alias_count\":51,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
     b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag scrubbing, legend toggle, annotations, and optional log scale\"},")
@@ -305,7 +305,7 @@ pub fn catalog_json() -> str {
     b.push_str("{\"type\":\"distribution\",\"use\":\"Statistical histogram with p50/p95/p99 quantiles, box/whisker plot, and optional markers\"},")
     b.push_str("{\"type\":\"code_diff\",\"use\":\"Mobile-safe syntax-safe code diff card with add/del/ctx gutter\"},")
     b.push_str("{\"type\":\"prose\",\"use\":\"Narrative prose or callout block with inline interactive [[var_id|Label]] tokens linked to calculators/diagrams\"},")
-    b.push_str("{\"type\":\"math_eq\",\"use\":\"Zero-CDN TeX-lite equation renderer (\\frac, \\sqrt, \\sum, Greek) with optional live_expr readout\"},")
+    b.push_str("{\"type\":\"math_eq\",\"use\":\"Zero-CDN TeX-lite equation renderer (\\\\frac, \\\\sqrt, \\\\sum, Greek) with optional live_expr readout\"},")
     b.push_str("{\"type\":\"diagram_2d\",\"use\":\"Analytical 2D geometry/optics/vector SVG diagram driven by sliders, derived vars, rays, lenses, angles, and hotspot pins\"},")
     b.push_str("{\"type\":\"scenario_table\",\"use\":\"Interactive spreadsheet/what-if planner with toggleable rows, editable numeric cells, live row_expr, SUM/COUNT totals, and share bar\"},")
     b.push_str("{\"type\":\"code_walkthrough\",\"use\":\"Interactive step-by-step code execution stepper with highlighted lines, memory cells, and mutated variable badges\"},")

@@ -45,6 +45,8 @@ priv struct ScTotal {
 priv fn fmt_sc_val(val: f64, prefix: str, unit: str) -> str {
     let num = if std.f64.abs(val) >= 100.0 {
         fmt_int_commas(std.f64.round(val).to_i64())
+    } else if prefix == "$" {
+        fmt_f2(val)
     } else {
         fmt_clean(val)
     }
@@ -819,7 +821,7 @@ pub fn push_advanced_css(mut b: std.bytes.Bytes, css_mask: u64) {
         b.push_str("@media(max-width:440px){.iui-sc-tbl thead{display:none}.iui-sc-tbl,.iui-sc-tbl tbody,.iui-sc-tbl tr,.iui-sc-tbl td{display:block;width:100%}.iui-sc-row{border:1px solid var(--iui-line);border-radius:12px;padding:8px 10px;margin-bottom:8px;background:var(--iui-paper)}.iui-sc-tbl td{border:0;padding:4px 0;display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:right}.iui-sc-tbl td::before{content:attr(data-label);color:var(--iui-dim);font-size:12px;font-weight:500;text-align:left;flex-shrink:0}.iui-sc-num{width:88px}}\n")
     }
     if (css_mask & CSS_WALKTHROUGH) != 0 {
-        b.push_str(".iui-wt-lang{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding:3px 8px;border-radius:99px;background:var(--iui-paper);border:1px solid var(--iui-line);color:var(--iui-dim)}")
+        b.push_str(".iui-wt-lang{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding:3px 8px;border-radius:99px;background:var(--iui-paper);border:1px solid var(--iui-line);color:var(--iui-dim);flex-shrink:0;white-space:nowrap}")
         b.push_str(".iui-wt-ctrl{display:flex;align-items:center;gap:8px}")
         b.push_str(".iui-wt-ctrl .iui-range{flex:1;min-width:60px}")
         b.push_str(".iui-wt-btn{border:1px solid var(--iui-line);background:var(--iui-paper);color:var(--iui-ink);border-radius:8px;padding:5px 10px;font:600 12px/1 inherit;cursor:pointer;flex-shrink:0}")
