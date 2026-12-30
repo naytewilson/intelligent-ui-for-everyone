@@ -54,9 +54,10 @@ Point any MCP client at `./iui mcp` over stdio:
 ```
 
 Tools exposed (`MCP 2025-11-25` & `2026-07-28`):
-- `iui_render` — compiles a JSON `spec` (or `spec_json`) into self-contained HTML (returns HTML and/or writes directly to `output_path` with CSP tier & validation warnings).
+- `iui_render` — compiles a JSON `spec` (or `spec_json`) into an interactive visual **rendered directly inline via SEP-1865 MCP App (`ui://intelligent-ui/viewer.html`, `text/html;profile=mcp-app`, `scrollable: false`)** and/or saved as self-contained HTML (`inline: true` emits flush transparent `<agent-embed>` mode).
 - `iui_validate` — validates a spec without emitting HTML.
 - `iui_catalog` — returns the compact 29-primitive catalog so any model picks the right blocks on turn 1.
+- Resource `ui://intelligent-ui/viewer.html` — embeds the bundled `@modelcontextprotocol/ext-apps` SDK directly inside the pure-Blood binary (zero runtime Node dependency) for live theme sync and zero-scroll inline chat rendering.
 
 ### Install the Cross-Agent Skill
 

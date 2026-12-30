@@ -8,3 +8,5 @@ target/
 /bin/
 .DS_Store
 scratch/
+app/node_modules/
+app/dist/

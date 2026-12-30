@@ -5,6 +5,10 @@ namespace iui
 pub struct CompileResult {
     pub ok: bool
     pub html: str
+    pub body_html: str
+    pub title: str
+    pub theme: str
+    pub inline_mode: bool
     pub error: str
     pub warnings: Vec<str>
     pub block_count: u64
@@ -17,6 +21,10 @@ priv fn fail_result(msg: str) -> CompileResult {
     CompileResult {
         ok: false,
         html: "",
+        body_html: "",
+        title: "",
+        theme: "auto",
+        inline_mode: false,
         error: msg.clone(),
         warnings: Vec.new<str>(),
         block_count: 0,
@@ -132,6 +140,10 @@ priv fn pick_csp_tier(has_script: bool, has_remote: bool) -> CspTier {
 }
 
 pub fn compile_json(src: str, theme_override: str) -> CompileResult {
+    compile_json_layout(src, theme_override, .Standalone)
+}
+
+pub fn compile_json_layout(src: str, theme_override: str, layout: LayoutMode) -> CompileResult {
     let trimmed = src.trim()
     if trimmed.is_empty() {
         return fail_result("empty JSON input")
@@ -154,6 +166,10 @@ pub fn compile_json(src: str, theme_override: str) -> CompileResult {
     let subtitle = cur_str(root, "subtitle", "")
     let footnote = cur_str(root, "footnote", "")
     let theme = if !theme_override.is_empty() { theme_override.clone() } else { cur_str(root, "theme", "auto") }
+    let inline_mode = match layout {
+        .Inline => true
+        .Standalone => cur_bool(root, "inline", false)
+    }
 
     let ctx = ctx_new()
     let body = std.bytes.Bytes.with_capacity(8192)
@@ -184,15 +200,20 @@ pub fn compile_json(src: str, theme_override: str) -> CompileResult {
     }
     body.push_str("</main>")
 
+    let body_html = bytes_to_str(body)
     let has_script = ctx.features != 0
     let tier = pick_csp_tier(has_script, ctx.has_remote_images)
-    let doc = std.bytes.Bytes.with_capacity(body.len() + 10240)
+    let doc = std.bytes.Bytes.with_capacity(body_html.len() + 10240)
     doc.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
     doc.push_str(csp_meta(tier))
     doc.push_str("\n<title>${html_escape(title)}</title>\n<style>\n")
     doc.push_str(stylesheet_css(theme))
-    doc.push_str("</style>\n</head>\n<body>\n")
-    doc.push_bytes(body.view_of())
+    if inline_mode {
+        doc.push_str("</style>\n</head>\n<body class=\"iui-inline\">\n")
+    } else {
+        doc.push_str("</style>\n</head>\n<body>\n")
+    }
+    doc.push_str(body_html)
     if has_script {
         doc.push_str("\n")
         doc.push_str(emit_runtime_script(ctx.features))
@@ -202,6 +223,10 @@ pub fn compile_json(src: str, theme_override: str) -> CompileResult {
     CompileResult {
         ok: true,
         html: bytes_to_str(doc),
+        body_html: body_html,
+        title: title,
+        theme: theme,
+        inline_mode: inline_mode,
         error: "",
         warnings: ctx.warnings,
         block_count: block_count,
@@ -213,7 +238,7 @@ pub fn compile_json(src: str, theme_override: str) -> CompileResult {
 
 pub fn catalog_json() -> str {
     let b = std.bytes.Bytes.with_capacity(4096)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.1.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.2.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
     b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag and slider scrubbing\"},")

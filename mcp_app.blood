@@ -1,0 +1,55 @@
+namespace iui
+
+// SEP-1865 + Antigravity MCP App resource serving ui://intelligent-ui/viewer.html.
+// Renders iui_render outputs directly inline in chat (scrollable: false up to 10,000 px)
+// using the bundled @modelcontextprotocol/ext-apps SDK and zero external network origins.
+
+pub const MCP_APP_URI: str = "ui://intelligent-ui/viewer.html"
+pub const MCP_APP_MIME: str = "text/html;profile=mcp-app"
+
+priv fn mcp_app_meta_json() -> str {
+    "{\"ui\":{\"prefersBorder\":false},\"com.google.antigravity/ui\":{\"scrollable\":false}}"
+}
+
+pub fn mcp_app_viewer_html() -> str {
+    let b = std.bytes.Bytes.with_capacity(270336)
+    b.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
+    b.push_str("<title>Intelligent UI</title>\n<style>\n")
+    b.push_str(stylesheet_css("auto"))
+    b.push_str("</style>\n</head>\n<body class=\"iui-inline\">\n<div id=\"iui-mount\"><main class=\"iui-root\"><div class=\"iui-surface\"><div class=\"iui-sub\">Waiting for Intelligent UI visual…</div></div></main></div>\n<script>\n")
+    b.push_str(emit_hydrate_fn(FEAT_ALL))
+    b.push_str("\n")
+    b.push_str(mcp_app_bridge_js())
+    b.push_str("\n</script>\n</body>\n</html>\n")
+    bytes_to_str(b)
+}
+
+pub fn resources_list_json() -> str {
+    let b = std.bytes.Bytes.with_capacity(512)
+    b.push_str("{\"resources\":[{\"uri\":\"")
+    b.push_str(MCP_APP_URI)
+    b.push_str("\",\"name\":\"Intelligent UI Inline Viewer\",\"description\":\"Zero-dependency inline visual explanation renderer for iui_render (SEP-1865 MCP App).\",\"mimeType\":\"")
+    b.push_str(MCP_APP_MIME)
+    b.push_str("\",\"_meta\":")
+    b.push_str(mcp_app_meta_json())
+    b.push_str("}]}")
+    bytes_to_str(b)
+}
+
+pub fn resources_read_json(uri: str) -> Option<str> {
+    if uri != MCP_APP_URI {
+        return .None
+    }
+    let html = mcp_app_viewer_html()
+    let b = std.bytes.Bytes.with_capacity(html.len() + 512)
+    b.push_str("{\"contents\":[{\"uri\":\"")
+    b.push_str(MCP_APP_URI)
+    b.push_str("\",\"mimeType\":\"")
+    b.push_str(MCP_APP_MIME)
+    b.push_str("\",\"text\":")
+    json_escape_push(mut b, html)
+    b.push_str(",\"_meta\":")
+    b.push_str(mcp_app_meta_json())
+    b.push_str("}]}")
+    .Some(bytes_to_str(b))
+}

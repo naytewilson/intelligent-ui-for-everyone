@@ -129,3 +129,36 @@ test "mcp stdio protocol roundtrip" {
         assert bad_tool is .Some(bt) && bt.contains("\"isError\":true")
     }
 }
+
+test "inline mode and sep-1865 mcp app resources" {
+    let spec = "{\"title\":\"Inline\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Speed\",\"value\":\"0.2 ms\"}]}]}"
+    let ri = compile_json_layout(spec, "", .Inline)
+    assert ri.ok
+    assert ri.inline_mode
+    assert ri.html.contains("<body class=\"iui-inline\">")
+    assert ri.html.contains("--color-background-primary")
+    assert ri.html.contains("--background")
+    assert !ri.html.contains(":root")
+    assert ri.body_html.starts_with("<main class=\"iui-root\">")
+
+    provide { std.sys.MemFs } {
+        let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.2.0\"")
+
+        let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+        assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
+
+        let rlist = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/list\"}")
+        assert rlist is .Some(rl) && rl.contains("text/html;profile=mcp-app") && rl.contains("\"scrollable\":false") && rl.contains("\"prefersBorder\":false")
+
+        let rread = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/read\",\"params\":{\"uri\":\"ui://intelligent-ui/viewer.html\"}}")
+        assert rread is .Some(rr) && rr.contains("text/html;profile=mcp-app") && rr.contains("iuiHydrate") && (rr.contains("ui/initialize") || rr.contains("onhostcontextchanged"))
+
+        let rmiss = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"resources/read\",\"params\":{\"uri\":\"ui://missing\"}}")
+        assert rmiss is .Some(rm) && rm.contains("-32002")
+
+        let render_req = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_render\",\"arguments\":{\"inline\":true,\"spec\":{\"title\":\"Inline Call\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"OK\",\"value\":\"1\"}]}]}}}}"
+        let rendered = handle_mcp_line(render_req)
+        assert rendered is .Some(rd) && rd.contains("\"structuredContent\"") && rd.contains("\"body_html\"") && rd.contains("\"inline\":true")
+    }
+}

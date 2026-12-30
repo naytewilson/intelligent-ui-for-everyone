@@ -1,0 +1,10 @@
+{
+  "name": "iui-mcp-app-bridge",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Offline bundler for the @modelcontextprotocol/ext-apps browser bridge embedded into the pure-Blood iui MCP server.",
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "esbuild": "^0.28.2"
+  }
+}

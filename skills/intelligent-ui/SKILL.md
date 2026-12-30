@@ -37,5 +37,8 @@ Choose the smallest set of primitives that makes the user's answer obvious in 2 
 
 1. **Extract exact context:** Never invent numbers. Mark illustrative data explicitly in `subtitle` or `footnote`. If comparing across measurement methodologies (e.g., macOS `vmmap` vs. Linux `PSS + Swap`), state it in `footnote`.
 2. **Call `iui_catalog`** if you need a quick refresher on block fields.
-3. **Call `iui_render`** (MCP) with `{ spec: { title, subtitle, sections: [...] }, output_path: "<artifact_path>/visual.html" }` — or run `iui render spec.json -o visual.html` via CLI.
-4. **Present the artifact:** In Antigravity, create/link the standalone `.html` artifact (for multi-section dashboards) or embed inline (`<= 450px` single-widget views only). Never duplicate the whole dashboard as a redundant Markdown wall in chat.
+3. **Choose the inline or standalone path:**
+   - **Native Inline MCP App (default in Antigravity / MCP Apps hosts):** Call `iui_render({ spec: { title, subtitle, sections: [...] }, inline: true })`. The server exposes `ui://intelligent-ui/viewer.html` (`text/html;profile=mcp-app`, `prefersBorder: false`, `scrollable: false` up to `10,000 px`), so the host renders the interactive visual **directly inline in the conversation** with automatic theme sync and zero extra steps.
+   - **Native `<agent-embed>` Inline Artifact (`generative_ui` fallback):** Call `iui_render({ spec, inline: true, include_html: true })` (or `iui render --inline spec.json -o widget.html`), save the HTML with `write_file` + `ArtifactMetadata { UserFacing: true, RequestFeedback: false }`, and emit `<agent-embed src="file:///<artifact_path>/widget.html"></agent-embed>` for compact (`<= 450px`) single-purpose visuals.
+   - **Standalone full-page artifact:** Pass `output_path` for multi-section dashboards or wide interactive views, and link the `.html` file.
+4. **Never duplicate the whole visual** as a redundant Markdown wall in chat.

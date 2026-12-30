@@ -5,6 +5,12 @@ namespace iui
 // REA-informed tiered default-deny Content-Security-Policy profiles.
 
 @derive(Copy)
+pub enum LayoutMode {
+    Standalone
+    Inline
+}
+
+@derive(Copy)
 pub enum CspTier {
     StrictStatic
     StaticRemoteImages
@@ -43,8 +49,12 @@ pub fn stylesheet_css(theme_mode: str) -> str {
     b.push_str("html{color-scheme:")
     b.push_str(scheme)
     b.push_str(";margin:0;padding:0}\n")
-    b.push_str("body{margin:0;padding:0;background:var(--background,light-dark(#ffffff,#000000));color:var(--foreground,light-dark(#141518,#f5f5f7));font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}\n")
-    b.push_str(".iui-root{--iui-paper:var(--background,light-dark(#ffffff,#000000));--iui-card:var(--card,light-dark(#f6f7f9,#161618));--iui-soft:color-mix(in srgb,var(--iui-card) 82%,var(--iui-ink));--iui-track:color-mix(in srgb,var(--iui-ink) 11%,transparent);--iui-line:var(--border,light-dark(#e2e4e8,#2c2c2e));--iui-ink:var(--foreground,light-dark(#141518,#f5f5f7));--iui-dim:var(--muted-foreground,light-dark(#5f6368,#9d9da6));--iui-green:var(--success,light-dark(#0e8355,#34c759));--iui-blue:var(--chart-1,#588bd9);--iui-violet:var(--chart-2,#9370ce);--iui-amber:#e2a93b;--iui-red:#db6262;max-width:720px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:30px}\n")
+    b.push_str("body{margin:0;padding:0;background:var(--background,var(--color-background-primary,light-dark(#ffffff,#000000)));color:var(--foreground,var(--color-text-primary,light-dark(#141518,#f5f5f7)));font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}\n")
+    b.push_str("body.iui-inline{background:transparent}\n")
+    b.push_str(".iui-root{--iui-paper:var(--background,var(--color-background-primary,light-dark(#ffffff,#000000)));--iui-card:var(--card,var(--color-background-secondary,light-dark(#f6f7f9,#161618)));--iui-soft:color-mix(in srgb,var(--iui-card) 82%,var(--iui-ink));--iui-track:color-mix(in srgb,var(--iui-ink) 11%,transparent);--iui-line:var(--card-border,var(--border,var(--color-border-primary,light-dark(#e2e4e8,#2c2c2e))));--iui-ink:var(--foreground,var(--color-text-primary,light-dark(#141518,#f5f5f7)));--iui-dim:var(--muted-foreground,var(--color-text-secondary,light-dark(#5f6368,#9d9da6)));--iui-green:var(--success,var(--color-text-success,light-dark(#0e8355,#34c759)));--iui-blue:var(--chart-1,var(--color-text-info,#588bd9));--iui-violet:var(--chart-2,#9370ce);--iui-amber:var(--warning,var(--color-text-warning,#e2a93b));--iui-red:var(--error,var(--color-text-danger,#db6262));max-width:720px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:30px}\n")
+    b.push_str("body.iui-inline .iui-root{max-width:100%;padding:6px 2px 10px;gap:18px}\n")
+    b.push_str("body.iui-inline .iui-h1{font-size:clamp(20px,5vw,26px)}\n")
+    b.push_str("body.iui-inline .iui-h2{font-size:clamp(16px,4.2vw,19px)}\n")
     b.push_str(".iui-root *,.iui-root *::before,.iui-root *::after{box-sizing:border-box;min-width:0}\n")
     b.push_str(".iui-root h1,.iui-root h2,.iui-root h3,.iui-root p,.iui-root figure{margin:0}\n")
     b.push_str(".iui-header{display:grid;gap:6px}\n")

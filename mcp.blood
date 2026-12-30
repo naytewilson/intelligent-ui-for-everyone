@@ -24,6 +24,18 @@ priv fn mcp_tool_ok(id_raw: str, payload_json: str) -> str {
     bytes_to_str(b)
 }
 
+priv fn mcp_tool_ok_structured(id_raw: str, payload_json: str, structured_json: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(payload_json.len() + structured_json.len() + 128)
+    b.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    b.push_str(id_raw)
+    b.push_str(",\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+    json_escape_push(mut b, payload_json)
+    b.push_str("}],\"structuredContent\":")
+    b.push_str(structured_json)
+    b.push_str(",\"isError\":false}}")
+    bytes_to_str(b)
+}
+
 priv fn mcp_tool_err(id_raw: str, msg: str) -> str {
     let b = std.bytes.Bytes.with_capacity(msg.len() + 96)
     b.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
@@ -49,7 +61,7 @@ priv fn mcp_error_envelope(id_raw: str, code: i64, msg: str) -> str {
 priv fn tools_manifest_json() -> str {
     let b = std.bytes.Bytes.with_capacity(2048)
     b.push_str("{\"tools\":[")
-    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into a zero-dependency, offline, mobile-first self-contained HTML artifact with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), and optional 'output_path' to write directly to disk.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}}},")
+    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into an interactive, mobile-first visual rendered directly inline in chat (via SEP-1865 MCP App ui://intelligent-ui/viewer.html) and/or saved as self-contained offline HTML with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), optional 'inline' (bool), optional 'output_path', and optional 'include_html'.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"inline\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"ui/resourceUri\":\"ui://intelligent-ui/viewer.html\"}},")
     b.push_str("{\"name\":\"iui_validate\",\"description\":\"Validate a visual explanation JSON spec for schema, bounds, and block types without writing HTML.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"}}}},")
     b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 29 supported visual primitives and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}")
     b.push_str("]}")
@@ -78,26 +90,14 @@ priv fn push_warnings_json(mut b: std.bytes.Bytes, warnings: Vec<str>) {
     b.push_byte(93)
 }
 
-priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
-    let .Some(spec_str) = extract_spec_str(args) else {
-        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
-    }
-    let theme = cur_str(args, "theme", "")
-    let out_path = cur_str(args, "output_path", "")
-    let include_html = cur_bool(args, "include_html", out_path.is_empty())
-    let res = compile_json(spec_str, theme)
-    if !res.ok {
-        return mcp_tool_err(id_raw, "compile failed: ${res.error}")
-    }
-    if !out_path.is_empty() {
-        let wr = try std.sys.write_text(out_path, res.html)
-        if wr is .Err(std.sys.IoError { kind, .. }) {
-            return mcp_tool_err(id_raw, "failed writing ${out_path}: ${kind}")
-        }
-    }
-    let csp_tier = csp_tier_name(res.csp_tier)
-    let b = std.bytes.Bytes.with_capacity(if include_html { res.html.len() + 256 } else { 256 })
-    b.push_str("{\"ok\":true,\"bytes\":")
+priv fn push_render_meta_fields(mut b: std.bytes.Bytes, res: CompileResult, csp_tier: str, out_path: str) {
+    b.push_str("{\"ok\":true,\"title\":")
+    json_escape_push(mut b, res.title)
+    b.push_str(",\"theme\":")
+    json_escape_push(mut b, res.theme)
+    b.push_str(",\"inline\":")
+    b.push_str(if res.inline_mode { "true" } else { "false" })
+    b.push_str(",\"bytes\":")
     b.push_u64(res.html.len())
     b.push_str(",\"block_count\":")
     b.push_u64(res.block_count)
@@ -111,12 +111,44 @@ priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.s
         b.push_str(",\"output_path\":")
         json_escape_push(mut b, out_path)
     }
-    if include_html {
-        b.push_str(",\"html\":")
-        json_escape_push(mut b, res.html)
+}
+
+priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+    let .Some(spec_str) = extract_spec_str(args) else {
+        return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
     }
-    b.push_byte(125)
-    mcp_tool_ok(id_raw, bytes_to_str(b))
+    let theme = cur_str(args, "theme", "")
+    let out_path = cur_str(args, "output_path", "")
+    let inline_arg = cur_bool(args, "inline", false)
+    let include_html = cur_bool(args, "include_html", out_path.is_empty())
+    let layout: LayoutMode = if inline_arg { .Inline } else { .Standalone }
+    let res = compile_json_layout(spec_str, theme, layout)
+    if !res.ok {
+        return mcp_tool_err(id_raw, "compile failed: ${res.error}")
+    }
+    if !out_path.is_empty() {
+        let wr = try std.sys.write_text(out_path, res.html)
+        if wr is .Err(std.sys.IoError { kind, .. }) {
+            return mcp_tool_err(id_raw, "failed writing ${out_path}: ${kind}")
+        }
+    }
+    let csp_tier = csp_tier_name(res.csp_tier)
+    let txt = std.bytes.Bytes.with_capacity(if include_html { res.html.len() + 384 } else { 384 })
+    push_render_meta_fields(mut txt, res, csp_tier, out_path)
+    if include_html {
+        txt.push_str(",\"html\":")
+        json_escape_push(mut txt, res.html)
+    }
+    txt.push_byte(125)
+
+    let sc = std.bytes.Bytes.with_capacity(res.body_html.len() + 384)
+    push_render_meta_fields(mut sc, res, csp_tier, out_path)
+    if res.body_html.len() <= 800000 {
+        sc.push_str(",\"body_html\":")
+        json_escape_push(mut sc, res.body_html)
+    }
+    sc.push_byte(125)
+    mcp_tool_ok_structured(id_raw, bytes_to_str(txt), bytes_to_str(sc))
 }
 
 priv fn dispatch_validate(id_raw: str, args: std.json.Cursor) -> str {
@@ -168,7 +200,7 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
         } else {
             "2025-11-25"
         }
-        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.1.0\"}}"
+        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.2.0\"}}"
         return .Some(mcp_result_envelope(id_raw, res))
     }
     if method == "ping" {
@@ -176,6 +208,19 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
     }
     if method == "tools/list" {
         return .Some(mcp_result_envelope(id_raw, tools_manifest_json()))
+    }
+    if method == "resources/list" {
+        return .Some(mcp_result_envelope(id_raw, resources_list_json()))
+    }
+    if method == "resources/read" {
+        let .Some(params) = cur_opt_field(cur, "params") else {
+            return .Some(mcp_error_envelope(id_raw, -32602, "missing params"))
+        }
+        let uri = cur_str(params, "uri", "")
+        let .Some(body) = resources_read_json(uri) else {
+            return .Some(mcp_error_envelope(id_raw, -32002, "resource not found: ${uri}"))
+        }
+        return .Some(mcp_result_envelope(id_raw, body))
     }
     if method == "tools/call" {
         let .Some(params) = cur_opt_field(cur, "params") else {

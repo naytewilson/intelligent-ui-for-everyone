@@ -11,7 +11,7 @@ priv fn print_out(s: str) needs { std.sys.Stdio } {
 }
 
 priv fn usage_text() -> str {
-    "iui 0.1.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json] [-o out.html] [--theme auto|dark|light]\n  iui validate [spec.json]\n  iui catalog\n  iui mcp\n  iui version\n"
+    "iui 0.2.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json] [-o out.html] [--theme auto|dark|light] [--inline]\n  iui validate [spec.json]\n  iui catalog\n  iui mcp\n  iui version\n"
 }
 
 priv fn read_input_source(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -34,6 +34,7 @@ priv fn cmd_render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let input_path = ""
     let output_path = ""
     let theme = ""
+    let inline_flag = false
     let i: u64 = 1
     loop () {
         if i >= args.len() { break }
@@ -46,6 +47,11 @@ priv fn cmd_render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         if a == "--theme" && i + 1 < args.len() {
             theme = args[i + 1].clone()
             i += 2
+            continue()
+        }
+        if a == "--inline" {
+            inline_flag = true
+            i += 1
             continue()
         }
         if input_path.is_empty() {
@@ -64,7 +70,8 @@ priv fn cmd_render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             return 1
         }
     }
-    let res = compile_json(src, theme)
+    let layout: LayoutMode = if inline_flag { .Inline } else { .Standalone }
+    let res = compile_json_layout(src, theme, layout)
     if !res.ok {
         std.sys.Stdio.eprintln("iui render: ${res.error}")
         return 1
@@ -135,7 +142,7 @@ pub fn main() -> u8 {
             return run_mcp_stdio()
         }
         if cmd == "version" || cmd == "--version" || cmd == "-V" {
-            print_out("iui 0.1.0\n")
+            print_out("iui 0.2.0\n")
             return 0
         }
         if cmd == "help" || cmd == "--help" || cmd == "-h" {
