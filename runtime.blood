@@ -20,7 +20,13 @@ pub const FEAT_QUIZ: u64 = 8192
 pub const FEAT_SKILL_TREE: u64 = 16384
 pub const FEAT_ORBIT: u64 = 32768
 pub const FEAT_THEME_SYNC: u64 = 65536
-pub const FEAT_ALL: u64 = 131071
+pub const FEAT_FORMULA: u64 = 131072
+pub const FEAT_DATA_TABLE: u64 = 262144
+pub const FEAT_WATERFALL: u64 = 524288
+pub const FEAT_SEQUENCE: u64 = 1048576
+pub const FEAT_TOPOLOGY: u64 = 2097152
+pub const FEAT_CHART_LEGEND: u64 = 4194304
+pub const FEAT_ALL: u64 = 8388607
 
 pub struct RenderCtx {
     pub seq: u64
@@ -92,7 +98,7 @@ priv fn push_bar_compare_js(mut b: std.bytes.Bytes) {
     b.push_str("  }\n")
     b.push_str("  tabs.forEach(function(t){t.addEventListener('click',function(){activeGroup=t.getAttribute('data-group');tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});update();});});\n")
     b.push_str("  if(sel)sel.addEventListener('change',update);\n")
-    b.push_str("  root.querySelectorAll('.iui-bar-btn').forEach(function(btn){btn.addEventListener('click',function(){var note=btn.parentElement.querySelector('.iui-note');if(!note)return;var open=note.hidden;note.hidden=!open;btn.setAttribute('aria-expanded',String(open));var tag=btn.querySelector('[data-note-cue]');if(tag)tag.textContent=open?'Hide note':'Details';});});\n")
+    b.push_str("  root.querySelectorAll('.iui-bar-btn').forEach(function(btn){btn.addEventListener('click',function(){var note=btn.parentElement.querySelector('.iui-note');if(!note)return;var open=note.hidden;note.hidden=!open;btn.setAttribute('aria-expanded',String(open));var tag=btn.querySelector('[data-note-cue]');if(tag)tag.textContent=open?'Hide note':'Details';var lbl=btn.querySelector('.iui-val');if(open&&lbl)iuiSelect('bar_compare',lbl.textContent,lbl.textContent+': '+note.textContent);});});\n")
     b.push_str("});\n")
 }
 
@@ -177,6 +183,7 @@ priv fn push_calc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("    function pts(arr){var s=[];for(var i=0;i<arr.length;i+=Math.max(1,Math.floor(arr.length/60))){s.push((14+312*i/n).toFixed(1)+','+(132-118*arr[i]/mx).toFixed(1));}s.push('326,'+(132-118*arr[arr.length-1]/mx).toFixed(1));return s.join(' ');}\n")
         b.push_str("    var tp=pts(tot),pp=pts(paid);\n")
         b.push_str("    if(pPaid)pPaid.setAttribute('points',pp);if(pTot)pTot.setAttribute('points',tp);if(pArea)pArea.setAttribute('points','14,132 '+tp+' 326,132');\n")
+        b.push_str("    iuiSelect('slider_calc','compound','Compound growth: '+cash(end)+' over '+y+'y at '+r+'%');\n")
         b.push_str("  }\n")
         b.push_str("  ins.forEach(function(i){i.addEventListener('input',draw);});\n")
         b.push_str("  if(rst)rst.addEventListener('click',function(){ins.forEach(function(i,k){i.value=defs[k];});draw();});\n")
@@ -197,6 +204,7 @@ priv fn push_calc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("    if(vec){vec.setAttribute('x2',(18+44*Math.cos(rad)).toFixed(1));vec.setAttribute('y2',(146-44*Math.sin(rad)).toFixed(1));}\n")
         b.push_str("    if(albl)albl.textContent=ang+'°';\n")
         b.push_str("    if(outR)outR.textContent=d.toFixed(1)+' m';if(outP)outP.textContent=h.toFixed(1)+' m';if(outF)outF.textContent=t.toFixed(1)+' s';\n")
+        b.push_str("    iuiSelect('slider_calc','projectile','Projectile: range '+d.toFixed(1)+'m, peak '+h.toFixed(1)+'m at '+ang+'°');\n")
         b.push_str("  }\n")
         b.push_str("  tabs.forEach(function(t){t.addEventListener('click',function(){g=+t.getAttribute('data-g')||9.81;tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});draw();});});\n")
         b.push_str("  ins.forEach(function(i){i.addEventListener('input',draw);});\n")
@@ -207,12 +215,13 @@ priv fn push_calc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("  var tabs=root.querySelectorAll('[role=tab]'),ins=root.querySelectorAll('input[type=range]'),hero=root.querySelector('[data-hero]'),rateEl=root.querySelector('[data-rate]');\n")
         b.push_str("  var link=1,rates=[1,2.5,10];\n")
         b.push_str("  function draw(){\n")
-        b.push_str("    var gb=+ins[0].value,eff=+ins[1].value;\n")
+        b.push_str("    var gb=Math.max(1,+ins[0].value),eff=Math.max(1,+ins[1].value);\n")
         b.push_str("    root.querySelectorAll('[data-sval]').forEach(function(el,idx){el.textContent=idx===0?(gb+' GB'):(eff+'%');});\n")
         b.push_str("    function sec(r){return gb*800/(r*eff);}\n")
         b.push_str("    if(hero)hero.textContent=sec(rates[link]).toFixed(1)+' s';\n")
         b.push_str("    if(rateEl)rateEl.textContent=(rates[link]*eff*1.25).toFixed(1)+' MB/s effective';\n")
         b.push_str("    root.querySelectorAll('[data-link-row]').forEach(function(r,idx){var v=r.querySelector('[data-lval]'),f=r.querySelector('[data-lfill]');if(v)v.textContent=sec(rates[idx]).toFixed(1)+' s';if(f){f.style.width=Math.max(4,100/rates[idx])+'%';f.style.background=idx===link?'var(--iui-green)':'';}});\n")
+        b.push_str("    iuiSelect('slider_calc','transfer','Transfer '+gb+' GB at '+rates[link]+' GbE ('+eff+'%): '+sec(rates[link]).toFixed(1)+'s');\n")
         b.push_str("  }\n")
         b.push_str("  tabs.forEach(function(t,idx){t.addEventListener('click',function(){link=idx;tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});draw();});});\n")
         b.push_str("  ins.forEach(function(i){i.addEventListener('input',draw);});\n")
@@ -228,6 +237,7 @@ priv fn push_calc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("    if(hero){hero.style.background=main;iuiContrast();}\n")
         b.push_str("    sws.forEach(function(sw,idx){var lv=Math.max(6,Math.min(94,l+18*(2-idx)));sw.style.background='hsl('+h+', '+s+'%, '+lv+'%)';});\n")
         b.push_str("    if(code)code.textContent=main;if(cpyLbl)cpyLbl.textContent='Copy';\n")
+        b.push_str("    iuiSelect('slider_calc','color_studio',main);\n")
         b.push_str("  }\n")
         b.push_str("  ins.forEach(function(i){i.addEventListener('input',draw);});\n")
         b.push_str("  if(cpy)cpy.addEventListener('click',function(){var txt=code?code.textContent:'';if(navigator.clipboard)navigator.clipboard.writeText(txt).then(function(){if(cpyLbl)cpyLbl.textContent='Copied';}).catch(function(){});});\n")
@@ -254,7 +264,7 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("    var ranked=cfg.options.map(function(o){var sc=0;o.scores.forEach(function(v,j){var w=p===0?(1/m):(p-1===j?0.6:0.4/Math.max(1,m-1));sc+=v*w;});return {name:o.name,scores:o.scores,score:sc};}).sort(function(a,b){return b.score-a.score;});\n")
         b.push_str("    if(box)box.innerHTML=ranked.map(function(r,idx){return '<div style=\"display:grid;gap:5px\"><div class=\"iui-between\"><b>'+iuiEsc(r.name)+'</b><b style=\"color:'+(idx===0?'var(--iui-green)':'inherit')+'\">'+r.score.toFixed(1)+'</b></div><div class=\"iui-xs\">'+cfg.criteria.map(iuiEsc).join(' · ')+' : '+r.scores.map(iuiEsc).join(' / ')+'</div><div class=\"iui-track-sm\"><div class=\"iui-fill\" style=\"width:'+Math.max(4,r.score*10).toFixed(1)+'%;background:'+(idx===0?'var(--iui-green)':'var(--iui-dim)')+'\"></div></div></div>';}).join('');\n")
         b.push_str("  }\n")
-        b.push_str("  tabs.forEach(function(t,idx){t.addEventListener('click',function(){tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});draw(idx);});});\n")
+        b.push_str("  tabs.forEach(function(t,idx){t.addEventListener('click',function(){tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});draw(idx);iuiSelect('decision_matrix',t.textContent,'Priority: '+t.textContent);});});\n")
         b.push_str("});\n")
     }
     if (feat & FEAT_DIRECTORY) != 0 {
@@ -277,7 +287,7 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
         b.push_str("scope.querySelectorAll('[data-iui-quiz]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
         b.push_str("  var ans=root.getAttribute('data-answer'),exp=root.getAttribute('data-explain'),btn=root.querySelector('[data-check]'),out=root.querySelector('[data-qout]'),rads=root.querySelectorAll('input[type=radio]');\n")
         b.push_str("  rads.forEach(function(r){r.addEventListener('change',function(){if(btn)btn.disabled=false;if(out)out.textContent='';});});\n")
-        b.push_str("  if(btn)btn.addEventListener('click',function(){var ch=root.querySelector('input[type=radio]:checked');if(!ch||!out)return;var ok=ch.value===ans;out.textContent=(ok?'Correct. ':'Answer: '+ans+'. ')+exp;out.style.color=ok?'var(--iui-green)':'var(--iui-amber)';});\n")
+        b.push_str("  if(btn)btn.addEventListener('click',function(){var ch=root.querySelector('input[type=radio]:checked');if(!ch||!out)return;var ok=ch.value===ans;out.textContent=(ok?'Correct. ':'Answer: '+ans+'. ')+exp;out.style.color=ok?'var(--iui-green)':'var(--iui-amber)';iuiSelect('quiz',ok?'Correct':'Incorrect',ch.value+' — '+(ok?'correct':'expected '+ans));});\n")
         b.push_str("});\n")
     }
     if (feat & FEAT_SKILL_TREE) != 0 {
@@ -307,9 +317,107 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
     }
 }
 
+priv fn push_formula_js(mut b: std.bytes.Bytes) {
+    b.push_str("function iuiEvalExpr(src,vars){\n")
+    b.push_str("  var s=String(src||''),p=0,n=s.length,fns={min:Math.min,max:Math.max,abs:Math.abs,sqrt:Math.sqrt,round:Math.round,floor:Math.floor,ceil:Math.ceil,log10:function(x){return Math.log10(Math.max(x,1e-9));},clamp:function(x,a,b){return Math.max(a,Math.min(b,x));}};\n")
+    b.push_str("  function ws(){while(p<n&&s.charCodeAt(p)<=32)p++;}\n")
+    b.push_str("  function num(){ws();var st=p;while(p<n&&/[0-9.]/.test(s[p]))p++;var v=parseFloat(s.slice(st,p));return isFinite(v)?v:0;}\n")
+    b.push_str("  function id(){ws();var st=p;while(p<n&&/[a-zA-Z0-9_]/.test(s[p]))p++;return s.slice(st,p);}\n")
+    b.push_str("  function atom(d){if(d>24)return 0;ws();if(p>=n)return 0;var c=s[p];\n")
+    b.push_str("    if(c==='('){p++;var v=add(d+1);ws();if(s[p]===')')p++;return v;}\n")
+    b.push_str("    if(c==='-'){p++;return -atom(d+1);}if(c==='+'){p++;return atom(d+1);}\n")
+    b.push_str("    if(/[0-9.]/.test(c))return num();\n")
+    b.push_str("    if(/[a-zA-Z_]/.test(c)){var k=id();ws();if(s[p]==='('){p++;var a=[];while(p<n&&s[p]!==')'){a.push(add(d+1));ws();if(s[p]===',')p++;}if(s[p]===')')p++;var fn=fns[k];var r=fn?fn.apply(null,a):0;return isFinite(r)?r:0;}return Object.prototype.hasOwnProperty.call(vars,k)?vars[k]:0;}\n")
+    b.push_str("    return 0;}\n")
+    b.push_str("  function pow(d){var v=atom(d);ws();if(s[p]==='^'){p++;var r=Math.pow(v,pow(d+1));return isFinite(r)?r:0;}return v;}\n")
+    b.push_str("  function mul(d){var v=pow(d);while(p<n){ws();var c=s[p];if(c!=='*'&&c!=='/')break;p++;var r=pow(d);v=c==='*'?v*r:(Math.abs(r)<1e-12?0:v/r);}return isFinite(v)?v:0;}\n")
+    b.push_str("  function add(d){var v=mul(d);while(p<n){ws();var c=s[p];if(c!=='+'&&c!=='-')break;p++;var r=mul(d);v=c==='+'?v+r:v-r;}return isFinite(v)?v:0;}\n")
+    b.push_str("  return add(0);\n}\n")
+    b.push_str("scope.querySelectorAll('[data-iui-formula]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-formula')),ins=root.querySelectorAll('input[data-var]'),outs=root.querySelectorAll('[data-formula-out]'),poly=root.querySelector('[data-formula-curve]');\n")
+    b.push_str("  function fv(v,pre,u){return (pre||'')+(Math.abs(v)>=100?Math.round(v).toLocaleString('en-US'):v.toFixed(2))+(u?(' '+u):'');}\n")
+    b.push_str("  function update(emit){\n")
+    b.push_str("    var vars={};ins.forEach(function(i){var val=+i.value;vars[i.getAttribute('data-var')]=val;var sv=i.parentElement.querySelector('[data-sval]');if(sv)sv.textContent=fv(val,i.getAttribute('data-prefix'),i.getAttribute('data-unit'));});\n")
+    b.push_str("    var sum=[];(cfg.outputs||[]).forEach(function(o,idx){var v=iuiEvalExpr(o.expr,vars);var t=fv(v,o.prefix,o.unit);if(outs[idx])outs[idx].textContent=t;sum.push((o.label||('Out '+idx))+': '+t);});\n")
+    b.push_str("    if(poly&&cfg.curve){var cv=cfg.curve,mn=+cv.min||0,mx=+cv.max||1,ys=[],lo=1e9,hi=-1e9;for(var k=0;k<=40;k++){var xv=mn+(mx-mn)*k/40,lv=Object.assign({},vars);lv[cv.x_var]=xv;var yv=iuiEvalExpr(cv.expr,lv);ys.push(yv);if(yv<lo)lo=yv;if(yv>hi)hi=yv;}var sp=Math.max(1e-6,hi-lo);poly.setAttribute('points',ys.map(function(y,k){return (14+312*k/40).toFixed(1)+','+(132-112*(y-lo)/sp).toFixed(1);}).join(' '));}\n")
+    b.push_str("    if(emit)iuiSelect('formula',cfg.title||'Formula',sum.join(' · '));\n")
+    b.push_str("  }\n")
+    b.push_str("  ins.forEach(function(i){i.addEventListener('input',function(){update(true);});});\n")
+    b.push_str("});\n")
+}
+
+priv fn push_data_table_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-table]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var tbl=root.querySelector('table'),tbody=tbl?tbl.querySelector('tbody'):null,inp=root.querySelector('input[type=search]'),exp=root.querySelector('[data-tbl-export]');\n")
+    b.push_str("  if(!tbl||!tbody)return;\n")
+    b.push_str("  var sortCol=-1,sortAsc=true;\n")
+    b.push_str("  function rows(){return Array.from(tbody.querySelectorAll('tr'));}\n")
+    b.push_str("  function applyFilter(){var q=(inp?inp.value:'').toLowerCase().trim();rows().forEach(function(r){r.hidden=q&&r.textContent.toLowerCase().indexOf(q)<0;});}\n")
+    b.push_str("  if(inp)inp.addEventListener('input',applyFilter);\n")
+    b.push_str("  tbl.querySelectorAll('th button[data-sort-col]').forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("    var col=+btn.getAttribute('data-sort-col');sortAsc=(sortCol===col)?!sortAsc:true;sortCol=col;\n")
+    b.push_str("    var list=rows().sort(function(a,b){var ta=(a.cells[col]?a.cells[col].textContent:'').trim(),tb=(b.cells[col]?b.cells[col].textContent:'').trim();var na=parseFloat(ta.replace(/[^0-9.\\-]/g,'')),nb=parseFloat(tb.replace(/[^0-9.\\-]/g,''));var d=(!isNaN(na)&&!isNaN(nb))?(na-nb):ta.localeCompare(tb);return sortAsc?d:-d;});\n")
+    b.push_str("    list.forEach(function(r){tbody.appendChild(r);});\n")
+    b.push_str("  });});\n")
+    b.push_str("  if(exp)exp.addEventListener('click',function(){\n")
+    b.push_str("    var lines=[];var ths=tbl.querySelectorAll('thead th');if(ths.length)lines.push(Array.from(ths).map(function(h){return h.textContent.trim().replace(/[\\t\\n]+/g,' ');}).join('\\t'));\n")
+    b.push_str("    rows().forEach(function(r){if(!r.hidden)lines.push(Array.from(r.cells).map(function(td){return td.textContent.trim().replace(/[\\t\\n]+/g,' ');}).join('\\t'));});\n")
+    b.push_str("    var blob=new Blob([lines.join('\\n')+'\\n'],{type:'text/tab-separated-values'});var u=URL.createObjectURL(blob);var a=document.createElement('a');a.href=u;a.download='table.tsv';a.click();setTimeout(function(){URL.revokeObjectURL(u);},200);\n")
+    b.push_str("  });\n")
+    b.push_str("});\n")
+}
+
+priv fn push_waterfall_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-waterfall]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var spans=root.querySelectorAll('[data-wf-span]'),drawer=root.querySelector('[data-wf-detail]');\n")
+    b.push_str("  spans.forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("    spans.forEach(function(x){x.setAttribute('data-active',String(x===btn));});\n")
+    b.push_str("    var nm=btn.getAttribute('data-name')||'',dur=btn.getAttribute('data-dur')||'',det=btn.getAttribute('data-detail')||'';\n")
+    b.push_str("    if(drawer){drawer.innerHTML='<b style=\"color:var(--iui-ink)\">'+iuiEsc(nm)+'</b> · '+iuiEsc(dur)+(det?('<div style=\"margin-top:4px\">'+iuiEsc(det)+'</div>'):'');drawer.hidden=false;}\n")
+    b.push_str("    iuiSelect('waterfall',nm,nm+' ('+dur+')'+(det?(': '+det):''));\n")
+    b.push_str("  });});\n")
+    b.push_str("});\n")
+}
+
+priv fn push_sequence_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-sequence]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var steps=root.querySelectorAll('[data-seq-step]'),sl=root.querySelector('input[type=range]'),prev=root.querySelector('[data-seq-prev]'),next=root.querySelector('[data-seq-next]'),note=root.querySelector('[data-seq-note]'),cnt=root.querySelector('[data-seq-cnt]');\n")
+    b.push_str("  if(!steps.length)return;\n")
+    b.push_str("  function show(i){i=(i+steps.length)%steps.length;if(sl)sl.value=i;steps.forEach(function(s,k){s.setAttribute('data-active',String(k===i));});var cur=steps[i],lbl=cur.getAttribute('data-label')||'',det=cur.getAttribute('data-detail')||'';if(cnt)cnt.textContent='Step '+(i+1)+' of '+steps.length;if(note)note.innerHTML='<b>'+iuiEsc(lbl)+'</b>'+(det?(': '+iuiEsc(det)):'');iuiSelect('sequence',lbl,lbl+(det?(' — '+det):''));}\n")
+    b.push_str("  if(sl)sl.addEventListener('input',function(){show(+sl.value);});\n")
+    b.push_str("  if(prev)prev.addEventListener('click',function(){show((sl?+sl.value:0)-1);});\n")
+    b.push_str("  if(next)next.addEventListener('click',function(){show((sl?+sl.value:0)+1);});\n")
+    b.push_str("});\n")
+}
+
+priv fn push_topology_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-topo]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var nodes=root.querySelectorAll('[data-topo-node]'),drawer=root.querySelector('[data-topo-drawer]');\n")
+    b.push_str("  nodes.forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("    nodes.forEach(function(x){var on=(x===btn);x.setAttribute('data-active',String(on));x.setAttribute('aria-pressed',String(on));});\n")
+    b.push_str("    var t=btn.getAttribute('data-title')||'',sub=btn.getAttribute('data-sub')||'',det=btn.getAttribute('data-detail')||'',ms=[];\n")
+    b.push_str("    try{ms=JSON.parse(btn.getAttribute('data-metrics')||'[]');}catch(e){ms=[];}\n")
+    b.push_str("    if(drawer){var h='<div class=\"iui-between\"><b>'+iuiEsc(t)+'</b><span class=\"iui-xs\">'+iuiEsc(sub)+'</span></div>';if(det)h+='<div class=\"iui-sub\">'+iuiEsc(det)+'</div>';if(ms.length)h+='<div class=\"iui-stack-sm\" style=\"gap:4px\">'+ms.map(function(m){return '<div class=\"iui-between iui-xs\"><span>'+iuiEsc(m[0])+'</span><b style=\"color:var(--iui-ink)\">'+iuiEsc(m[1])+'</b></div>';}).join('')+'</div>';drawer.innerHTML=h;drawer.hidden=false;}\n")
+    b.push_str("    iuiSelect('topology',t,t+(det?(': '+det):''));\n")
+    b.push_str("  });});\n")
+    b.push_str("});\n")
+}
+
+priv fn push_chart_legend_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-line],[data-iui-scatter]').forEach(function(root){if(root.dataset.iuiLegendBound)return;root.dataset.iuiLegendBound='1';\n")
+    b.push_str("  var btns=root.querySelectorAll('[data-series-toggle]');\n")
+    b.push_str("  btns.forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("    var idx=btn.getAttribute('data-series-toggle'),on=btn.getAttribute('aria-pressed')!=='false',next=!on;\n")
+    b.push_str("    btn.setAttribute('aria-pressed',String(next));\n")
+    b.push_str("    root.querySelectorAll('[data-series=\"'+idx+'\"]').forEach(function(el){el.style.opacity=next?'':'0.08';});\n")
+    b.push_str("  });});\n")
+    b.push_str("});\n")
+}
+
 pub fn emit_hydrate_fn(features: u64) -> str {
-    let b = std.bytes.Bytes.with_capacity(4096)
+    let b = std.bytes.Bytes.with_capacity(6144)
     b.push_str("function iuiEsc(s){return String(s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\n")
+    b.push_str("function iuiSelect(kind,label,summary){window.dispatchEvent(new CustomEvent('iui:select',{detail:{kind:String(kind),label:String(label),summary:String(summary)}}));}\n")
     if (features & FEAT_THEME_SYNC) != 0 {
         push_theme_sync_js(mut b)
     }
@@ -335,6 +443,24 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     }
     push_calc_js(mut b, features)
     push_misc_js(mut b, features)
+    if (features & FEAT_FORMULA) != 0 {
+        push_formula_js(mut b)
+    }
+    if (features & FEAT_DATA_TABLE) != 0 {
+        push_data_table_js(mut b)
+    }
+    if (features & FEAT_WATERFALL) != 0 {
+        push_waterfall_js(mut b)
+    }
+    if (features & FEAT_SEQUENCE) != 0 {
+        push_sequence_js(mut b)
+    }
+    if (features & FEAT_TOPOLOGY) != 0 {
+        push_topology_js(mut b)
+    }
+    if (features & FEAT_CHART_LEGEND) != 0 {
+        push_chart_legend_js(mut b)
+    }
     b.push_str("}\nwindow.iuiHydrate=iuiHydrate;\n")
     bytes_to_str(b)
 }

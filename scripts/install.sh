@@ -1,0 +1,149 @@
+#!/bin/sh
+# Installer for Intelligent UI for Everyone (iui) on Linux and macOS.
+# Builds pure Blood release binary (--opt z --lto full) or downloads a release tarball with --binary.
+set -eu
+
+REPO_SLUG="naytewilson/intelligent-ui-for-everyone"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+BIN_DIR="$HOME/.local/bin"
+SKILL_DEST="$HOME/.agents/skills/intelligent-ui"
+MODE="source"
+RELEASE_TAG="latest"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/install.sh [--binary] [--tag <vX.Y.Z>]
+
+Options:
+  --binary       Download prebuilt release tarball instead of building from source.
+  --tag <tag>    Release tag to download when using --binary (default: latest).
+  -h, --help     Show this help message.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --binary)
+      MODE="binary"
+      shift
+      ;;
+    --tag)
+      if [ $# -lt 2 ]; then
+        printf 'install.sh: --tag requires a value\n' >&2
+        exit 2
+      fi
+      RELEASE_TAG="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'install.sh: unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+# Pin /usr/bin before Swift toolchains or alternate clang wrappers in PATH.
+PATH="/usr/bin:/bin:$PATH"
+export PATH
+
+OS_RAW=$(uname -s)
+ARCH_RAW=$(uname -m)
+case "$OS_RAW" in
+  Linux) OS_NAME="linux" ;;
+  Darwin) OS_NAME="darwin" ;;
+  *)
+    printf 'install.sh: unsupported OS: %s\n' "$OS_RAW" >&2
+    exit 1
+    ;;
+esac
+
+case "$ARCH_RAW" in
+  x86_64|amd64) ARCH_NAME="x86_64" ;;
+  arm64|aarch64) ARCH_NAME="arm64" ;;
+  *)
+    printf 'install.sh: unsupported architecture: %s\n' "$ARCH_RAW" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "$BIN_DIR"
+
+install_from_source() {
+  if ! command -v blood >/dev/null 2>&1; then
+    printf 'install.sh: blood compiler not found in PATH.\n' >&2
+    printf 'Install Blood or rerun with --binary to download a release tarball.\n' >&2
+    exit 1
+  fi
+  printf 'Detected %s/%s; using %s\n' "$OS_NAME" "$ARCH_NAME" "$(blood --version)"
+  BUILD_OUT="$BIN_DIR/iui.tmp.$$"
+  (
+    cd "$REPO_ROOT"
+    blood build --release --opt z --lto full -o "$BUILD_OUT"
+  )
+  chmod +x "$BUILD_OUT"
+  mv "$BUILD_OUT" "$BIN_DIR/iui"
+  printf 'Installed binary: %s\n' "$BIN_DIR/iui"
+}
+
+install_from_binary() {
+  if ! command -v curl >/dev/null 2>&1; then
+    printf 'install.sh: curl is required for --binary mode.\n' >&2
+    exit 1
+  fi
+  TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/iui-install.XXXXXX")
+  trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+
+  if [ "$RELEASE_TAG" = "latest" ]; then
+    BASE_URL="https://github.com/${REPO_SLUG}/releases/latest/download"
+  else
+    BASE_URL="https://github.com/${REPO_SLUG}/releases/download/${RELEASE_TAG}"
+  fi
+
+  TAR_CANDIDATE="iui-${OS_NAME}-${ARCH_NAME}.tar.gz"
+  ARCHIVE="$TMP_DIR/$TAR_CANDIDATE"
+  URL="${BASE_URL}/${TAR_CANDIDATE}"
+  printf 'Downloading %s\n' "$URL"
+  if ! curl -fsSL "$URL" -o "$ARCHIVE"; then
+    printf 'install.sh: failed to download %s.\n' "$URL" >&2
+    printf 'Try building from source without --binary or check available release assets.\n' >&2
+    exit 1
+  fi
+
+  tar -C "$TMP_DIR" -xzf "$ARCHIVE"
+  FOUND_BIN=$(find "$TMP_DIR" -type f -name iui | head -n 1 || true)
+  if [ -z "$FOUND_BIN" ]; then
+    printf 'install.sh: archive did not contain an iui executable.\n' >&2
+    exit 1
+  fi
+  chmod +x "$FOUND_BIN"
+  mv "$FOUND_BIN" "$BIN_DIR/iui"
+  printf 'Installed binary: %s\n' "$BIN_DIR/iui"
+}
+
+if [ "$MODE" = "source" ]; then
+  install_from_source
+else
+  install_from_binary
+fi
+
+SRC_SKILL="$REPO_ROOT/skills/intelligent-ui/SKILL.md"
+if [ -f "$SRC_SKILL" ]; then
+  mkdir -p "$SKILL_DEST"
+  cp "$SRC_SKILL" "$SKILL_DEST/SKILL.md"
+  mkdir -p "$HOME/.claude/skills" "$HOME/.codex/skills"
+  ln -sfn "$SKILL_DEST" "$HOME/.claude/skills/intelligent-ui"
+  ln -sfn "$SKILL_DEST" "$HOME/.codex/skills/intelligent-ui"
+  printf 'Installed skill: %s/SKILL.md\n' "$SKILL_DEST"
+  printf 'Symlinked: %s/.claude/skills/intelligent-ui -> %s\n' "$HOME" "$SKILL_DEST"
+  printf 'Symlinked: %s/.codex/skills/intelligent-ui -> %s\n' "$HOME" "$SKILL_DEST"
+else
+  printf 'install.sh: warning: %s not found; skipped skill installation.\n' "$SRC_SKILL" >&2
+fi
+
+printf 'Done. Verify with: %s version\n' "$BIN_DIR/iui"

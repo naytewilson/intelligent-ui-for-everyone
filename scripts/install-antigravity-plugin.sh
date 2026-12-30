@@ -1,0 +1,64 @@
+#!/bin/sh
+# Self-contained Antigravity plugin installer for Intelligent UI for Everyone (iui).
+# Run manually on macOS (Neo) or Linux to install ~/.gemini/config/plugins/intelligent-ui/.
+set -eu
+
+PLUGIN_DIR="$HOME/.gemini/config/plugins/intelligent-ui"
+IUI_BIN="$HOME/.local/bin/iui"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SRC_SKILL="$REPO_ROOT/skills/intelligent-ui/SKILL.md"
+
+mkdir -p "$PLUGIN_DIR/skills/intelligent-ui" "$PLUGIN_DIR/rules"
+
+cat > "$PLUGIN_DIR/plugin.json" <<'EOF'
+{
+  "name": "intelligent-ui",
+  "version": "0.3.0",
+  "description": "Zero-dependency pure Blood visual explanation compiler (iui) exposing iui_render, iui_validate, and iui_catalog over stdio MCP."
+}
+EOF
+
+cat > "$PLUGIN_DIR/mcp_config.json" <<EOF
+{
+  "mcpServers": {
+    "intelligent-ui": {
+      "command": "${IUI_BIN}",
+      "args": ["mcp"]
+    }
+  }
+}
+EOF
+
+cat > "$PLUGIN_DIR/rules/AGENTS.md" <<'EOF'
+# Intelligent UI (`iui`) Plugin Rules
+
+When the user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, timeline, or decision matrix, prefer compiling a compact JSON spec through the `intelligent-ui` MCP server (`iui_render`, `iui_validate`, `iui_catalog`) instead of improvising raw HTML/CSS by hand.
+
+- Call `iui_catalog` when checking supported block types or fields.
+- Pass `inline: true` for inline conversation rendering when supported.
+- Never invent numbers; mark illustrative data explicitly in `subtitle` or `footnote`.
+EOF
+
+if [ -f "$SRC_SKILL" ]; then
+  cp "$SRC_SKILL" "$PLUGIN_DIR/skills/intelligent-ui/SKILL.md"
+else
+  cat > "$PLUGIN_DIR/skills/intelligent-ui/SKILL.md" <<'EOF'
+---
+name: intelligent-ui
+description: Generate interactive, mobile-first visual explanations from conversation context using the `iui` Blood compiler (MCP or CLI). Use whenever a user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, timeline, decision matrix, or visual summary.
+---
+
+# Intelligent UI for Everyone (`iui`)
+
+Call `iui_render` (`spec` object or `spec_json` string, optional `theme`: `auto|dark|light`, optional `inline`: `true`, optional `output_path`) to compile visual explanations instead of writing raw HTML/CSS by hand.
+
+Use `iui_catalog` for the compact list of supported primitives and `iui_validate` to verify a spec before rendering.
+EOF
+fi
+
+printf 'Installed Antigravity plugin at %s\n' "$PLUGIN_DIR"
+printf 'MCP command configured as: %s mcp\n' "$IUI_BIN"
+if [ ! -x "$IUI_BIN" ]; then
+  printf 'Note: %s is not executable yet. Run scripts/install.sh first.\n' "$IUI_BIN"
+fi

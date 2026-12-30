@@ -2,28 +2,39 @@ namespace iui
 
 // Architecture diagrams, calculators/simulators, project trackers, and steppers.
 
-priv fn render_topo_card(n: std.json.Cursor, mut out: std.bytes.Bytes) {
-    let title = html_escape(cur_str(n, "title", ""))
+priv fn render_topo_card(n: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let title = cur_str(n, "title", "")
+    let title_esc = html_escape(title)
     let sub = cur_str(n, "subtitle", "")
     let val = cur_str(n, "value", "")
     let delta = cur_str(n, "delta", "")
     let icon = cur_str(n, "icon", "")
     let accent = cur_str(n, "color", "")
     let active = cur_bool(n, "active", false)
+    let detail = cur_str(n, "detail", "")
+    let metrics_jb = std.bytes.Bytes.with_capacity(128)
+    let has_metrics = push_kv_pairs_json(n, "metrics", 8, mut metrics_jb)
+    let interactive = !detail.is_empty() || has_metrics
     let style = if !accent.is_empty() {
         let col = sanitize_color(accent, "#588bd9")
         "border-color:color-mix(in srgb,${col} 55%,var(--iui-line));background:color-mix(in srgb,${col} 12%,var(--iui-card))"
     } else {
         ""
     }
-    out.push_str("<div class=\"iui-topo-node\" style=\"${style}\">")
+    if interactive {
+        ctx_enable(mut ctx, FEAT_TOPOLOGY)
+        let m_attr = html_escape(bytes_to_str(metrics_jb))
+        out.push_str("<button type=\"button\" class=\"iui-topo-node iui-topo-btn\" style=\"${style}\" data-topo-node data-title=\"${title_esc}\" data-sub=\"${html_escape(sub)}\" data-detail=\"${html_escape(detail)}\" data-metrics=\"${m_attr}\" aria-pressed=\"false\">")
+    } else {
+        out.push_str("<div class=\"iui-topo-node\" style=\"${style}\">")
+    }
     if active {
         out.push_str("<span style=\"width:7px;height:7px;border-radius:999px;background:var(--iui-green);display:inline-block\"></span>")
     }
     if !icon.is_empty() {
         out.push_str("<div style=\"width:32px;height:32px;color:var(--iui-ink)\">${render_icon(icon, "iui-svg")}</div>")
     }
-    out.push_str("<div style=\"font-weight:600;font-size:14px\">${title}</div>")
+    out.push_str("<div style=\"font-weight:600;font-size:14px\">${title_esc}</div>")
     if !sub.is_empty() {
         out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
     }
@@ -33,10 +44,18 @@ priv fn render_topo_card(n: std.json.Cursor, mut out: std.bytes.Bytes) {
     if !delta.is_empty() {
         out.push_str("<div class=\"iui-xs iui-pos\">${html_escape(delta)}</div>")
     }
-    out.push_str("</div>")
+    if interactive {
+        out.push_str("</button>")
+    } else {
+        out.push_str("</div>")
+    }
 }
 
-priv fn push_connector_svg(n_children: u64, merge: bool, mut out: std.bytes.Bytes) {
+priv fn push_connector_svg(n_children: u64, merge: bool, edge_lbl: str, mut out: std.bytes.Bytes) {
+    if !edge_lbl.is_empty() {
+        out.push_str("<div style=\"display:grid;justify-items:center;gap:2px;margin:2px 0\"><svg style=\"width:100%;height:14px;display:block\" viewBox=\"0 0 400 14\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path d=\"M200 0V14\" fill=\"none\" stroke=\"var(--iui-line)\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/></svg><span class=\"iui-topo-edge-lbl\">${html_escape(edge_lbl)}</span><svg style=\"width:100%;height:14px;display:block\" viewBox=\"0 0 400 14\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path d=\"M200 0V14\" fill=\"none\" stroke=\"var(--iui-line)\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/></svg></div>")
+        return
+    }
     if n_children <= 1 {
         out.push_str("<svg style=\"width:100%;height:24px;display:block\" viewBox=\"0 0 400 24\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><path d=\"M200 0V24\" fill=\"none\" stroke=\"var(--iui-line)\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/></svg>")
         return
@@ -97,7 +116,7 @@ priv fn render_topo_split(split_cur: std.json.Cursor, mut ctx: RenderCtx, mut ou
     out.push_str("</div></div>")
 }
 
-priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, mut out: std.bytes.Bytes) -> u64 {
+priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> u64 {
     let nodes = Vec.new<std.json.Cursor>()
     let na = layer
     let ni: u64 = 0
@@ -115,22 +134,22 @@ priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, mut out:
     }
     if li > 0 {
         if prev_n == 1 && cur_n > 1 {
-            push_connector_svg(cur_n, false, mut out)
+            push_connector_svg(cur_n, false, edge_lbl, mut out)
         } else if prev_n > 1 && cur_n == 1 {
-            push_connector_svg(prev_n, true, mut out)
+            push_connector_svg(prev_n, true, edge_lbl, mut out)
         } else {
-            push_connector_svg(1, false, mut out)
+            push_connector_svg(1, false, edge_lbl, mut out)
         }
     }
     if cur_n == 1 {
         out.push_str("<div style=\"max-width:240px;margin:0 auto\">")
-        render_topo_card(nodes[0], mut out)
+        render_topo_card(nodes[0], mut ctx, mut out)
         out.push_str("</div>")
     } else {
         let gcls = if cur_n == 2 { "iui-pair" } else { "iui-trio" }
         out.push_str("<div class=\"${gcls}\">")
         for k in 0..cur_n {
-            render_topo_card(nodes[k], mut out)
+            render_topo_card(nodes[k], mut ctx, mut out)
         }
         out.push_str("</div>")
     }
@@ -143,8 +162,9 @@ pub fn render_topology(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
     let dotgrid = cur_bool(c, "dot_grid", true)
     let foot_left = cur_str(c, "footer_left", "")
     let foot_right = cur_str(c, "footer_right", "")
+    let edge_labels = cur_str_vec(c, "edge_labels")
     let cls = if dotgrid { "iui-surface iui-stack iui-dotgrid" } else { "iui-surface iui-stack" }
-    out.push_str("<article class=\"${cls}\">")
+    out.push_str("<article class=\"${cls}\" data-iui-topo>")
     if !title.is_empty() {
         out.push_str("<div><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
         if !sub.is_empty() { out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>") }
@@ -159,12 +179,14 @@ pub fn render_topology(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
             if li >= 8 { break }
             let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
             let .Some(layer) = nxt else { break }
-            prev_n = render_topo_layer(layer, li, prev_n, mut out)
+            let elbl = if li > 0 && (li - 1) < edge_labels.len() { edge_labels[li - 1].clone() } else { "" }
+            prev_n = render_topo_layer(layer, li, prev_n, elbl, mut ctx, mut out)
             li += 1
             continue()
         }
     }
     out.push_str("</div>")
+    out.push_str("<div class=\"iui-topo-drawer\" data-topo-drawer hidden></div>")
     if cur_opt_field(c, "split") is .Some(sp) {
         render_topo_split(sp, mut ctx, mut out)
     }
@@ -321,8 +343,8 @@ priv fn render_calc_projectile(c: std.json.Cursor, mut ctx: RenderCtx, mut out: 
 
 priv fn render_calc_transfer(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, FEAT_CALC_TRANSFER)
-    let gb = cur_f64(c, "gb", 20.0)
-    let eff = cur_f64(c, "efficiency", 90.0)
+    let gb = std.f64.clamp(cur_f64(c, "gb", 20.0), 1.0, 200.0)
+    let eff = std.f64.clamp(cur_f64(c, "efficiency", 90.0), 1.0, 100.0)
     let t1 = gb * 800.0 / (1.0 * eff)
     let t25 = gb * 800.0 / (2.5 * eff)
     let t10 = gb * 800.0 / (10.0 * eff)
