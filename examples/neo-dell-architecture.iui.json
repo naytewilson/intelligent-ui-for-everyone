@@ -1,0 +1,93 @@
+{
+  "eyebrow": "Architecture",
+  "title": "MacBook Neo ↔ Dell OptiPlex",
+  "subtitle": "Native macOS shell driving Linux workstation execution over local LAN.",
+  "theme": "auto",
+  "blocks": [
+    {
+      "type": "topology",
+      "dot_grid": false,
+      "layers": [
+        [
+          {
+            "title": "MacBook Neo",
+            "subtitle": "Native application experience",
+            "icon": "laptop",
+            "tiles": [
+              {
+                "icon": "cube",
+                "label": "Blender",
+                "detail": "Linux Blender 4.x viewport streamed over local LAN with hardware HEVC decode on Neo.",
+                "metrics": [
+                  { "label": "Host", "value": "Dell i7-11700" },
+                  { "label": "Transport", "value": "HEVC 60 FPS" }
+                ]
+              },
+              {
+                "icon": "gamepad",
+                "label": "Godot",
+                "detail": "Editor and Vulkan viewport executed on Dell while input stays native on MacBook Neo.",
+                "metrics": [
+                  { "label": "Capture", "value": "Wayland DMA-BUF" },
+                  { "label": "Latency", "value": "Sub-frame LAN" }
+                ]
+              },
+              { "icon": "code", "label": "Kate" },
+              { "icon": "file", "label": "LibreOffice" },
+              { "icon": "folder", "label": "Dolphin" },
+              { "icon": "terminal", "label": "Terminal" }
+            ],
+            "inset": {
+              "title": "Native Swift / AppKit / Metal",
+              "sub": "Hardware decoding · cursor · keyboard · trackpad",
+              "detail": "MacBook Neo presents windows natively in Swift/AppKit and decodes video frames on Apple Silicon media engines.",
+              "metrics": [
+                { "label": "Display", "value": "Metal 4" },
+                { "label": "Input", "value": "Native HID" }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "title": "Dell OptiPlex",
+            "subtitle": "Linux application execution",
+            "icon": "server",
+            "specs": [
+              {
+                "label": "Processor",
+                "value": "Intel i7-11700",
+                "sub": "8 cores · 16 threads",
+                "detail": "Rocket Lake desktop CPU running headless Linux build, render, and GUI workloads.",
+                "metrics": [
+                  { "label": "Topology", "value": "8C / 16T" },
+                  { "label": "Node", "value": "anvil-node-02" }
+                ]
+              },
+              { "label": "Installed RAM", "value": "48 GB", "sub": "46 GiB usable" },
+              { "label": "Media engine", "value": "Intel Quick Sync", "sub": "Hardware HEVC encoding" },
+              { "label": "Display system", "value": "Wayland", "sub": "DMA-BUF capture" }
+            ]
+          }
+        ]
+      ],
+      "flows": [
+        [
+          { "direction": "down", "color": "blue", "label": "Input", "sub": "commands" },
+          {
+            "direction": "up",
+            "color": "green",
+            "label": "HEVC video",
+            "sub": "60 FPS target",
+            "detail": "Zero-copy Wayland DMA-BUF frames encoded via Intel Quick Sync and decoded natively on MacBook Neo.",
+            "metrics": [
+              { "label": "Codec", "value": "HEVC" },
+              { "label": "Target", "value": "60 FPS" }
+            ]
+          },
+          { "direction": "both", "color": "violet", "label": "NFS files", "sub": "Shared storage" }
+        ]
+      ]
+    }
+  ]
+}

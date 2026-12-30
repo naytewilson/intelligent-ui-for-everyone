@@ -57,7 +57,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME:-dev}"
           if [ "$TAG" = "main" ] || [ -z "$TAG" ]; then
-            TAG="v0.3.0"
+            TAG="v0.4.0"
           fi
           PKG_NAME="intelligent-ui-for-everyone-${TAG}"
           STAGE_DIR="dist/${PKG_NAME}"

@@ -532,6 +532,7 @@ priv fn render_formula_curve_svg(
 
 pub fn render_calc_formula(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, BIT_FORMULA)
+    ctx_css(mut ctx, CSS_FORMULA | CSS_CONTROLS)
     let title = html_escape(cur_str(c, "title", "Formula calculator"))
     let sliders = parse_formula_sliders(c)
     let outputs = parse_formula_outputs(c)

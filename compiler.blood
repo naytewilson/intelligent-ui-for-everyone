@@ -36,40 +36,40 @@ priv fn fail_result(msg: str) -> CompileResult {
 
 priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
     let kind = cur_str(blk, "type", "")
-    if kind == "kpi_grid" { render_kpi_grid(blk, mut out); return true }
-    if kind == "bar_compare" { render_bar_compare(blk, mut ctx, mut out); return true }
-    if kind == "line_chart" { render_line_chart(blk, mut ctx, mut out); return true }
-    if kind == "radial_gauges" { render_radial_gauges(blk, mut ctx, mut out); return true }
-    if kind == "donut" { render_donut(blk, mut out); return true }
-    if kind == "scatter" { render_scatter(blk, mut ctx, mut out); return true }
-    if kind == "heatmap" { render_heatmap(blk, mut out); return true }
-    if kind == "storage_treemap" { render_storage_treemap(blk, mut ctx, mut out); return true }
-    if kind == "efficiency_bar" { render_efficiency_bar(blk, mut ctx, mut out); return true }
+    if kind == "kpi_grid" { ctx_css(mut ctx, CSS_BARS); render_kpi_grid(blk, mut out); return true }
+    if kind == "bar_compare" { ctx_css(mut ctx, CSS_BARS | CSS_TABS | CSS_CONTROLS); render_bar_compare(blk, mut ctx, mut out); return true }
+    if kind == "line_chart" { ctx_css(mut ctx, CSS_CHARTS | CSS_CONTROLS); render_line_chart(blk, mut ctx, mut out); return true }
+    if kind == "radial_gauges" { ctx_css(mut ctx, CSS_RING | CSS_TABS | CSS_BARS); render_radial_gauges(blk, mut ctx, mut out); return true }
+    if kind == "donut" { ctx_css(mut ctx, CSS_CHARTS); render_donut(blk, mut out); return true }
+    if kind == "scatter" { ctx_css(mut ctx, CSS_CHARTS); render_scatter(blk, mut ctx, mut out); return true }
+    if kind == "heatmap" { ctx_css(mut ctx, CSS_HEATMAP); render_heatmap(blk, mut out); return true }
+    if kind == "storage_treemap" { ctx_css(mut ctx, CSS_BARS | CSS_CHARTS); render_storage_treemap(blk, mut ctx, mut out); return true }
+    if kind == "efficiency_bar" { ctx_css(mut ctx, CSS_BARS); render_efficiency_bar(blk, mut ctx, mut out); return true }
     if kind == "topology" { render_topology(blk, mut ctx, mut out); return true }
     if kind == "chip_floorplan" { render_chip_floorplan(blk, mut out); return true }
-    if kind == "slider_calc" { render_slider_calc(blk, mut ctx, mut out); return true }
-    if kind == "checklist" { render_checklist(blk, mut ctx, mut out); return true }
-    if kind == "kanban" { render_kanban(blk, mut out); return true }
+    if kind == "slider_calc" { ctx_css(mut ctx, CSS_CALC | CSS_CONTROLS | CSS_TABS); render_slider_calc(blk, mut ctx, mut out); return true }
+    if kind == "checklist" { ctx_css(mut ctx, CSS_TIMELINE | CSS_BARS); render_checklist(blk, mut ctx, mut out); return true }
+    if kind == "kanban" { ctx_css(mut ctx, CSS_BOARD); render_kanban(blk, mut out); return true }
     if kind == "gantt" { render_gantt(blk, mut out); return true }
-    if kind == "timeline" { render_timeline(blk, mut out); return true }
-    if kind == "stepper" { render_stepper(blk, mut ctx, mut out); return true }
-    if kind == "product_compare" { render_product_compare(blk, mut ctx, mut out); return true }
-    if kind == "decision_matrix" { render_decision_matrix(blk, mut ctx, mut out); return true }
-    if kind == "directory" { render_directory(blk, mut ctx, mut out); return true }
-    if kind == "calendar" { render_calendar(blk, mut ctx, mut out); return true }
+    if kind == "timeline" { ctx_css(mut ctx, CSS_TIMELINE); render_timeline(blk, mut out); return true }
+    if kind == "stepper" { ctx_css(mut ctx, CSS_TABS); render_stepper(blk, mut ctx, mut out); return true }
+    if kind == "product_compare" { ctx_css(mut ctx, CSS_TABLE); render_product_compare(blk, mut ctx, mut out); return true }
+    if kind == "decision_matrix" { ctx_css(mut ctx, CSS_TABS | CSS_BARS); render_decision_matrix(blk, mut ctx, mut out); return true }
+    if kind == "directory" { ctx_css(mut ctx, CSS_CONTROLS | CSS_TABS); render_directory(blk, mut ctx, mut out); return true }
+    if kind == "calendar" { ctx_css(mut ctx, CSS_CONTROLS); render_calendar(blk, mut ctx, mut out); return true }
     if kind == "quiz" { render_quiz(blk, mut ctx, mut out); return true }
-    if kind == "orbit_sim" { render_orbit_sim(blk, mut ctx, mut out); return true }
-    if kind == "editorial" { render_editorial(blk, mut ctx, mut out); return true }
-    if kind == "hud_card" { render_hud_card(blk, mut out); return true }
+    if kind == "orbit_sim" { ctx_css(mut ctx, CSS_SIM | CSS_CONTROLS); render_orbit_sim(blk, mut ctx, mut out); return true }
+    if kind == "editorial" { ctx_css(mut ctx, CSS_EDITORIAL); render_editorial(blk, mut ctx, mut out); return true }
+    if kind == "hud_card" { ctx_css(mut ctx, CSS_EDITORIAL | CSS_BARS); render_hud_card(blk, mut out); return true }
     if kind == "skill_tree" { render_skill_tree(blk, mut ctx, mut out); return true }
-    if kind == "accordion" { render_accordion(blk, mut out); return true }
+    if kind == "accordion" { ctx_css(mut ctx, CSS_EDITORIAL); render_accordion(blk, mut out); return true }
     if kind == "alerts" { render_alerts(blk, mut out); return true }
-    if kind == "specimen" { render_specimen(blk, mut out); return true }
-    if kind == "data_table" { render_data_table(blk, mut ctx, mut out); return true }
-    if kind == "waterfall" || kind == "flamegraph" { render_waterfall(blk, mut ctx, mut out); return true }
-    if kind == "sequence" { render_sequence(blk, mut ctx, mut out); return true }
-    if kind == "distribution" { render_distribution(blk, mut out); return true }
-    if kind == "code_diff" { render_code_diff(blk, mut out); return true }
+    if kind == "specimen" { ctx_css(mut ctx, CSS_EDITORIAL); render_specimen(blk, mut out); return true }
+    if kind == "data_table" { ctx_css(mut ctx, CSS_DATA_TABLE | CSS_CONTROLS); render_data_table(blk, mut ctx, mut out); return true }
+    if kind == "waterfall" || kind == "flamegraph" { ctx_css(mut ctx, CSS_WATERFALL); render_waterfall(blk, mut ctx, mut out); return true }
+    if kind == "sequence" { ctx_css(mut ctx, CSS_SEQUENCE | CSS_CONTROLS); render_sequence(blk, mut ctx, mut out); return true }
+    if kind == "distribution" { ctx_css(mut ctx, CSS_DISTRIBUTION); render_distribution(blk, mut out); return true }
+    if kind == "code_diff" { ctx_css(mut ctx, CSS_CODE_DIFF); render_code_diff(blk, mut out); return true }
     ctx.warnings.push("unknown block type: ${kind}")
     false
 }
@@ -225,7 +225,7 @@ pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, st
         doc.push_str("\n")
     }
     doc.push_str("<title>${html_escape(title)}</title>\n<style>\n")
-    doc.push_str(stylesheet_css(theme))
+    doc.push_str(stylesheet_css_for(theme, ctx.css_mask, style_attr))
     if inline_mode {
         doc.push_str("</style>\n</head>\n<body class=\"iui-inline\">\n")
     } else {
@@ -256,7 +256,7 @@ pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, st
 
 pub fn catalog_json() -> str {
     let b = std.bytes.Bytes.with_capacity(4096)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.3.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.4.0\",\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
     b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag scrubbing, legend toggle, annotations, and optional log scale\"},")

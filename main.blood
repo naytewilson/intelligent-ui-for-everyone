@@ -11,7 +11,7 @@ priv fn print_out(s: str) needs { std.sys.Stdio } {
 }
 
 priv fn usage_text() -> str {
-    "iui 0.3.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json] [-o out.html] [--theme auto|dark|light] [--style default|minimal|editorial|blueprint|high_contrast] [--inline]\n  iui validate [spec.json] [--strict]\n  iui export [spec.json] --format svg|tsv|csv|md [-o out]\n  iui catalog\n  iui mcp\n  iui version\n"
+    "iui 0.4.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json] [-o out.html] [--theme auto|dark|light] [--style default|minimal|editorial|blueprint|high_contrast] [--inline]\n  iui validate [spec.json] [--strict]\n  iui export [spec.json] --format svg|tsv|csv|md [-o out]\n  iui bench [spec.json|-] [--iters N] [--theme auto|dark|light] [--layout standalone|inline] [--style default|minimal|editorial|blueprint|high_contrast]\n  iui catalog\n  iui mcp\n  iui version\n"
 }
 
 priv fn read_input_source(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -244,6 +244,73 @@ priv fn cmd_export(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     0
 }
 
+priv fn parse_cli_i64(s: str, fallback: i64) -> i64 {
+    let t = s.trim()
+    if t.is_empty() { return fallback }
+    let acc: i64 = 0
+    for i in 0..t.len() {
+        let ch = t.byte(i)
+        if ch < 48 || ch > 57 {
+            return fallback
+        }
+        acc = (acc * 10) + (ch - 48).to_i64()
+        if acc > 100000 { return 100000 }
+    }
+    acc
+}
+
+priv fn cmd_bench(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let input_path = ""
+    let iters: i64 = 25
+    let theme = ""
+    let layout = "standalone"
+    let style = "default"
+    let i: u64 = 1
+    loop () {
+        if i >= args.len() { break }
+        if flag_opt_val(args, i, "-n", "--iters") is .Some(v) {
+            iters = parse_cli_i64(v, 25)
+            i += 2
+            continue()
+        }
+        if flag_opt_val(args, i, "-t", "--theme") is .Some(v) {
+            theme = v
+            i += 2
+            continue()
+        }
+        if flag_opt_val(args, i, "-l", "--layout") is .Some(v) {
+            layout = v
+            i += 2
+            continue()
+        }
+        if flag_opt_val(args, i, "-s", "--style") is .Some(v) {
+            style = v
+            i += 2
+            continue()
+        }
+        let a = args[i].clone()
+        if input_path.is_empty() {
+            input_path = a
+        }
+        i += 1
+        continue()
+    }
+    let src = read_input_source(input_path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("iui bench: read error: ${kind}")
+            return 1
+        }
+        std.Malformed => {
+            std.sys.Stdio.eprintln("iui bench: input is not valid UTF-8")
+            return 1
+        }
+    }
+    let spec_label = if input_path.is_empty() || input_path == "-" { "stdin" } else { input_path }
+    let (ok, report) = run_bench_cmd(src, spec_label, iters, theme, layout, style)
+    print_out("${report}\n")
+    if ok { 0 } else { 1 }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -261,6 +328,9 @@ pub fn main() -> u8 {
         if cmd == "export" {
             return cmd_export(args)
         }
+        if cmd == "bench" {
+            return cmd_bench(args)
+        }
         if cmd == "catalog" {
             print_out("${catalog_json()}\n")
             return 0
@@ -269,7 +339,7 @@ pub fn main() -> u8 {
             return run_mcp_stdio()
         }
         if cmd == "version" || cmd == "--version" || cmd == "-V" {
-            print_out("iui 0.3.0\n")
+            print_out("iui 0.4.0\n")
             return 0
         }
         if cmd == "help" || cmd == "--help" || cmd == "-h" {

@@ -31,6 +31,7 @@ pub const FEAT_ALL: u64 = 8388607
 pub struct RenderCtx {
     pub seq: u64
     pub features: u64
+    pub css_mask: u64
     pub has_remote_images: bool
     pub warnings: Vec<str>
 }
@@ -39,6 +40,7 @@ pub fn ctx_new() -> RenderCtx {
     RenderCtx {
         seq: 0,
         features: 0,
+        css_mask: 0,
         has_remote_images: false,
         warnings: Vec.new<str>(),
     }
@@ -53,6 +55,12 @@ pub fn ctx_next_id(mut ctx: RenderCtx, prefix: str) -> str {
 pub fn ctx_enable(mut ctx: RenderCtx, feat: u64) {
     if (ctx.features & feat) == 0 {
         ctx.features = ctx.features | feat
+    }
+}
+
+pub fn ctx_css(mut ctx: RenderCtx, flag: u64) {
+    if (ctx.css_mask & flag) != flag {
+        ctx.css_mask = ctx.css_mask | flag
     }
 }
 

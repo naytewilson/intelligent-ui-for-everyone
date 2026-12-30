@@ -144,7 +144,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.3.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.4.0\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -230,7 +230,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.3.0\"") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"")
+    assert cat.contains("\"version\":\"0.4.0\"") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"")
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
@@ -258,4 +258,65 @@ test "topology v3 composite tiers and multi-lane flow bridge" {
     assert r.html.contains("iui-flow-bridge")
     assert r.html.contains("iui-flow-pill")
     assert !r.html.contains("max-width:240px")
+}
+
+test "v0.4.0 css tree-shaking, mobile table, waterfall, interactive topo, mcp file viewer, and bench" {
+    let full_css = stylesheet_css_for("auto", CSS_ALL, "")
+    let topo_css = stylesheet_css_for("auto", CSS_TOPO, "")
+    assert topo_css.len() < full_css.len()
+    assert topo_css.contains(".iui-topo-tier")
+    assert topo_css.contains("padding:14px 14px 18px")
+    assert !topo_css.contains(".iui-diff")
+    assert !topo_css.contains(".iui-lane")
+    assert !topo_css.contains(".iui-tbl")
+    assert !topo_css.contains(".iui-wf-bar")
+
+    let tbl_css = stylesheet_css_for("auto", CSS_DATA_TABLE, "")
+    assert tbl_css.contains(".iui-tbl-pill[data-tone=info]")
+    assert tbl_css.contains(".iui-tbl-pill[data-tone=ok]")
+
+    let eng_spec = "{\"title\":\"EngV4\",\"blocks\":[{\"type\":\"data_table\",\"title\":\"Scale\",\"columns\":[{\"key\":\"k\",\"label\":\"Key\"},{\"key\":\"v\",\"label\":\"Val\",\"bar\":true,\"unit\":\"s\"},{\"key\":\"e\",\"label\":\"Exp\",\"bar\":true,\"max\":10},{\"key\":\"st\",\"label\":\"State\"}],\"rows\":[{\"k\":\"fast\",\"v\":0.27,\"e\":2.5,\"st\":\"ok\"},{\"k\":\"slow\",\"v\":3.70,\"e\":5,\"st\":\"info\"}]},{\"type\":\"waterfall\",\"title\":\"WF\",\"spans\":[{\"name\":\"s1\",\"start\":0,\"duration\":4,\"depth\":0}]},{\"type\":\"sequence\",\"title\":\"SEQ\",\"actors\":[\"A\",\"B\"],\"steps\":[{\"from\":\"A\",\"to\":\"B\",\"label\":\"ping\"},{\"from\":\"B\",\"to\":\"A\",\"label\":\"pong\"}]}]}"
+    let re = compile_json(eng_spec, "")
+    assert re.ok
+    assert re.html.contains("data-label=\"Key\"")
+    assert re.html.contains("class=\"iui-tbl\"")
+    assert re.html.contains("width:100.0%")
+    assert re.html.contains("width:50.0%")
+    assert re.html.contains("id=\"iui-tbl-search-")
+    assert re.html.contains("name=\"iui-tbl-search-")
+    assert re.html.contains("id=\"iui-seq-slider-")
+    assert re.html.contains("name=\"iui-seq-slider-")
+    assert re.html.contains("class=\"iui-wf-bar\"")
+
+    let topo_spec = "{\"title\":\"TopoV4\",\"blocks\":[{\"type\":\"topology\",\"dot_grid\":false,\"layers\":[[{\"title\":\"Neo\",\"icon\":\"laptop\",\"tiles\":[{\"icon\":\"cube\",\"label\":\"Blender\",\"detail\":\"3D viewport\",\"metrics\":[{\"label\":\"FPS\",\"value\":\"60\"}]}],\"inset\":{\"title\":\"Metal\",\"sub\":\"Native\",\"detail\":\"Decode on Apple Silicon\"}}],[{\"title\":\"Dell\",\"icon\":\"server\",\"specs\":[{\"label\":\"CPU\",\"value\":\"i7-11700\",\"detail\":\"8C/16T\"}]}]],\"flows\":[[{\"direction\":\"up\",\"color\":\"green\",\"label\":\"HEVC\",\"sub\":\"60 FPS\",\"detail\":\"Quick Sync encode\"}]]}]}"
+    let rt = compile_json(topo_spec, "")
+    assert rt.ok
+    assert rt.html.contains("iui-topo-btn")
+    assert rt.html.contains("data-topo-node=")
+    assert rt.html.contains("data-detail=")
+    assert rt.html.contains("data-topo-drawer")
+    assert rt.html.contains(".iui-flow-bridge")
+    assert !rt.html.contains(".iui-diff")
+
+    provide { std.sys.MemFs } {
+        let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+        assert list is .Some(l) && l.contains("iui_open_file") && l.contains(".iui.json") && l.contains("\"file\"")
+
+        let req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_render\",\"arguments\":{\"inline\":true,\"output_path\":\"v4-decouple.html\",\"spec\":{\"title\":\"Decoupled\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\":\"1\"}]}]}}}}"
+        let rep = handle_mcp_line(req)
+        assert rep is .Some(rp) && rp.contains("\"inline\":true") && rp.contains("v4-decouple.html") && !rp.contains("Content-Security-Policy")
+        let saved: Option<str> = try std.sys.Fs.read_text("v4-decouple.html")
+        assert saved is .Some(sv) && sv.contains("Content-Security-Policy") && sv.contains("<!DOCTYPE html>") && !sv.contains("body class=\"iui-inline\"")
+    }
+
+    assert fnv1a64_hex("hello") == "a430d84680aabd0b"
+    provide { std.sys.Host } {
+        let (ok, report) = run_bench_cmd(eng_spec, "eng", 3, "", "standalone", "default")
+        assert ok
+        assert report.contains("\"ok\":true")
+        assert report.contains("\"iters\":3")
+        assert report.contains("\"deterministic\":true")
+        assert report.contains("\"fnv1a64\":\"")
+        assert report.contains("\"median_ms\":")
+    }
 }

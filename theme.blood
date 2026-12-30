@@ -329,6 +329,7 @@ priv fn push_eng_css(mut b: std.bytes.Bytes, css_mask: u64) {
         b.push_str(".iui-tbl-pill[data-tone=ok]{background:color-mix(in srgb,var(--iui-green) 18%,transparent);color:var(--iui-green)}\n")
         b.push_str(".iui-tbl-pill[data-tone=warn]{background:color-mix(in srgb,var(--iui-amber) 18%,transparent);color:var(--iui-amber)}\n")
         b.push_str(".iui-tbl-pill[data-tone=err]{background:color-mix(in srgb,var(--iui-red) 18%,transparent);color:var(--iui-red)}\n")
+        b.push_str(".iui-tbl-pill[data-tone=info]{background:color-mix(in srgb,var(--iui-blue) 18%,transparent);color:var(--iui-blue)}\n")
     }
     if has_css(css_mask, CSS_WATERFALL) {
         b.push_str(".iui-wf{display:grid;gap:6px}\n")
@@ -367,6 +368,35 @@ priv fn push_eng_css(mut b: std.bytes.Bytes, css_mask: u64) {
     }
 }
 
+priv fn push_reduced_motion_css(mut b: std.bytes.Bytes, css_mask: u64) {
+    let wrote = false
+    b.push_str("@media(prefers-reduced-motion:reduce){")
+    if has_css(css_mask, CSS_BARS) {
+        b.push_str(".iui-fill")
+        wrote = true
+    }
+    if has_css(css_mask, CSS_TOPO) {
+        if wrote { b.push_byte(44) }
+        b.push_str(".iui-topo-btn")
+        wrote = true
+    }
+    if has_css(css_mask, CSS_FLOW) {
+        if wrote { b.push_byte(44) }
+        b.push_str(".iui-flow-pill.iui-topo-btn")
+        wrote = true
+    }
+    if has_css(css_mask, CSS_WATERFALL) {
+        if wrote { b.push_byte(44) }
+        b.push_str(".iui-wf-bar")
+        wrote = true
+    }
+    if wrote {
+        b.push_str("{transition:none}}\n")
+    } else {
+        b.push_str("}\n")
+    }
+}
+
 priv fn push_responsive_print_css(mut b: std.bytes.Bytes, css_mask: u64) {
     b.push_str("@media(max-width:440px){.iui-root{padding:18px 14px 52px;gap:24px}.iui-surface{padding:14px}.iui-pair{gap:10px}")
     if has_css(css_mask, CSS_CHARTS) {
@@ -385,7 +415,9 @@ priv fn push_responsive_print_css(mut b: std.bytes.Bytes, css_mask: u64) {
         b.push_str(".iui-wf-row{grid-template-columns:1fr;gap:3px}")
     }
     b.push_str("}\n")
-    b.push_str("@media(prefers-reduced-motion:reduce){.iui-fill,.iui-topo-btn,.iui-flow-pill.iui-topo-btn,.iui-wf-bar{transition:none}}\n")
+    if has_css(css_mask, CSS_BARS | CSS_TOPO | CSS_FLOW | CSS_WATERFALL) {
+        push_reduced_motion_css(mut b, css_mask)
+    }
     b.push_str("@media print{html{color-scheme:light!important}body,.iui-root{background:#ffffff!important;color:#111111!important;max-width:100%!important;padding:0!important}.iui-root{--iui-paper:#ffffff;--iui-card:#ffffff;--iui-soft:#f3f4f6;--iui-track:#e5e7eb;--iui-line:#cbd5e1;--iui-ink:#111111;--iui-dim:#374151}.iui-surface{break-inside:avoid;page-break-inside:avoid}")
     if has_css(css_mask, CSS_TOPO) {
         b.push_str(".iui-topo-node{break-inside:avoid;page-break-inside:avoid}")

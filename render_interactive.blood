@@ -101,6 +101,7 @@ priv fn push_connector_svg(n_children: u64, merge: bool, edge_lbl: str, mut out:
 
 priv fn render_topo_split(split_cur: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, FEAT_THEME_SYNC)
+    ctx_css(mut ctx, CSS_BARS)
     let label = html_escape(cur_str(split_cur, "label", "Contribution"))
     let unit = html_escape(cur_str(split_cur, "unit", ""))
     let .Some(items_cur) = cur_opt_field(split_cur, "items") else { return }
@@ -275,6 +276,7 @@ priv fn render_flow_bridge(fc: std.json.Cursor, mut ctx: RenderCtx, mut out: std
     if n == 0 {
         return false
     }
+    ctx_css(mut ctx, CSS_FLOW)
     out.push_str("<div class=\"iui-flow-bridge\" style=\"grid-template-columns:repeat(${n},minmax(0,1fr))\">")
     for i in 0..n {
         let fl = lanes[i]
@@ -369,6 +371,7 @@ priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl
 }
 
 pub fn render_topology(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_TOPO)
     let title = cur_str(c, "title", "")
     let sub = cur_str(c, "subtitle", "")
     let dotgrid = cur_bool(c, "dot_grid", true)
@@ -597,6 +600,7 @@ pub fn render_slider_calc(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.b
     if preset == "projectile" {
         render_calc_projectile(c, mut ctx, mut out)
     } else if preset == "transfer" {
+        ctx_css(mut ctx, CSS_BARS)
         render_calc_transfer(c, mut ctx, mut out)
     } else if preset == "color_studio" {
         render_calc_color(c, mut ctx, mut out)

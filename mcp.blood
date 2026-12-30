@@ -121,7 +121,7 @@ priv fn push_render_meta_fields(mut b: std.bytes.Bytes, res: CompileResult, csp_
 }
 
 priv fn default_dashboard_spec() -> str {
-    "{\"title\":\"Intelligent UI Dashboard\",\"eyebrow\":\"iui v0.3.0 · Side Panel\",\"subtitle\":\"34 visual primitives compiled by pure Blood with zero runtime dependencies.\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Primitives\",\"value\":\"34\",\"note\":\"35 type aliases\"},{\"label\":\"Style Presets\",\"value\":\"5\",\"note\":\"default · minimal · editorial · blueprint · high_contrast\"},{\"label\":\"Export Formats\",\"value\":\"4\",\"note\":\"svg · tsv · csv · md\"}]},{\"type\":\"alerts\",\"items\":[{\"kind\":\"info\",\"title\":\"Ready for specs\",\"text\":\"Call iui_render inline in chat or pass a spec to iui_dashboard to inspect interactive visuals here.\"}]}]}"
+    "{\"title\":\"Intelligent UI Dashboard\",\"eyebrow\":\"iui v0.4.0 · Side Panel\",\"subtitle\":\"34 visual primitives compiled by pure Blood with zero runtime dependencies.\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Primitives\",\"value\":\"34\",\"note\":\"35 type aliases\"},{\"label\":\"Style Presets\",\"value\":\"5\",\"note\":\"default · minimal · editorial · blueprint · high_contrast\"},{\"label\":\"Export Formats\",\"value\":\"4\",\"note\":\"svg · tsv · csv · md\"}]},{\"type\":\"alerts\",\"items\":[{\"kind\":\"info\",\"title\":\"Ready for specs\",\"text\":\"Call iui_render inline in chat or pass a spec to iui_dashboard to inspect interactive visuals here.\"}]}]}"
 }
 
 priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool) -> str needs { std.sys.Fs } {
@@ -361,7 +361,7 @@ pub fn handle_mcp_line(line: str) -> Option<str> needs { std.sys.Fs } {
         } else {
             "2025-11-25"
         }
-        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.3.0\"}}"
+        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.4.0\"}}"
         return .Some(mcp_result_envelope(id_raw, res))
     }
     if method == "ping" {

@@ -51,7 +51,7 @@ type HostCtx = {
 };
 
 const mount = document.getElementById('iui-mount');
-const app = new App({ name: 'Intelligent UI', version: '0.3.0' }, {});
+const app = new App({ name: 'Intelligent UI', version: '0.4.0' }, {});
 
 let forcedTheme: 'dark' | 'light' | null = null;
 let currentSelection: IuiSelection | null = null;

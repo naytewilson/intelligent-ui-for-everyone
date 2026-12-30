@@ -99,6 +99,7 @@ Supported `block.type` primitives (covering all 25 laboratory modules + Blood fl
   - `iui validate [spec.json]`
   - `iui catalog [--json]`
   - `iui mcp` (pure-Blood NDJSON stdio MCP server exposing `iui_render`, `iui_validate`, `iui_catalog`, supporting MCP `2025-11-25` & `2026-07-28`)
+  - `iui bench [spec.json|-] [--iters N] [--theme T] [--layout standalone|inline] [--style S]`
   - `iui version`
 - **Cross-Agent Skill Pack (`skills/intelligent-ui/SKILL.md`)**: Teaches Antigravity, Claude Code, Gemini, Codex, Cursor, and Hermes how to map conversation context to the right primitives and render via `iui mcp` or `iui render`.
 - **Pre-rendered Showcase (`docs/showcase/`)**: Live HTML outputs compiled by `iui` itself from JSON specs (`blood-v028.html`, `laboratory.html`).

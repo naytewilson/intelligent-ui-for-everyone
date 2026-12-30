@@ -1,4 +1,4 @@
-# Intelligent UI for Everyone (`iui` v0.3.0)
+# Intelligent UI for Everyone (`iui` v0.4.0)
 
 **ChatGPT-6-grade interactive visual explanations for every AI assistant—compiled in sub-millisecond pure Blood (`0.0.28`) into zero-dependency, offline, mobile-first HTML.**
 
@@ -84,7 +84,7 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Roadmap
 
-- **v0.3.0 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server (`iui_render`, `iui_dashboard`, `iui_validate`, `iui_export`, `iui_catalog`) + 34 primitives + formula evaluator + visual critic + multi-format export + 5 scoped style presets + two-way MCP App steering + shareable `#spec=` Wasm playground + zero-dep `npx` runner.
+- **v0.4.0 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`) + CSS tree-shaking + clickable composite topology drawer + `iui bench` deterministic FNV-1a harness + mobile `data_table` cards + `.iui.json` file viewer + 34 primitives + formula evaluator + visual critic + multi-format export + 5 scoped style presets + two-way MCP App steering + shareable `#spec=` Wasm playground + zero-dep `npx` runner.
 
 ## License
 
