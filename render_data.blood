@@ -253,11 +253,43 @@ priv fn parse_series_list(c: std.json.Cursor) -> Vec<SeriesData> {
     out
 }
 
-priv fn build_line_cfg_json(n_pts: u64, dx: f64, ymax: f64, labels: Vec<str>, series: Vec<SeriesData>) -> str {
+priv fn scale_val(v: f64, is_log: bool) -> f64 {
+    if is_log {
+        return std.f64.log10(std.f64.max(v, 1.0))
+    }
+    v
+}
+
+priv fn push_line_annotations(c: std.json.Cursor, n_pts: u64, dx: f64, mut out: std.bytes.Bytes) {
+    let .Some(ac) = cur_opt_field(c, "annotations") else { return }
+    let aa = ac
+    let ai: u64 = 0
+    loop () {
+        if ai >= 8 { break }
+        let nxt = aa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(an) = nxt else { break }
+        let raw_idx = cur_u64(an, "index", 0)
+        let idx = std.num.min(raw_idx, n_pts - 1)
+        let ax = 38.0 + idx.to_f64() * dx
+        let col = sanitize_color(cur_str(an, "color", ""), "#e2a93b")
+        let lbl = html_escape(cur_str(an, "label", ""))
+        let anchor = if ax > 230.0 { "end" } else if ax < 95.0 { "start" } else { "middle" }
+        out.push_str("<g class=\"iui-annot-pin\"><line x1=\"${fmt_f1(ax)}\" y1=\"16\" x2=\"${fmt_f1(ax)}\" y2=\"168\" stroke=\"${col}\" stroke-width=\"1.4\" stroke-dasharray=\"3 3\"/><circle cx=\"${fmt_f1(ax)}\" cy=\"18\" r=\"3.2\" fill=\"${col}\"/>")
+        if !lbl.is_empty() {
+            out.push_str("<text x=\"${fmt_f1(ax)}\" y=\"11\" text-anchor=\"${anchor}\" style=\"fill:${col}\">${lbl}</text>")
+        }
+        out.push_str("</g>")
+        ai += 1
+        continue()
+    }
+}
+
+priv fn build_line_cfg_json(n_pts: u64, dx: f64, ymax: f64, is_log: bool, labels: Vec<str>, series: Vec<SeriesData>) -> str {
     let cfg = std.bytes.Bytes.with_capacity(512)
+    let log_flag = if is_log { "true" } else { "false" }
     cfg.push_str("{\"n\":")
     cfg.push_u64(n_pts)
-    cfg.push_str(",\"vw\":330,\"x0\":38,\"dx\":${fmt_f2(dx)},\"y0\":168,\"yh\":152,\"ymax\":${fmt_f2(ymax)},\"labels\":[")
+    cfg.push_str(",\"vw\":330,\"x0\":38,\"dx\":${fmt_f2(dx)},\"y0\":168,\"yh\":152,\"ymax\":${fmt_f2(ymax)},\"log\":${log_flag},\"labels\":[")
     for i in 0..n_pts {
         if i > 0 { cfg.push_byte(44) }
         let lb = if i < labels.len() { labels[i].clone() } else { "#${i + 1}" }
@@ -278,7 +310,7 @@ priv fn build_line_cfg_json(n_pts: u64, dx: f64, ymax: f64, labels: Vec<str>, se
     bytes_to_str(cfg)
 }
 
-priv fn render_line_svg(title: str, n_pts: u64, dx: f64, ymax: f64, labels: Vec<str>, series: Vec<SeriesData>, mut out: std.bytes.Bytes) {
+priv fn render_line_svg(c: std.json.Cursor, title: str, n_pts: u64, dx: f64, ymax: f64, is_log: bool, labels: Vec<str>, series: Vec<SeriesData>, mut out: std.bytes.Bytes) {
     let x0: f64 = 38.0
     let y0: f64 = 168.0
     let yh: f64 = 152.0
@@ -287,28 +319,32 @@ priv fn render_line_svg(title: str, n_pts: u64, dx: f64, ymax: f64, labels: Vec<
     for t in 0..5 {
         let frac = t.to_f64() / 4.0
         let gy = y0 - frac * yh
+        let tick_v = if is_log { std.f64.pow(10.0, ymax * frac) } else { ymax * frac }
         out.push_str("<line x1=\"38\" y1=\"${fmt_f1(gy)}\" x2=\"318\" y2=\"${fmt_f1(gy)}\" stroke=\"var(--iui-line)\" stroke-dasharray=\"2 4\"/>")
-        out.push_str("<text x=\"32\" y=\"${fmt_f1(gy + 3.5)}\" text-anchor=\"end\">${fmt_compact(ymax * frac)}</text>")
+        out.push_str("<text x=\"32\" y=\"${fmt_f1(gy + 3.5)}\" text-anchor=\"end\">${fmt_compact(tick_v)}</text>")
     }
     for s in 0..series.len() {
         let pts = std.bytes.Bytes.with_capacity(n_pts * 16)
         for i in 0..n_pts {
             if i > 0 { pts.push_byte(32) }
-            let v = if i < series[s].values.len() { series[s].values[i] } else { 0.0 }
-            pts.push_str("${fmt_f1(x0 + i.to_f64() * dx)},${fmt_f1(y0 - (v / ymax) * yh)}")
+            let raw_v = if i < series[s].values.len() { series[s].values[i] } else { 0.0 }
+            let sv = scale_val(raw_v, is_log)
+            pts.push_str("${fmt_f1(x0 + i.to_f64() * dx)},${fmt_f1(y0 - (sv / ymax) * yh)}")
         }
         let pstr = bytes_to_str(pts)
         if series[s].area {
-            out.push_str("<polygon points=\"38.0,168.0 ${pstr} ${fmt_f1(x0 + last_idx.to_f64() * dx)},168.0\" fill=\"${series[s].color}\" opacity=\"0.10\"/>")
+            out.push_str("<polygon data-series=\"${s}\" points=\"38.0,168.0 ${pstr} ${fmt_f1(x0 + last_idx.to_f64() * dx)},168.0\" fill=\"${series[s].color}\" opacity=\"0.10\"/>")
         }
         let dash = if series[s].dashed { " stroke-dasharray=\"5 4\"" } else { "" }
-        out.push_str("<polyline points=\"${pstr}\" fill=\"none\" stroke=\"${series[s].color}\" stroke-width=\"2.2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"${dash}/>")
+        out.push_str("<polyline data-series=\"${s}\" points=\"${pstr}\" fill=\"none\" stroke=\"${series[s].color}\" stroke-width=\"2.2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"${dash}/>")
     }
+    push_line_annotations(c, n_pts, dx, mut out)
     let cx = x0 + last_idx.to_f64() * dx
     out.push_str("<g data-cursor transform=\"translate(${fmt_f1(cx)} 0)\"><line x1=\"0\" y1=\"16\" x2=\"0\" y2=\"168\" stroke=\"var(--iui-dim)\" stroke-opacity=\"0.55\"/>")
     for s in 0..series.len() {
-        let lv = if last_idx < series[s].values.len() { series[s].values[last_idx] } else { 0.0 }
-        out.push_str("<circle data-series-dot cx=\"0\" cy=\"${fmt_f1(y0 - (lv / ymax) * yh)}\" r=\"4.5\" fill=\"${series[s].color}\"/>")
+        let raw_lv = if last_idx < series[s].values.len() { series[s].values[last_idx] } else { 0.0 }
+        let lv = scale_val(raw_lv, is_log)
+        out.push_str("<circle data-series-dot data-series=\"${s}\" cx=\"0\" cy=\"${fmt_f1(y0 - (lv / ymax) * yh)}\" r=\"4.5\" fill=\"${series[s].color}\"/>")
     }
     out.push_str("</g>")
     if labels.len() >= 1 {
@@ -326,8 +362,10 @@ priv fn render_line_svg(title: str, n_pts: u64, dx: f64, ymax: f64, labels: Vec<
 
 pub fn render_line_chart(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, FEAT_LINE_SCRUB)
+    ctx_enable(mut ctx, FEAT_CHART_LEGEND)
     let title = html_escape(cur_str(c, "title", "Trend"))
     let unit = html_escape(cur_str(c, "unit", ""))
+    let is_log = cur_str(c, "scale", "linear") == "log"
     let labels = cur_str_vec(c, "labels")
     let series = parse_series_list(c)
     let n_pts: u64 = labels.len()
@@ -335,24 +373,26 @@ pub fn render_line_chart(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.by
     for s in 0..series.len() {
         if series[s].values.len() > n_pts { n_pts = series[s].values.len() }
         for k in 0..series[s].values.len() {
-            if series[s].values[k] > raw_max { raw_max = series[s].values[k] }
+            let sv = scale_val(series[s].values[k], is_log)
+            if sv > raw_max { raw_max = sv }
         }
     }
     if n_pts == 0 { n_pts = 1 }
-    let ymax = nice_max(raw_max)
+    let ymax = if is_log { std.f64.max(1.0, std.f64.ceil(raw_max)) } else { nice_max(raw_max) }
     let dx: f64 = if n_pts > 1 { 280.0 / (n_pts - 1).to_f64() } else { 0.0 }
     let last_idx = n_pts - 1
-    let cfg_s = build_line_cfg_json(n_pts, dx, ymax, labels, series)
+    let cfg_s = build_line_cfg_json(n_pts, dx, ymax, is_log, labels, series)
 
     out.push_str("<article class=\"iui-surface iui-stack\" data-iui-line=\"${html_escape(cfg_s)}\">")
-    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3><span class=\"iui-xs\">${unit}</span></div>")
+    let scale_tag = if is_log { " · log₁₀" } else { "" }
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${title}</h3><span class=\"iui-xs\">${unit}${scale_tag}</span></div>")
     out.push_str("<div class=\"iui-legend-grid\" style=\"grid-template-columns:repeat(${std.num.min(series.len(), 3)},minmax(0,1fr))\" aria-live=\"polite\">")
     for s in 0..series.len() {
         let lv = if last_idx < series[s].values.len() { series[s].values[last_idx] } else { 0.0 }
-        out.push_str("<span class=\"iui-legend-item\" style=\"--c:${series[s].color}\"><span class=\"iui-xs\">${html_escape(series[s].name)}</span><b data-series-val>${fmt_compact(lv)}</b></span>")
+        out.push_str("<button type=\"button\" class=\"iui-legend-item iui-legend-btn\" data-series-toggle=\"${s}\" aria-pressed=\"true\" style=\"--c:${series[s].color}\"><span class=\"iui-xs\">${html_escape(series[s].name)}</span><b data-series-val>${fmt_compact(lv)}</b></button>")
     }
     out.push_str("</div>")
-    render_line_svg(title, n_pts, dx, ymax, labels, series, mut out)
+    render_line_svg(c, title, n_pts, dx, ymax, is_log, labels, series, mut out)
     if n_pts > 1 {
         let end_lbl = if last_idx < labels.len() { html_escape(labels[last_idx]) } else { "#${n_pts}" }
         out.push_str("<div class=\"iui-js-only\"><div class=\"iui-between\"><span class=\"iui-xs\">Inspect point</span><b data-day-label style=\"font-size:13px\">${end_lbl}</b></div><input class=\"iui-range\" name=\"iui_line_idx\" type=\"range\" min=\"0\" max=\"${last_idx}\" value=\"${last_idx}\" aria-label=\"Inspect data point\"></div>")
@@ -391,26 +431,10 @@ priv fn push_gauge_item_json(it: std.json.Cursor, mut jb: std.bytes.Bytes) {
             continue()
         }
     }
-    jb.push_str("],\"meta\":[")
-    if cur_opt_field(it, "meta") is .Some(marr) {
-        let ma = marr
-        let mi: u64 = 0
-        loop () {
-            if mi >= 8 { break }
-            let nxt = ma.next_elem() catch { std.json.Bad { .. } => break }
-            let .Some(m) = nxt else { break }
-            if mi > 0 { jb.push_byte(44) }
-            jb.push_byte(91)
-            json_escape_push(mut jb, cur_str(m, "label", ""))
-            jb.push_byte(44)
-            json_escape_push(mut jb, cur_str(m, "value", ""))
-            jb.push_byte(93)
-            mi += 1
-            continue()
-        }
-    }
+    jb.push_str("],\"meta\":")
+    let _ = push_kv_pairs_json(it, "meta", 8, mut jb)
     let bp = std.f64.clamp(cur_f64(it, "bar_percent", 0.0), 0.0, 100.0)
-    jb.push_str("],\"bar_val\":")
+    jb.push_str(",\"bar_val\":")
     json_escape_push(mut jb, cur_str(it, "bar_value", "${fmt_fixed(bp, 0)}%"))
     jb.push_str(",\"bar_pct\":")
     jb.push_str(fmt_f1(bp))
@@ -506,25 +530,49 @@ pub fn render_radial_gauges(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std
 
 pub fn render_donut(c: std.json.Cursor, mut out: std.bytes.Bytes) {
     let .Some(sl_cur) = cur_opt_field(c, "slices") else { return }
-    let labels = Vec.new<str>()
-    let values = Vec.new<f64>()
-    let colors = Vec.new<str>()
+    let raw_labels = Vec.new<str>()
+    let raw_values = Vec.new<f64>()
+    let raw_colors = Vec.new<str>()
     let arr = sl_cur
     let total: f64 = 0.0
     let idx: u64 = 0
     loop () {
-        if idx >= 12 { break }
+        if idx >= 24 { break }
         let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
         let .Some(s) = nxt else { break }
         let v = std.f64.max(0.0, cur_f64(s, "value", 0.0))
-        labels.push(cur_str(s, "label", "Slice ${idx + 1}"))
-        values.push(v)
-        colors.push(sanitize_color(cur_str(s, "color", ""), palette_hex(idx)))
+        raw_labels.push(cur_str(s, "label", "Slice ${idx + 1}"))
+        raw_values.push(v)
+        raw_colors.push(sanitize_color(cur_str(s, "color", ""), palette_hex(idx)))
         total += v
         idx += 1
         continue()
     }
     if total <= 0.0 { return }
+    let labels = Vec.new<str>()
+    let values = Vec.new<f64>()
+    let colors = Vec.new<str>()
+    if raw_values.len() > 6 {
+        let other_sum: f64 = 0.0
+        for i in 0..raw_values.len() {
+            if i < 5 {
+                labels.push(raw_labels[i].clone())
+                values.push(raw_values[i])
+                colors.push(raw_colors[i].clone())
+            } else {
+                other_sum += raw_values[i]
+            }
+        }
+        labels.push("Other")
+        values.push(other_sum)
+        colors.push("#8e939e")
+    } else {
+        for i in 0..raw_values.len() {
+            labels.push(raw_labels[i].clone())
+            values.push(raw_values[i])
+            colors.push(raw_colors[i].clone())
+        }
+    }
     let unit = cur_str(c, "unit", "%")
 
     out.push_str("<article class=\"iui-surface iui-stack\">")
@@ -590,8 +638,33 @@ priv fn collect_scatter_points(sr: std.json.Cursor, si: u64, mut pt_s: Vec<u64>,
     }
 }
 
+priv fn push_scatter_annotations(c: std.json.Cursor, xmax: f64, mut out: std.bytes.Bytes) {
+    let .Some(ac) = cur_opt_field(c, "annotations") else { return }
+    let aa = ac
+    let ai: u64 = 0
+    loop () {
+        if ai >= 8 { break }
+        let nxt = aa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(an) = nxt else { break }
+        let xv = std.f64.clamp(cur_f64(an, "x", 0.0), 0.0, xmax)
+        let ax = 38.0 + (xv / xmax) * 278.0
+        let col = sanitize_color(cur_str(an, "color", ""), "#e2a93b")
+        let lbl = html_escape(cur_str(an, "label", ""))
+        let anchor = if ax > 230.0 { "end" } else if ax < 95.0 { "start" } else { "middle" }
+        out.push_str("<g class=\"iui-annot-pin\"><line x1=\"${fmt_f1(ax)}\" y1=\"20\" x2=\"${fmt_f1(ax)}\" y2=\"164\" stroke=\"${col}\" stroke-width=\"1.4\" stroke-dasharray=\"3 3\"/><circle cx=\"${fmt_f1(ax)}\" cy=\"22\" r=\"3.2\" fill=\"${col}\"/>")
+        if !lbl.is_empty() {
+            out.push_str("<text x=\"${fmt_f1(ax)}\" y=\"13\" text-anchor=\"${anchor}\" style=\"fill:${col}\">${lbl}</text>")
+        }
+        out.push_str("</g>")
+        ai += 1
+        continue()
+    }
+}
+
 pub fn render_scatter(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     ctx_enable(mut ctx, FEAT_SCATTER)
+    ctx_enable(mut ctx, FEAT_CHART_LEGEND)
+    let is_log = cur_str(c, "scale", "linear") == "log"
     let xlabel = cur_str(c, "x_label", "X")
     let ylabel = cur_str(c, "y_label", "Y")
     let .Some(s_cur) = cur_opt_field(c, "series") else { return }
@@ -615,28 +688,41 @@ pub fn render_scatter(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes
         continue()
     }
     let xmax = nice_max(max_x)
-    let ymax = nice_max(max_y)
+    let ymax_raw: f64 = 0.0
+    if is_log {
+        for i in 0..pt_y.len() {
+            let sy = scale_val(pt_y[i], true)
+            if sy > ymax_raw { ymax_raw = sy }
+        }
+    } else {
+        ymax_raw = max_y
+    }
+    let ymax = if is_log { std.f64.max(1.0, std.f64.ceil(ymax_raw)) } else { nice_max(ymax_raw) }
     let cfg_s = build_scatter_cfg(xlabel, xmax, s_names, s_colors, pt_s, pt_x, pt_y)
+    let scale_tag = if is_log { " (log₁₀ Y)" } else { "" }
 
     out.push_str("<article class=\"iui-surface iui-stack\" data-iui-scatter=\"${html_escape(cfg_s)}\">")
-    out.push_str("<div class=\"iui-xs\">${html_escape(ylabel)} vs. ${html_escape(xlabel)} · tap or hover points</div>")
+    out.push_str("<div class=\"iui-xs\">${html_escape(ylabel)}${scale_tag} vs. ${html_escape(xlabel)} · tap or hover points</div>")
     out.push_str("<div class=\"iui-plot-wrap\"><div class=\"iui-tooltip\" hidden></div><svg class=\"iui-svg\" viewBox=\"0 0 330 190\" role=\"img\" aria-label=\"Scatter plot\">")
     for t in 0..5 {
         let f = t.to_f64() / 4.0
         let gy = 164.0 - f * 144.0
+        let tick_y = if is_log { std.f64.pow(10.0, ymax * f) } else { ymax * f }
         out.push_str("<line x1=\"38\" y1=\"${fmt_f1(gy)}\" x2=\"316\" y2=\"${fmt_f1(gy)}\" stroke=\"var(--iui-line)\" stroke-dasharray=\"2 4\"/>")
-        out.push_str("<text x=\"32\" y=\"${fmt_f1(gy + 3.5)}\" text-anchor=\"end\">${fmt_compact(ymax * f)}</text>")
+        out.push_str("<text x=\"32\" y=\"${fmt_f1(gy + 3.5)}\" text-anchor=\"end\">${fmt_compact(tick_y)}</text>")
         out.push_str("<text x=\"${fmt_f1(38.0 + f * 278.0)}\" y=\"182\" text-anchor=\"middle\">${fmt_compact(xmax * f)}</text>")
     }
     out.push_str("<line data-guide x1=\"38\" y1=\"20\" x2=\"38\" y2=\"164\" stroke=\"var(--iui-dim)\" stroke-opacity=\"0.5\" style=\"opacity:0\"/>")
     for i in 0..pt_x.len() {
         let sx = 38.0 + (pt_x[i] / xmax) * 278.0
-        let sy = 164.0 - (pt_y[i] / ymax) * 144.0
-        out.push_str("<circle cx=\"${fmt_f1(sx)}\" cy=\"${fmt_f1(sy)}\" r=\"4.5\" fill=\"${s_colors[pt_s[i]]}\"/>")
+        let yv = scale_val(pt_y[i], is_log)
+        let sy = 164.0 - (yv / ymax) * 144.0
+        out.push_str("<circle data-series=\"${pt_s[i]}\" cx=\"${fmt_f1(sx)}\" cy=\"${fmt_f1(sy)}\" r=\"4.5\" fill=\"${s_colors[pt_s[i]]}\"/>")
     }
+    push_scatter_annotations(c, xmax, mut out)
     out.push_str("</svg></div><div class=\"iui-legend-inline\" style=\"justify-content:center\">")
     for i in 0..s_names.len() {
-        out.push_str("<span><i class=\"iui-dot\" style=\"background:${s_colors[i]}\"></i>${html_escape(s_names[i])}</span>")
+        out.push_str("<button type=\"button\" class=\"iui-legend-btn\" data-series-toggle=\"${i}\" aria-pressed=\"true\"><i class=\"iui-dot\" style=\"background:${s_colors[i]}\"></i>${html_escape(s_names[i])}</button>")
     }
     out.push_str("</div></article>")
 }
