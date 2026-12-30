@@ -38,7 +38,7 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 | `heatmap` | `title`, `rows: [str]`, `col_labels?: [str]`, `values: [[f64]]` |
 | `storage_treemap` | `title`, `used_label?`, `capacity_label?`, `unit?`, `items: [{ label, value, color? }]` |
 | `efficiency_bar` | `label`, `before`, `after`, `color?`, `takeaway?` |
-| `topology` | `title?`, `subtitle?`, `dot_grid?`, `edge_labels?: [str]`, `footer_left?`, `footer_right?`, `layers: [[{ title, subtitle?, value?, delta?, icon?, color?, active?, detail?, metrics?: [{ label, value }] }]]`, `split?: { label, unit?, items: [{ label, value, color? }] }` |
+| `topology` | `title?`, `subtitle?`, `dot_grid?`, `edge_labels?: [str]`, `footer_left?`, `footer_right?`, `layers: [[{ title, subtitle?, value?, delta?, icon?, color?, active?, detail?, metrics?: [{ label, value }], tile_columns?: 2\|3, tiles?: [{ icon?, label, sub? }], specs?: [{ label?, value, sub? }], inset?: { title, sub? } }]]`, `flows?: [[{ direction?: "down"\|"up"\|"both", color?, label, sub? }]]`, `split?: { label, unit?, items: [{ label, value, color? }] }` |
 | `chip_floorplan` | `title`, `footer?`, `note?`, `blocks: [{ name, cores?, color? }]` |
 | `slider_calc` | `preset`: `"compound"` (`start`, `monthly`, `years`, `rate`) \| `"projectile"` (`title?`, `angle`, `speed`) \| `"transfer"` (`gb`, `efficiency`, clamped `1..100%`) \| `"color_studio"` (`hue`, `saturation`, `lightness`) \| `"formula"` (`title?`, `sliders: [{ id, label, min, max, step, value, unit?, prefix? }]`, `outputs: [{ label, expr, unit?, prefix?, positive? }]`, `curve?: { x_var, min, max, expr, label? }`) |
 | `checklist` | `title`, `subtitle?`, `items: [{ title, category?, done? }]` |
@@ -69,7 +69,7 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 `default` (standard 4-tier depth), `minimal`, `editorial`, `blueprint`, `high_contrast`. Scoped strictly to `.iui-root[data-style="..."]` (zero `:root` overrides).
 
 ## Built-in Icons
-`cpu`, `bolt`, `layers`, `activity`, `laptop`, `desktop`, `cloud`, `drive`, `folder`, `branch`, `sword`, `shield`, `gem`, `crown`, `check`, `alert`, `error`, `info`, `clock`, `heart`, `brain`, `copy`, `server`.
+`cpu`, `bolt`, `layers`, `activity`, `laptop`, `desktop`, `cloud`, `drive`, `folder`, `branch`, `sword`, `shield`, `gem`, `crown`, `check`, `alert`, `error`, `info`, `clock`, `heart`, `brain`, `copy`, `server`, `cube`, `gamepad`, `code`, `file`, `terminal`.
 
 ## Built-in Color Names (or `#rgb` / `#rrggbb`)
 `blue`, `violet`, `purple`, `green`, `emerald`, `lime`, `amber`, `yellow`, `orange`, `coral`, `red`, `muted`, `gray`.

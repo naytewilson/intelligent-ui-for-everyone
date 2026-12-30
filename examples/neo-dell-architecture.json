@@ -1,0 +1,53 @@
+{
+  "eyebrow": "Architecture",
+  "title": "MacBook Neo ↔ Dell OptiPlex",
+  "subtitle": "Native macOS shell driving Linux workstation execution over local LAN.",
+  "theme": "auto",
+  "blocks": [
+    {
+      "type": "topology",
+      "dot_grid": false,
+      "layers": [
+        [
+          {
+            "title": "MacBook Neo",
+            "subtitle": "Native application experience",
+            "icon": "laptop",
+            "tiles": [
+              { "icon": "cube", "label": "Blender" },
+              { "icon": "gamepad", "label": "Godot" },
+              { "icon": "code", "label": "Kate" },
+              { "icon": "file", "label": "LibreOffice" },
+              { "icon": "folder", "label": "Dolphin" },
+              { "icon": "terminal", "label": "Terminal" }
+            ],
+            "inset": {
+              "title": "Native Swift / AppKit / Metal",
+              "sub": "Hardware decoding · cursor · keyboard · trackpad"
+            }
+          }
+        ],
+        [
+          {
+            "title": "Dell OptiPlex",
+            "subtitle": "Linux application execution",
+            "icon": "server",
+            "specs": [
+              { "label": "Processor", "value": "Intel i7-11700", "sub": "8 cores · 16 threads" },
+              { "label": "Installed RAM", "value": "48 GB", "sub": "46 GiB usable" },
+              { "label": "Media engine", "value": "Intel Quick Sync", "sub": "Hardware HEVC encoding" },
+              { "label": "Display system", "value": "Wayland", "sub": "DMA-BUF capture" }
+            ]
+          }
+        ]
+      ],
+      "flows": [
+        [
+          { "direction": "down", "color": "blue", "label": "Input", "sub": "commands" },
+          { "direction": "up", "color": "green", "label": "HEVC video", "sub": "60 FPS target" },
+          { "direction": "both", "color": "violet", "label": "NFS files", "sub": "Shared storage" }
+        ]
+      ]
+    }
+  ]
+}

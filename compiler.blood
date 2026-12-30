@@ -220,8 +220,11 @@ pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, st
     let tier = pick_csp_tier(has_script, ctx.has_remote_images)
     let doc = std.bytes.Bytes.with_capacity(body_html.len() + 10240)
     doc.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
-    doc.push_str(csp_meta(tier))
-    doc.push_str("\n<title>${html_escape(title)}</title>\n<style>\n")
+    if !inline_mode {
+        doc.push_str(csp_meta(tier))
+        doc.push_str("\n")
+    }
+    doc.push_str("<title>${html_escape(title)}</title>\n<style>\n")
     doc.push_str(stylesheet_css(theme))
     if inline_mode {
         doc.push_str("</style>\n</head>\n<body class=\"iui-inline\">\n")
@@ -263,7 +266,7 @@ pub fn catalog_json() -> str {
     b.push_str("{\"type\":\"heatmap\",\"use\":\"Row-by-column intensity matrix\"},")
     b.push_str("{\"type\":\"storage_treemap\",\"use\":\"Multi-segment capacity bar plus algorithmic area-proportional squarified treemap\"},")
     b.push_str("{\"type\":\"efficiency_bar\",\"use\":\"Retained vs. recovered full-width efficiency bar with takeaway\"},")
-    b.push_str("{\"type\":\"topology\",\"use\":\"Dot-grid architecture diagram with multi-layer clickable tinted nodes, inline detail drawer, edge labels, and recovery split\"},")
+    b.push_str("{\"type\":\"topology\",\"use\":\"Dot-grid architecture diagram with multi-layer clickable tinted nodes, composite host tiers (tiles, specs, recessed inset), multi-lane directional flow bridges, inline detail drawer, edge labels, and recovery split\"},")
     b.push_str("{\"type\":\"chip_floorplan\",\"use\":\"Conceptual SoC / subsystem block floorplan\"},")
     b.push_str("{\"type\":\"slider_calc\",\"use\":\"Interactive slider calculators & simulators: preset=compound|projectile|transfer|color_studio|formula\"},")
     b.push_str("{\"type\":\"checklist\",\"use\":\"Interactive milestone checklist with live strikethrough progress bar\"},")

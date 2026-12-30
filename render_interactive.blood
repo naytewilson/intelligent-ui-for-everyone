@@ -116,7 +116,169 @@ priv fn render_topo_split(split_cur: std.json.Cursor, mut ctx: RenderCtx, mut ou
     out.push_str("</div></div>")
 }
 
-priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> u64 {
+priv fn is_composite_tier(n: std.json.Cursor) -> bool {
+    if cur_opt_field(n, "tiles") is .Some(_) { return true }
+    if cur_opt_field(n, "specs") is .Some(_) { return true }
+    if cur_opt_field(n, "inset") is .Some(_) { return true }
+    false
+}
+
+priv fn render_topo_tiles(tc: std.json.Cursor, cols: u64, mut out: std.bytes.Bytes) {
+    let cls = if cols == 2 { "iui-topo-tiles-2" } else { "iui-topo-tiles" }
+    out.push_str("<div class=\"${cls}\">")
+    let ta = tc
+    let ti: u64 = 0
+    loop () {
+        if ti >= 12 { break }
+        let nxt = ta.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(tile) = nxt else { break }
+        let ico = cur_str(tile, "icon", "")
+        let lbl = cur_str(tile, "label", "")
+        let sub = cur_str(tile, "sub", "")
+        out.push_str("<div class=\"iui-topo-tile\">")
+        if !ico.is_empty() {
+            out.push_str("<div class=\"iui-topo-tile-ico\">${render_icon(ico, "iui-svg")}</div>")
+        }
+        out.push_str("<div style=\"font-size:12.5px;font-weight:500;line-height:1.2\">${html_escape(lbl)}</div>")
+        if !sub.is_empty() {
+            out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
+        }
+        out.push_str("</div>")
+        ti += 1
+        continue()
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_topo_specs(sc: std.json.Cursor, mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-topo-specs\">")
+    let sa = sc
+    let si: u64 = 0
+    loop () {
+        if si >= 8 { break }
+        let nxt = sa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(spec) = nxt else { break }
+        let lbl = cur_str(spec, "label", "")
+        let val = cur_str(spec, "value", "")
+        let sub = cur_str(spec, "sub", "")
+        out.push_str("<div class=\"iui-topo-spec\">")
+        if !lbl.is_empty() {
+            out.push_str("<div class=\"iui-xs\">${html_escape(lbl)}</div>")
+        }
+        out.push_str("<div style=\"font-size:15px;font-weight:700;line-height:1.25\">${html_escape(val)}</div>")
+        if !sub.is_empty() {
+            out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
+        }
+        out.push_str("</div>")
+        si += 1
+        continue()
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_topo_tier(n: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let title = cur_str(n, "title", "")
+    let sub = cur_str(n, "subtitle", "")
+    let ico = cur_str(n, "icon", "")
+    let cols = cur_u64(n, "tile_columns", 3)
+    out.push_str("<div class=\"iui-topo-tier\">")
+    out.push_str("<div class=\"iui-topo-tier-head\">")
+    if !ico.is_empty() {
+        out.push_str("<div class=\"iui-topo-tier-ico\">${render_icon(ico, "iui-svg")}</div>")
+    }
+    out.push_str("<div><div style=\"font-size:16.5px;font-weight:700;letter-spacing:-.015em;line-height:1.2\">${html_escape(title)}</div>")
+    if !sub.is_empty() {
+        out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
+    }
+    out.push_str("</div></div>")
+    if cur_opt_field(n, "tiles") is .Some(tc) {
+        render_topo_tiles(tc, cols, mut out)
+    }
+    if cur_opt_field(n, "specs") is .Some(sc) {
+        render_topo_specs(sc, mut out)
+    }
+    if cur_opt_field(n, "inset") is .Some(ic) {
+        let ititle = cur_str(ic, "title", "")
+        let isub = cur_str(ic, "sub", "")
+        out.push_str("<div class=\"iui-topo-inset\">")
+        out.push_str("<div style=\"font-size:14px;font-weight:700;line-height:1.25\">${html_escape(ititle)}</div>")
+        if !isub.is_empty() {
+            out.push_str("<div class=\"iui-xs\">${html_escape(isub)}</div>")
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_flow_svg_half(dir: str, is_top: bool, col: str, mut out: std.bytes.Bytes) {
+    let want_head = if is_top { dir == "up" || dir == "both" } else { dir == "down" || dir == "both" }
+    let d = if !want_head {
+        "M12 0V18"
+    } else if is_top {
+        "M12 18V3 M6 9l6-6 6 6"
+    } else {
+        "M12 0V15 M6 9l6 6 6-6"
+    }
+    out.push_str("<svg width=\"24\" height=\"18\" viewBox=\"0 0 24 18\" aria-hidden=\"true\"><path d=\"${d}\" fill=\"none\" stroke=\"${col}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>")
+}
+
+priv fn render_flow_bridge(fc: std.json.Cursor, mut out: std.bytes.Bytes) -> bool {
+    let lanes = Vec.new<std.json.Cursor>()
+    let fa = fc
+    let fi: u64 = 0
+    loop () {
+        if fi >= 4 { break }
+        let nxt = fa.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(fl) = nxt else { break }
+        lanes.push(fl)
+        fi += 1
+        continue()
+    }
+    let n = lanes.len()
+    if n == 0 {
+        return false
+    }
+    out.push_str("<div class=\"iui-flow-bridge\" style=\"grid-template-columns:repeat(${n},minmax(0,1fr))\">")
+    for i in 0..n {
+        let fl = lanes[i]
+        let dir = cur_str(fl, "direction", "down")
+        let col = sanitize_color(cur_str(fl, "color", ""), palette_hex(i))
+        let lbl = cur_str(fl, "label", "")
+        let sub = cur_str(fl, "sub", "")
+        out.push_str("<div class=\"iui-flow-lane\">")
+        render_flow_svg_half(dir, true, col, mut out)
+        out.push_str("<div class=\"iui-flow-pill\" style=\"background:color-mix(in srgb,${col} 18%,var(--iui-card));border-color:color-mix(in srgb,${col} 30%,transparent);color:var(--iui-ink)\">")
+        out.push_str("<span style=\"font-weight:600\">${html_escape(lbl)}</span>")
+        if !sub.is_empty() {
+            out.push_str("<span style=\"color:var(--iui-dim);font-size:11px\">${html_escape(sub)}</span>")
+        }
+        out.push_str("</div>")
+        render_flow_svg_half(dir, false, col, mut out)
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+    true
+}
+
+priv fn render_flow_group_at(c: std.json.Cursor, target_idx: u64, mut out: std.bytes.Bytes) -> bool {
+    if cur_opt_field(c, "flows") is .Some(fc) {
+        let fa = fc
+        let fi: u64 = 0
+        loop () {
+            if fi >= 7 { break }
+            let nxt = fa.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(fg) = nxt else { break }
+            if fi == target_idx {
+                return render_flow_bridge(fg, mut out)
+            }
+            fi += 1
+            continue()
+        }
+    }
+    false
+}
+
+priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl: str, root_cur: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> u64 {
     let nodes = Vec.new<std.json.Cursor>()
     let na = layer
     let ni: u64 = 0
@@ -133,18 +295,25 @@ priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl
         return prev_n
     }
     if li > 0 {
-        if prev_n == 1 && cur_n > 1 {
-            push_connector_svg(cur_n, false, edge_lbl, mut out)
-        } else if prev_n > 1 && cur_n == 1 {
-            push_connector_svg(prev_n, true, edge_lbl, mut out)
-        } else {
-            push_connector_svg(1, false, edge_lbl, mut out)
+        let drew_flow = render_flow_group_at(root_cur, li - 1, mut out)
+        if !drew_flow {
+            if prev_n == 1 && cur_n > 1 {
+                push_connector_svg(cur_n, false, edge_lbl, mut out)
+            } else if prev_n > 1 && cur_n == 1 {
+                push_connector_svg(prev_n, true, edge_lbl, mut out)
+            } else {
+                push_connector_svg(1, false, edge_lbl, mut out)
+            }
         }
     }
     if cur_n == 1 {
-        out.push_str("<div style=\"max-width:240px;margin:0 auto\">")
-        render_topo_card(nodes[0], mut ctx, mut out)
-        out.push_str("</div>")
+        if is_composite_tier(nodes[0]) {
+            render_topo_tier(nodes[0], mut out)
+        } else {
+            out.push_str("<div style=\"max-width:240px;margin:0 auto\">")
+            render_topo_card(nodes[0], mut ctx, mut out)
+            out.push_str("</div>")
+        }
     } else {
         let gcls = if cur_n == 2 { "iui-pair" } else { "iui-trio" }
         out.push_str("<div class=\"${gcls}\">")
@@ -180,7 +349,7 @@ pub fn render_topology(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
             let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
             let .Some(layer) = nxt else { break }
             let elbl = if li > 0 && (li - 1) < edge_labels.len() { edge_labels[li - 1].clone() } else { "" }
-            prev_n = render_topo_layer(layer, li, prev_n, elbl, mut ctx, mut out)
+            prev_n = render_topo_layer(layer, li, prev_n, elbl, c, mut ctx, mut out)
             li += 1
             continue()
         }

@@ -139,6 +139,7 @@ test "inline mode and sep-1865 mcp app resources" {
     assert ri.html.contains("--color-background-primary")
     assert ri.html.contains("--background")
     assert !ri.html.contains(":root")
+    assert !ri.html.contains("Content-Security-Policy")
     assert ri.body_html.starts_with("<main class=\"iui-root\">")
 
     provide { std.sys.MemFs } {
@@ -233,7 +234,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
-        assert list is .Some(l) && l.contains("iui_dashboard") && l.contains("iui_export") && l.contains("aux_pane") && l.contains("Intelligent UI Dashboard")
+        assert list is .Some(l) && l.contains("iui_dashboard") && l.contains("iui_export") && l.contains("aux_pane") && l.contains("\"global\"") && l.contains("Intelligent UI Dashboard")
 
         let dash = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_dashboard\",\"arguments\":{}}}")
         assert dash is .Some(d) && d.contains("\"isError\":false") && d.contains("\"structuredContent\"") && d.contains("\"body_html\"")
@@ -244,4 +245,17 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
         let exp = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_export\",\"arguments\":{\"format\":\"csv\",\"spec\":${tbl}}}}")
         assert exp is .Some(e) && e.contains("\"isError\":false") && e.contains("Key,Val")
     }
+}
+
+test "topology v3 composite tiers and multi-lane flow bridge" {
+    let spec = "{\"title\":\"Arch\",\"blocks\":[{\"type\":\"topology\",\"dot_grid\":false,\"layers\":[[{\"title\":\"MacBook Neo\",\"subtitle\":\"Native shell\",\"icon\":\"laptop\",\"tiles\":[{\"icon\":\"cube\",\"label\":\"Blender\"},{\"icon\":\"gamepad\",\"label\":\"Godot\"},{\"icon\":\"code\",\"label\":\"Kate\"}],\"inset\":{\"title\":\"Native Swift / Metal\",\"sub\":\"Hardware decode\"}}],[{\"title\":\"Dell OptiPlex\",\"subtitle\":\"Linux exec\",\"icon\":\"server\",\"specs\":[{\"label\":\"CPU\",\"value\":\"i7-11700\",\"sub\":\"8 cores\"},{\"label\":\"RAM\",\"value\":\"48 GB\"}]}]],\"flows\":[[{\"direction\":\"down\",\"color\":\"blue\",\"label\":\"Input\",\"sub\":\"commands\"},{\"direction\":\"up\",\"color\":\"green\",\"label\":\"HEVC\",\"sub\":\"60 FPS\"},{\"direction\":\"both\",\"color\":\"violet\",\"label\":\"NFS\",\"sub\":\"Storage\"}]]}]}"
+    let r = compile_json(spec, "")
+    assert r.ok
+    assert r.html.contains("iui-topo-tier")
+    assert r.html.contains("iui-topo-tiles")
+    assert r.html.contains("iui-topo-specs")
+    assert r.html.contains("iui-topo-inset")
+    assert r.html.contains("iui-flow-bridge")
+    assert r.html.contains("iui-flow-pill")
+    assert !r.html.contains("max-width:240px")
 }
