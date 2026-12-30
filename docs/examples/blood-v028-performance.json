@@ -1,0 +1,143 @@
+{
+  "title": "Blood v0.0.28",
+  "subtitle": "Fleet performance · 14 daemons · 3-hour steady state",
+  "theme": "auto",
+  "footnote": "All percentages and ratios are computed directly from exact MiB figures by the iui Blood compiler (66.33 -> 6.80 MiB = -89.7%). Host measurements use platform-native memory accounting (macOS vmmap vs. Linux PSS + Swap).",
+  "sections": [
+    {
+      "blocks": [
+        {
+          "type": "kpi_grid",
+          "columns": 2,
+          "items": [
+            { "label": "Fleet memory", "before": 142.05, "after": 28.60, "unit": "MiB" },
+            { "label": "Neo memory", "before": 66.33, "after": 6.80, "unit": "MiB" },
+            { "label": "Dell memory", "before": 75.72, "after": 21.80, "unit": "MiB" },
+            { "label": "Neo CPU hot loop", "before": 75.0, "after": 3.0, "unit": "%", "approx": true, "hero": "~3%", "value": "~72 pp reduction", "sub": "Previously ~75%" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Interactive performance explorer",
+      "blocks": [
+        {
+          "type": "bar_compare",
+          "groups": ["Overview", "Neo", "Dell", "CPU"],
+          "before_label": "Before (Go / Node / Phase 1.5)",
+          "after_label": "After (Blood v0.0.28 · 3h)",
+          "mode_selector": true,
+          "rows": [
+            {
+              "title": "Fleet live memory",
+              "sub": "14 daemons · combined",
+              "group": "Overview",
+              "before": 142.05,
+              "after": 28.60,
+              "unit": "MiB",
+              "note": "Combined 3-hour steady-state resident memory across 4 MacBook Neo daemons (66.33 -> 6.80 MiB) and 10 Dell services (75.72 -> 21.80 MiB). Recovered 113.45 MiB total."
+            },
+            {
+              "title": "Neo peak footprint",
+              "sub": "vmmap",
+              "group": "Neo",
+              "before": 85.63,
+              "after": 11.16,
+              "unit": "MiB",
+              "note": "Peak observed virtual memory footprint across MacBook Neo daemons via vmmap. Recovered 74.47 MiB at peak."
+            },
+            {
+              "title": "Neo resident memory",
+              "sub": "vmmap · 4 daemons",
+              "group": "Neo",
+              "before": 66.33,
+              "after": 6.80,
+              "unit": "MiB",
+              "note": "Steady-state live resident memory on MacBook Neo via vmmap. Exact drop: (66.33 - 6.80) / 66.33 = -89.75% (-89.7%)."
+            },
+            {
+              "title": "Dell all services",
+              "sub": "10 services · PSS + Swap",
+              "group": "Dell",
+              "before": 75.72,
+              "after": 21.80,
+              "unit": "MiB",
+              "note": "Combined proportional set size plus swap across all 10 Linux services. Recovered 53.92 MiB."
+            },
+            {
+              "title": "Dell core services",
+              "sub": "PSS + Swap",
+              "group": "Dell",
+              "before": 65.60,
+              "after": 12.78,
+              "unit": "MiB",
+              "note": "Core Linux services subset measured via PSS + Swap. Accounts for 52.82 MiB of Dell's 53.92 MiB total recovery."
+            },
+            {
+              "title": "Neo CPU hot loop",
+              "sub": "MacBook Neo · idle loop",
+              "group": "CPU",
+              "before": 75.0,
+              "after": 3.0,
+              "unit": "%",
+              "approx": true,
+              "delta_label": "~72 pp lower",
+              "ratio_label": "~25× lower CPU",
+              "note": "Approximate steady-state CPU usage fell from ~75% to ~3% once the hot loop was eliminated."
+            },
+            {
+              "title": "launchd overhead",
+              "sub": "MacBook Neo · daemon churn",
+              "group": "CPU",
+              "before": 42.3,
+              "after": 0.1,
+              "unit": "%",
+              "delta_label": "−42.2 pp",
+              "ratio_label": "423× lower CPU",
+              "note": "launchd CPU consumption fell from 42.3% to 0.1% (-99.8% relative drop)."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Where the improvements occurred",
+      "blocks": [
+        {
+          "type": "topology",
+          "dot_grid": false,
+          "layers": [
+            [
+              { "title": "ANVIL FLEET", "value": "28.60 MiB", "delta": "−113.45 MiB" }
+            ],
+            [
+              { "title": "MacBook Neo", "subtitle": "4 daemons", "value": "6.80 MiB", "delta": "−89.7%", "icon": "laptop" },
+              { "title": "Dell", "subtitle": "10 services", "value": "21.80 MiB", "delta": "−71.2%", "icon": "desktop" }
+            ]
+          ],
+          "split": {
+            "label": "Contribution to total memory recovered",
+            "unit": "MiB",
+            "items": [
+              { "label": "Neo", "value": 59.53, "color": "#588bd9" },
+              { "label": "Dell", "value": 53.92, "color": "#9370ce" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "title": "Resource efficiency",
+      "blocks": [
+        {
+          "type": "efficiency_bar",
+          "label": "Original fleet memory footprint",
+          "before": 142.05,
+          "after": 28.60,
+          "color": "#29ab80",
+          "takeaway": "Blood now operates the reported fleet services using roughly one-fifth (20.1%) of their original memory footprint."
+        }
+      ]
+    }
+  ]
+}

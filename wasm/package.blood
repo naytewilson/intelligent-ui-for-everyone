@@ -1,0 +1,8 @@
+Package {
+    name: "iui_wasm"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "iui", source: .Path { path: ".." } }
+    ]
+    ffi: Ffi { symbols: ["iui_compile_buf", "iui_catalog_buf"] }
+}

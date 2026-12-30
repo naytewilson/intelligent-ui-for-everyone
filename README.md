@@ -64,8 +64,9 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ---
 
-## Showcase Outputs (Compiled by `iui`)
+## Showcase & Live Wasm Playground
 
+- **Live in-browser playground (GitHub Pages):** https://naytewilson.github.io/intelligent-ui-for-everyone/ — powered by a **416 KB zero-import pure-Blood `wasm32` module** (`docs/iui.wasm`, compiling `blood-v028` in ~0.2 ms and all 25 patterns in ~1.8 ms right in the browser).
 - [`examples/blood-v028-performance.json`](examples/blood-v028-performance.json) → [`docs/showcase/blood-v028.html`](docs/showcase/blood-v028.html)
 - [`examples/visual-interface-lab.json`](examples/visual-interface-lab.json) → [`docs/showcase/laboratory.html`](docs/showcase/laboratory.html)
 
@@ -77,8 +78,7 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Roadmap
 
-- **v0.1 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server + 29 primitives + cross-agent skill pack + pre-rendered showcase.
-- **v0.2:** `--target wasm32` zero-backend browser playground on GitHub Pages compiled from the same Blood core.
+- **v0.2 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server + 29 primitives + cross-agent skill pack + **416 KB zero-import `wasm32` browser playground** live on GitHub Pages.
 
 ## License
 

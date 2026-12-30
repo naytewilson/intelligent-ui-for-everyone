@@ -1,0 +1,29 @@
+namespace iui_wasm
+
+priv fn copy_to_buf(src: str, mut out: [u8]) -> i32 {
+    let raw = std.bytes.of_str(src)
+    let n = raw.len()
+    if out.len() < n {
+        return -(n.to_i32())
+    }
+    for i in 0..n {
+        out[i] = raw[i]
+    }
+    n.to_i32()
+}
+
+@export("iui_compile_buf")
+pub fn iui_compile_buf(spec: [u8], theme: [u8], mut out: [u8]) -> i32 {
+    let spec_s = std.text.from_utf8_slice(spec) catch { std.Malformed => return -1 }
+    let theme_s = std.text.from_utf8_slice(theme) catch { std.Malformed => return -1 }
+    let res = iui.compile_json(spec_s, theme_s)
+    if !res.ok {
+        return -1
+    }
+    copy_to_buf(res.html, mut out)
+}
+
+@export("iui_catalog_buf")
+pub fn iui_catalog_buf(mut out: [u8]) -> i32 {
+    copy_to_buf(iui.catalog_json(), mut out)
+}

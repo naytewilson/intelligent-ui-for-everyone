@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Intelligent UI for Everyone — Live Blood Wasm Playground</title>
+<style>
+  html { color-scheme: light dark; margin: 0; padding: 0; }
+  body {
+    margin: 0; padding: 0;
+    background: light-dark(#ffffff, #000000);
+    color: light-dark(#141518, #f5f5f7);
+    font: 15px/1.48 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  * { box-sizing: border-box; }
+  :root {
+    --paper: light-dark(#ffffff, #000000);
+    --card: light-dark(#f6f7f9, #161618);
+    --soft: color-mix(in srgb, var(--card) 82%, var(--ink));
+    --line: light-dark(#e2e4e8, #2c2c2e);
+    --ink: light-dark(#141518, #f5f5f7);
+    --dim: light-dark(#5f6368, #9d9da6);
+    --green: light-dark(#0e8355, #34c759);
+    --blue: #588bd9;
+  }
+  body[data-theme="dark"] { color-scheme: dark; }
+  body[data-theme="light"] { color-scheme: light; }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 18px 16px 48px; display: grid; gap: 18px; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .brand { display: grid; gap: 3px; }
+  .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--green); }
+  h1 { margin: 0; font-size: clamp(20px, 4.5vw, 26px); font-weight: 700; letter-spacing: -.03em; line-height: 1.15; }
+  .sub { margin: 0; color: var(--dim); font-size: 13px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pill-group { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+  .tab {
+    border: 0; border-radius: 999px; background: transparent; color: var(--dim);
+    padding: 7px 13px; font: inherit; font-size: 13px; font-weight: 500;
+    cursor: pointer; white-space: nowrap; transition: background .15s, color .15s;
+  }
+  .tab[aria-selected="true"], .tab[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--ink) 13%, transparent);
+    color: var(--ink);
+  }
+  .btn {
+    border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+    color: var(--ink); padding: 7px 13px; font: inherit; font-size: 13px; font-weight: 500;
+    cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { border-color: var(--green); }
+  .metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 12px; color: var(--dim); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 999px;
+    padding: 4px 10px; font-size: 12px; color: var(--ink);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--dim); }
+  .dot.ok { background: var(--green); }
+  .dot.err { background: #db6262; }
+
+  .playground { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(320px, 1.15fr); gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .playground { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+    padding: 14px; display: grid; gap: 10px;
+  }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .panel-title { font-size: 14px; font-weight: 600; margin: 0; }
+  textarea {
+    width: 100%; min-height: 460px; resize: vertical;
+    background: var(--paper); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    tab-size: 2;
+  }
+  textarea:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+  iframe.preview {
+    width: 100%; height: 680px; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--paper);
+  }
+  iframe.full {
+    width: 100%; height: 82vh; min-height: 640px; border: 1px solid var(--line);
+    border-radius: 18px; background: var(--paper);
+  }
+  .errbox {
+    color: #db6262; font-size: 12.5px; padding: 8px 10px; border-radius: 10px;
+    background: color-mix(in srgb, #db6262 12%, transparent);
+    border: 1px solid color-mix(in srgb, #db6262 35%, transparent);
+  }
+  .errbox[hidden], .view[hidden] { display: none; }
+  .foot { font-size: 12px; color: var(--dim); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-top: 6px; }
+  .foot a { color: var(--ink); }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <div class="eyebrow">Pure Blood 0.0.28 · Zero Runtime Deps · Wasm32</div>
+      <h1>Intelligent UI for Everyone</h1>
+      <p class="sub">ChatGPT-6-grade interactive visual explanations compiled live in your browser by a 416 KB zero-import Blood WebAssembly module.</p>
+    </div>
+    <div class="controls">
+      <div class="pill-group" role="tablist" aria-label="Theme">
+        <button type="button" class="tab" data-theme-btn="auto" aria-pressed="true">Auto</button>
+        <button type="button" class="tab" data-theme-btn="dark" aria-pressed="false">Dark</button>
+        <button type="button" class="tab" data-theme-btn="light" aria-pressed="false">Light</button>
+      </div>
+      <a class="btn" href="https://github.com/naytewilson/intelligent-ui-for-everyone" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <nav class="topbar" aria-label="Views">
+    <div class="pill-group" role="tablist">
+      <button type="button" class="tab" role="tab" data-view-tab="playground" aria-selected="true">Live Wasm Playground</button>
+      <button type="button" class="tab" role="tab" data-view-tab="blood" aria-selected="false">Blood v0.0.28 Showcase</button>
+      <button type="button" class="tab" role="tab" data-view-tab="lab" aria-selected="false">Visual Interface Lab (25)</button>
+    </div>
+    <div class="metrics">
+      <span class="badge"><span class="dot" id="wasm-dot"></span><span id="wasm-status">Loading iui.wasm…</span></span>
+      <span class="badge" id="stat-ms">Compile: —</span>
+      <span class="badge" id="stat-kb">Output: —</span>
+    </div>
+  </nav>
+
+  <section class="view" data-view="playground">
+    <div class="playground">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Context JSON Spec</h2>
+          <div class="pill-group" aria-label="Presets">
+            <button type="button" class="tab" data-preset="demo" aria-pressed="true">Quick Demo</button>
+            <button type="button" class="tab" data-preset="blood" aria-pressed="false">Blood v0.0.28</button>
+            <button type="button" class="tab" data-preset="lab" aria-pressed="false">25 Patterns</button>
+          </div>
+        </div>
+        <textarea id="spec-input" spellcheck="false" aria-label="JSON visual specification"></textarea>
+        <div class="errbox" id="err-box" hidden></div>
+        <div class="metrics">
+          <button type="button" class="btn" id="btn-compile">Compile now</button>
+          <button type="button" class="btn" id="btn-download">Download HTML</button>
+          <span>Edit JSON to see live re-compilation inside the sandboxed preview.</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Sandboxed HTML Output (Mobile-First)</h2>
+          <span class="sub">Zero external origins · Tiered CSP</span>
+        </div>
+        <iframe id="preview-frame" class="preview" sandbox="allow-scripts" title="Live compiled Intelligent UI preview"></iframe>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" data-view="blood" hidden>
+    <div class="metrics" style="margin-bottom:10px">
+      <a class="btn" href="showcase/blood-v028.html" target="_blank" rel="noopener">Open standalone HTML (30 KB)</a>
+      <span>4 blocks · KPI grid, interactive comparison explorer, topology split, efficiency bar</span>
+    </div>
+    <iframe class="full" src="showcase/blood-v028.html" title="Blood v0.0.28 performance showcase"></iframe>
+  </section>
+
+  <section class="view" data-view="lab" hidden>
+    <div class="metrics" style="margin-bottom:10px">
+      <a class="btn" href="showcase/laboratory.html" target="_blank" rel="noopener">Open standalone HTML (150 KB)</a>
+      <span>31 blocks covering all 25 Visual Interface Laboratory patterns</span>
+    </div>
+    <iframe class="full" src="showcase/laboratory.html" title="Visual Interface Laboratory showcase"></iframe>
+  </section>
+
+  <footer class="foot">
+    <span>Built with pure Blood 0.0.28 (<code>std</code>-only, zero FFI in CLI/MCP, zero imports in <code>iui.wasm</code>).</span>
+    <span>Docs: <a href="DESIGN.md">DESIGN</a> · <a href="SCHEMA.md">SCHEMA</a> · <a href="PLAN.md">PLAN</a></span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  const QUICK_DEMO = JSON.stringify({
+    eyebrow: "Live Wasm Compilation",
+    title: "Zero-Dependency Visuals",
+    subtitle: "Compiled directly in your browser by pure Blood 0.0.28 (iui.wasm)",
+    sections: [
+      {
+        title: "Speed & Footprint",
+        blocks: [
+          {
+            type: "kpi_grid",
+            columns: 2,
+            items: [
+              { label: "Wasm Module", value: "416 KB", sub: "Zero host imports", icon: "cpu", positive: true },
+              { label: "Native Binary", value: "559 KB", sub: "Linux x86_64 · LTO", icon: "shield", positive: true }
+            ]
+          },
+          {
+            type: "efficiency_bar",
+            label: "Memory Footprint vs Headless JS Stack",
+            before: 142.05,
+            after: 28.60,
+            takeaway: "Edit this JSON on the left to watch Blood Wasm recompile instantly."
+          },
+          {
+            type: "storage_treemap",
+            title: "Bundle breakdown (illustrative)",
+            used_label: "682 KB",
+            capacity_label: "of 1 MB",
+            unit: "KB",
+            items: [
+              { label: "Renderers", value: 320, color: "blue" },
+              { label: "Runtime JS", value: 180, color: "violet" },
+              { label: "Theme CSS", value: 120, color: "green" },
+              { label: "Math/CSP", value: 62, color: "amber" }
+            ]
+          }
+        ]
+      }
+    ]
+  }, null, 2);
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const specInput = document.getElementById('spec-input');
+  const errBox = document.getElementById('err-box');
+  const frame = document.getElementById('preview-frame');
+  const wasmDot = document.getElementById('wasm-dot');
+  const wasmStatus = document.getElementById('wasm-status');
+  const statMs = document.getElementById('stat-ms');
+  const statKb = document.getElementById('stat-kb');
+
+  let wasmExports = null;
+  let currentTheme = 'auto';
+  let lastHtml = '';
+  let debounceTimer = null;
+
+  function compileInWasm(specStr, themeStr) {
+    const e = wasmExports;
+    const sb = enc.encode(specStr);
+    const tb = enc.encode(themeStr);
+    const sp = e.blood_alloc(sb.length || 1, 16) >>> 0;
+    const tp = e.blood_alloc(tb.length || 1, 16) >>> 0;
+    let outCap = Math.max(65536, sb.length * 16);
+    let op = e.blood_alloc(outCap, 16) >>> 0;
+    try {
+      let mem = new Uint8Array(e.memory.buffer);
+      mem.set(sb, sp);
+      mem.set(tb, tp);
+      let n = e.iui_compile_buf(sp, sb.length, tp, tb.length, op, outCap);
+      if (n < -1) {
+        e.blood_free(op, outCap);
+        outCap = (-n) + 16;
+        op = e.blood_alloc(outCap, 16) >>> 0;
+        n = e.iui_compile_buf(sp, sb.length, tp, tb.length, op, outCap);
+      }
+      if (n <= 0) return { ok: false, error: 'Compilation failed: check JSON syntax and block schema.' };
+      mem = new Uint8Array(e.memory.buffer);
+      const html = dec.decode(mem.subarray(op, op + n));
+      return { ok: true, html, bytes: n };
+    } finally {
+      e.blood_free(sp, sb.length || 1);
+      e.blood_free(tp, tb.length || 1);
+      e.blood_free(op, outCap);
+    }
+  }
+
+  function runCompile() {
+    if (!wasmExports) return;
+    const t0 = performance.now();
+    const res = compileInWasm(specInput.value, currentTheme);
+    const dt = performance.now() - t0;
+    if (!res.ok) {
+      errBox.textContent = res.error;
+      errBox.hidden = false;
+      statMs.textContent = 'Compile: error';
+      return;
+    }
+    errBox.hidden = true;
+    lastHtml = res.html;
+    frame.srcdoc = res.html;
+    statMs.textContent = 'Compile: ' + dt.toFixed(2) + ' ms';
+    statKb.textContent = 'Output: ' + (res.bytes / 1024).toFixed(1) + ' KB';
+  }
+
+  document.querySelectorAll('[data-view-tab]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      const target = btn.getAttribute('data-view-tab');
+      document.querySelectorAll('[data-view-tab]').forEach(function (x) {
+        x.setAttribute('aria-selected', String(x === btn));
+      });
+      document.querySelectorAll('[data-view]').forEach(function (sec) {
+        sec.hidden = sec.getAttribute('data-view') !== target;
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      currentTheme = btn.getAttribute('data-theme-btn');
+      document.querySelectorAll('[data-theme-btn]').forEach(function (x) {
+        x.setAttribute('aria-pressed', String(x === btn));
+      });
+      if (currentTheme === 'auto') {
+        delete document.body.dataset.theme;
+      } else {
+        document.body.dataset.theme = currentTheme;
+      }
+      runCompile();
+    });
+  });
+
+  document.querySelectorAll('[data-preset]').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      const name = btn.getAttribute('data-preset');
+      document.querySelectorAll('[data-preset]').forEach(function (x) {
+        x.setAttribute('aria-pressed', String(x === btn));
+      });
+      if (name === 'demo') {
+        specInput.value = QUICK_DEMO;
+        runCompile();
+        return;
+      }
+      const url = name === 'blood'
+        ? 'examples/blood-v028-performance.json'
+        : 'examples/visual-interface-lab.json';
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        specInput.value = await resp.text();
+        runCompile();
+      } catch (err) {
+        errBox.textContent = 'Could not load preset ' + url + ': ' + err.message;
+        errBox.hidden = false;
+      }
+    });
+  });
+
+  specInput.addEventListener('input', function () {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(runCompile, 120);
+  });
+
+  document.getElementById('btn-compile').addEventListener('click', runCompile);
+  document.getElementById('btn-download').addEventListener('click', function () {
+    if (!lastHtml) return;
+    const blob = new Blob([lastHtml], { type: 'text/html;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'intelligent-ui.html';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  specInput.value = QUICK_DEMO;
+
+  (async function initWasm() {
+    try {
+      const resp = await fetch('iui.wasm');
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const bytes = await resp.arrayBuffer();
+      const { instance } = await WebAssembly.instantiate(bytes, {});
+      wasmExports = instance.exports;
+      if (wasmExports.__wasm_call_ctors) wasmExports.__wasm_call_ctors();
+      wasmDot.className = 'dot ok';
+      wasmStatus.textContent = 'iui.wasm ready (' + (bytes.byteLength / 1024).toFixed(0) + ' KB)';
+      runCompile();
+    } catch (err) {
+      wasmDot.className = 'dot err';
+      wasmStatus.textContent = 'Wasm load failed';
+      errBox.textContent = 'Failed to load iui.wasm: ' + err.message + '. Use the Showcase tabs above or serve docs/ over HTTP.';
+      errBox.hidden = false;
+    }
+  })();
+})();
+</script>
+</body>
+</html>
