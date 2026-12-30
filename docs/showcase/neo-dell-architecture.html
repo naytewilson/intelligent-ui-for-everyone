@@ -10,7 +10,7 @@ html{color-scheme:light dark;margin:0;padding:0}
 body{margin:0;padding:0;background:var(--background,var(--color-background-primary,light-dark(#ffffff,#000000)));color:var(--foreground,var(--color-text-primary,light-dark(#141518,#f5f5f7)));font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 body.iui-inline{background:transparent}
 .iui-root{--iui-paper:var(--background,var(--color-background-primary,light-dark(#ffffff,#000000)));--iui-card:var(--card,var(--color-background-secondary,light-dark(#f6f7f9,#161618)));--iui-soft:color-mix(in srgb,var(--iui-card) 82%,var(--iui-ink));--iui-track:color-mix(in srgb,var(--iui-ink) 11%,transparent);--iui-line:var(--card-border,var(--border,var(--color-border-primary,light-dark(#e2e4e8,#2c2c2e))));--iui-ink:var(--foreground,var(--color-text-primary,light-dark(#141518,#f5f5f7)));--iui-dim:var(--muted-foreground,var(--color-text-secondary,light-dark(#5f6368,#9d9da6)));--iui-green:var(--success,var(--color-text-success,light-dark(#0e8355,#34c759)));--iui-blue:var(--chart-1,var(--color-text-info,#588bd9));--iui-violet:var(--chart-2,#9370ce);--iui-amber:var(--warning,var(--color-text-warning,#e2a93b));--iui-red:var(--error,var(--color-text-danger,#db6262));max-width:720px;margin:0 auto;padding:24px 16px 64px;display:grid;gap:30px}
-body.iui-inline .iui-root{max-width:100%;padding:6px 2px 10px;gap:18px}
+body.iui-inline .iui-root{max-width:100%;padding:14px 14px 18px;gap:18px}
 body.iui-inline .iui-h1{font-size:clamp(20px,5vw,26px)}
 body.iui-inline .iui-h2{font-size:clamp(16px,4.2vw,19px)}
 body.iui-inline .iui-topo-tier{padding:12px;gap:10px}
@@ -18,9 +18,10 @@ body.iui-inline .iui-topo-tile{padding:10px 4px;gap:5px}
 body.iui-inline .iui-flow-bridge{padding:6px 0}
 .iui-root *,.iui-root *::before,.iui-root *::after{box-sizing:border-box;min-width:0}
 .iui-root h1,.iui-root h2,.iui-root h3,.iui-root p,.iui-root figure{margin:0}
-.iui-header{display:grid;gap:6px}
+.iui-header{display:grid;gap:6px;text-align:center;justify-items:center;padding:4px 8px 0}
+.iui-header .iui-sub{max-width:44ch;text-wrap:balance}
 .iui-eyebrow{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--iui-green)}
-.iui-h1{font-size:clamp(26px,6vw,34px);font-weight:700;letter-spacing:-.035em;line-height:1.14}
+.iui-h1{font-size:clamp(26px,6vw,34px);font-weight:700;letter-spacing:-.035em;line-height:1.14;text-wrap:balance}
 .iui-h2{font-size:clamp(19px,4.8vw,22px);font-weight:700;letter-spacing:-.025em;line-height:1.22}
 .iui-h3{font-size:16px;font-weight:600;letter-spacing:-.015em;line-height:1.25}
 .iui-sub,.iui-dim{color:var(--iui-dim);font-size:13px;line-height:1.45}
