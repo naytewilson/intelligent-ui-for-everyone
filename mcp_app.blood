@@ -11,6 +11,10 @@ priv fn mcp_app_meta_json() -> str {
     "{\"ui\":{\"prefersBorder\":false},\"com.google.antigravity/ui\":{\"scrollable\":false}}"
 }
 
+pub fn mcp_app_dashboard_meta_json() -> str {
+    "{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"com.google.antigravity/ui\":{\"entrypoints\":[{\"type\":\"aux_pane\",\"title\":\"Intelligent UI Dashboard\"}]}}"
+}
+
 pub fn mcp_app_viewer_html() -> str {
     let b = std.bytes.Bytes.with_capacity(270336)
     b.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
@@ -28,7 +32,7 @@ pub fn resources_list_json() -> str {
     let b = std.bytes.Bytes.with_capacity(512)
     b.push_str("{\"resources\":[{\"uri\":\"")
     b.push_str(MCP_APP_URI)
-    b.push_str("\",\"name\":\"Intelligent UI Inline Viewer\",\"description\":\"Zero-dependency inline visual explanation renderer for iui_render (SEP-1865 MCP App).\",\"mimeType\":\"")
+    b.push_str("\",\"name\":\"Intelligent UI Inline Viewer\",\"description\":\"Zero-dependency inline visual explanation renderer for iui_render (SEP-1865 MCP App). Inline MCP App CSP blocks remote https:// images; use inline SVG or data: URIs inline, or open standalone HTML in Side Panel.\",\"mimeType\":\"")
     b.push_str(MCP_APP_MIME)
     b.push_str("\",\"_meta\":")
     b.push_str(mcp_app_meta_json())
