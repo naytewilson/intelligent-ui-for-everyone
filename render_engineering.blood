@@ -497,7 +497,7 @@ pub fn render_code_diff(c: std.json.Cursor, mut out: std.bytes.Bytes) {
         if i >= 200 { break }
         let nxt = la.next_elem() catch { std.json.Bad { .. } => break }
         let .Some(el) = nxt else { break }
-        let kind = cur_str(el, "kind", "ctx")
+        let kind = cur_str(el, "op", cur_str(el, "kind", "ctx"))
         let text = cur_str(el, "text", "")
         let old_ln = cur_str(el, "old_ln", "")
         let new_ln = cur_str(el, "new_ln", "")

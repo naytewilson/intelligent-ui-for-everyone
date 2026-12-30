@@ -350,7 +350,7 @@ function handleMcpMessage(exports, msg) {
       const theme = typeof args.theme === 'string' ? args.theme : '';
       const outPath = typeof args.output_path === 'string' ? args.output_path : '';
       const inlineFlag = Boolean(args.inline);
-      const includeHtml = args.include_html !== undefined ? Boolean(args.include_html) : outPath.length === 0;
+      const includeHtml = args.include_html !== undefined ? Boolean(args.include_html) : (outPath.length === 0 && !inlineFlag);
       const res = compileInWasm(exports, applyInlineIfNeeded(specStr, inlineFlag), theme);
       if (!res.ok) {
         return mcpToolErr(id, `compile failed: ${res.error}`);

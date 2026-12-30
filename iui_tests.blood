@@ -199,6 +199,8 @@ test "v0.3.0 formula, engineering primitives, topology v2, and chart enhancement
     assert r.html.contains("data-seq-counter")
     assert r.html.contains("p50") && r.html.contains("p95") && r.html.contains("p99")
     assert r.html.contains("max(1, d)")
+    assert r.html.contains(">+<") && r.html.contains(">-<")
+    assert r.html.contains("var(--iui-green) 14%,transparent") && r.html.contains("var(--iui-red) 14%,transparent")
     assert r.html.contains("data-iui-topo") && r.html.contains("gRPC")
     assert r.html.contains("data-series-toggle=\"0\"")
     assert r.html.contains("Spike")
@@ -216,6 +218,9 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert r.ok
     let svg = export_primary_svg(r.html)
     assert svg is .Some(s) && s.contains("xmlns=\"http://www.w3.org/2000/svg\"")
+    let decor_html = "<svg class=\"iui-spark\" aria-hidden=\"true\"><path d=\"M0 0L100 100L200 0\"/></svg><svg class=\"iui-svg\" role=\"img\"><rect width=\"10\" height=\"10\"/></svg><svg class=\"iui-svg\" role=\"img\"><rect width=\"10\" height=\"10\"/><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>"
+    let picked = export_primary_svg(decor_html)
+    assert picked is .Some(ps) && ps.contains("<circle") && !ps.contains("aria-hidden")
     let tsv = export_tabular(tbl, .Tab)
     assert tsv is .Some(t) && t.contains("Key\tVal") && t.contains("alpha\t42")
     let csv = export_tabular(tbl, .Comma)

@@ -51,6 +51,8 @@ priv fn ensure_svg_xmlns(svg: str) -> str {
 
 pub fn export_primary_svg(html: str) -> Option<str> {
     let pos: u64 = 0
+    let best: Option<str> = .None
+    let best_len: u64 = 0
     let fallback: Option<str> = .None
     loop () {
         let opt_s = find_substr_from(html, "<svg", pos)
@@ -60,14 +62,18 @@ pub fn export_primary_svg(html: str) -> Option<str> {
         let end_pos = e + 6
         let frag = html[s..end_pos].clone()
         let is_icon = frag.contains("iui-icon") || frag.contains("iui-select-chev")
-        if !is_icon && frag.len() >= 100 {
-            return .Some(ensure_svg_xmlns(frag))
-        }
-        if fallback is .None && !is_icon {
+        let is_decor = frag.contains("aria-hidden=\"true\"") || frag.contains("iui-spark")
+        if !is_icon && !is_decor && frag.len() > best_len {
+            best_len = frag.len()
+            best = .Some(ensure_svg_xmlns(frag))
+        } else if fallback is .None && !is_icon {
             fallback = .Some(ensure_svg_xmlns(frag))
         }
         pos = end_pos
         continue()
+    }
+    if best is .Some(_) {
+        return best
     }
     fallback
 }

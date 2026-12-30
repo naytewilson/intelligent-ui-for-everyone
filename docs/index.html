@@ -112,7 +112,7 @@
         <option value="minimal">Style: Minimal</option>
         <option value="editorial">Style: Editorial</option>
         <option value="blueprint">Style: Blueprint</option>
-        <option value="high-contrast">Style: High Contrast</option>
+        <option value="high_contrast">Style: High Contrast</option>
       </select>
       <div class="pill-group" role="tablist" aria-label="Theme">
         <button type="button" class="tab" data-theme-btn="auto" aria-pressed="true">Auto</button>
@@ -127,7 +127,7 @@
     <div class="pill-group" role="tablist">
       <button type="button" class="tab" role="tab" data-view-tab="playground" aria-selected="true">Live Wasm Playground</button>
       <button type="button" class="tab" role="tab" data-view-tab="blood" aria-selected="false">Blood v0.0.28 Showcase</button>
-      <button type="button" class="tab" role="tab" data-view-tab="lab" aria-selected="false">Visual Interface Lab (25)</button>
+      <button type="button" class="tab" role="tab" data-view-tab="lab" aria-selected="false">Visual Interface Lab (34)</button>
     </div>
     <div class="metrics">
       <span class="badge"><span class="dot" id="wasm-dot"></span><span id="wasm-status">Loading iui.wasm…</span></span>
@@ -144,7 +144,7 @@
           <div class="pill-group" aria-label="Presets">
             <button type="button" class="tab" data-preset="demo" aria-pressed="true">Quick Demo</button>
             <button type="button" class="tab" data-preset="blood" aria-pressed="false">Blood v0.0.28</button>
-            <button type="button" class="tab" data-preset="lab" aria-pressed="false">25 Patterns</button>
+            <button type="button" class="tab" data-preset="lab" aria-pressed="false">34 Patterns</button>
           </div>
         </div>
         <textarea id="spec-input" spellcheck="false" aria-label="JSON visual specification"></textarea>
@@ -170,7 +170,7 @@
 
   <section class="view" data-view="blood" hidden>
     <div class="metrics" style="margin-bottom:10px">
-      <a class="btn" href="showcase/blood-v028.html" target="_blank" rel="noopener">Open standalone HTML (30 KB)</a>
+      <a class="btn" href="showcase/blood-v028.html" target="_blank" rel="noopener">Open standalone HTML (39 KB)</a>
       <span>4 blocks · KPI grid, interactive comparison explorer, topology split, efficiency bar</span>
     </div>
     <iframe class="full" src="showcase/blood-v028.html" title="Blood v0.0.28 performance showcase"></iframe>
@@ -178,14 +178,14 @@
 
   <section class="view" data-view="lab" hidden>
     <div class="metrics" style="margin-bottom:10px">
-      <a class="btn" href="showcase/laboratory.html" target="_blank" rel="noopener">Open standalone HTML (150 KB)</a>
-      <span>31 blocks covering all 25 Visual Interface Laboratory patterns</span>
+      <a class="btn" href="showcase/laboratory.html" target="_blank" rel="noopener">Open standalone HTML (193 KB)</a>
+      <span>38 blocks covering all 34 Visual Interface Laboratory patterns</span>
     </div>
     <iframe class="full" src="showcase/laboratory.html" title="Visual Interface Laboratory showcase"></iframe>
   </section>
 
   <footer class="foot">
-    <span><code>iui v0.3.0</code> · ~840 KB Linux x86_64 · ~715 KB macOS arm64 · pure Blood 0.0.28 (<code>std</code>-only, zero imports in <code>iui.wasm</code>).</span>
+    <span><code>iui v0.3.0</code> · ~1.0 MiB Linux x86_64 · ~845 KB macOS arm64 · pure Blood 0.0.28 (<code>std</code>-only, zero imports in <code>iui.wasm</code>).</span>
     <span>Docs: <a href="DESIGN.md">DESIGN</a> · <a href="SCHEMA.md">SCHEMA</a> · <a href="PLAN.md">PLAN</a></span>
   </footer>
 </main>
@@ -235,7 +235,7 @@
     }, null, 2);
   }
 
-  const KNOWN_STYLES = new Set(['default', 'minimal', 'editorial', 'blueprint', 'high-contrast']);
+  const KNOWN_STYLES = new Set(['default', 'minimal', 'editorial', 'blueprint', 'high_contrast', 'high-contrast']);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const specInput = document.getElementById('spec-input');
@@ -476,7 +476,24 @@
     if (!src) return;
     const parser = new DOMParser();
     const doc = parser.parseFromString(src, 'text/html');
-    const svg = doc.querySelector('svg');
+    const allSvgs = Array.from(doc.querySelectorAll('svg'));
+    let svg = null;
+    let bestLen = 0;
+    let fallback = null;
+    const ser = new XMLSerializer();
+    for (const el of allSvgs) {
+      const cls = el.getAttribute('class') || '';
+      const isIcon = cls.includes('iui-icon') || cls.includes('iui-select-chev');
+      const isDecor = el.getAttribute('aria-hidden') === 'true' || cls.includes('iui-spark');
+      const len = ser.serializeToString(el).length;
+      if (!isIcon && !isDecor && len > bestLen) {
+        bestLen = len;
+        svg = el;
+      } else if (!fallback && !isIcon) {
+        fallback = el;
+      }
+    }
+    svg = svg || fallback;
     if (!svg) {
       errBox.textContent = 'No <svg> element found in the current preview.';
       errBox.hidden = false;
@@ -485,7 +502,7 @@
     if (!svg.getAttribute('xmlns')) {
       svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     }
-    const serialized = new XMLSerializer().serializeToString(svg);
+    const serialized = ser.serializeToString(svg);
     const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -511,8 +528,9 @@
       try {
         const parsed = JSON.parse(text);
         if (parsed && typeof parsed.style === 'string' && KNOWN_STYLES.has(parsed.style)) {
-          currentStyle = parsed.style;
-          styleSelect.value = parsed.style;
+          const norm = parsed.style === 'high-contrast' ? 'high_contrast' : parsed.style;
+          currentStyle = norm;
+          styleSelect.value = norm;
         }
       } catch (_) {
         // Invalid JSON will be surfaced by runCompile().
