@@ -2,6 +2,35 @@ namespace iui
 
 // Architecture diagrams, calculators/simulators, project trackers, and steppers.
 
+priv struct TopoElMeta {
+    pub cls: str
+    pub style: str
+    pub id_prefix: str
+    pub title: str
+    pub sub: str
+}
+
+priv fn open_topo_el(
+    el: std.json.Cursor,
+    meta: TopoElMeta,
+    mut ctx: RenderCtx,
+    mut out: std.bytes.Bytes,
+) -> bool {
+    let detail = cur_str(el, "detail", "")
+    let metrics_jb = std.bytes.Bytes.with_capacity(128)
+    let has_metrics = push_kv_pairs_json(el, "metrics", 8, mut metrics_jb)
+    let style_attr = if meta.style.is_empty() { "" } else { " style=\"${meta.style}\"" }
+    if detail.is_empty() && !has_metrics {
+        out.push_str("<div class=\"${meta.cls}\"${style_attr}>")
+        return false
+    }
+    ctx_enable(mut ctx, FEAT_TOPOLOGY)
+    let nid = ctx_next_id(mut ctx, meta.id_prefix)
+    let m_attr = html_escape(bytes_to_str(metrics_jb))
+    out.push_str("<button type=\"button\" class=\"${meta.cls} iui-topo-btn\"${style_attr} data-topo-node=\"${nid}\" data-title=\"${html_escape(meta.title)}\" data-sub=\"${html_escape(meta.sub)}\" data-detail=\"${html_escape(detail)}\" data-metrics=\"${m_attr}\" aria-pressed=\"false\">")
+    true
+}
+
 priv fn render_topo_card(n: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     let title = cur_str(n, "title", "")
     let title_esc = html_escape(title)
@@ -11,23 +40,14 @@ priv fn render_topo_card(n: std.json.Cursor, mut ctx: RenderCtx, mut out: std.by
     let icon = cur_str(n, "icon", "")
     let accent = cur_str(n, "color", "")
     let active = cur_bool(n, "active", false)
-    let detail = cur_str(n, "detail", "")
-    let metrics_jb = std.bytes.Bytes.with_capacity(128)
-    let has_metrics = push_kv_pairs_json(n, "metrics", 8, mut metrics_jb)
-    let interactive = !detail.is_empty() || has_metrics
     let style = if !accent.is_empty() {
         let col = sanitize_color(accent, "#588bd9")
         "border-color:color-mix(in srgb,${col} 55%,var(--iui-line));background:color-mix(in srgb,${col} 12%,var(--iui-card))"
     } else {
         ""
     }
-    if interactive {
-        ctx_enable(mut ctx, FEAT_TOPOLOGY)
-        let m_attr = html_escape(bytes_to_str(metrics_jb))
-        out.push_str("<button type=\"button\" class=\"iui-topo-node iui-topo-btn\" style=\"${style}\" data-topo-node data-title=\"${title_esc}\" data-sub=\"${html_escape(sub)}\" data-detail=\"${html_escape(detail)}\" data-metrics=\"${m_attr}\" aria-pressed=\"false\">")
-    } else {
-        out.push_str("<div class=\"iui-topo-node\" style=\"${style}\">")
-    }
+    let meta = TopoElMeta { cls: "iui-topo-node", style: style, id_prefix: "topo-node", title: title, sub: sub.clone() }
+    let interactive = open_topo_el(n, meta, mut ctx, mut out)
     if active {
         out.push_str("<span style=\"width:7px;height:7px;border-radius:999px;background:var(--iui-green);display:inline-block\"></span>")
     }
@@ -123,7 +143,7 @@ priv fn is_composite_tier(n: std.json.Cursor) -> bool {
     false
 }
 
-priv fn render_topo_tiles(tc: std.json.Cursor, cols: u64, mut out: std.bytes.Bytes) {
+priv fn render_topo_tiles(tc: std.json.Cursor, cols: u64, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     let cls = if cols == 2 { "iui-topo-tiles-2" } else { "iui-topo-tiles" }
     out.push_str("<div class=\"${cls}\">")
     let ta = tc
@@ -135,7 +155,8 @@ priv fn render_topo_tiles(tc: std.json.Cursor, cols: u64, mut out: std.bytes.Byt
         let ico = cur_str(tile, "icon", "")
         let lbl = cur_str(tile, "label", "")
         let sub = cur_str(tile, "sub", "")
-        out.push_str("<div class=\"iui-topo-tile\">")
+        let meta = TopoElMeta { cls: "iui-topo-tile", style: "", id_prefix: "topo-tile", title: lbl.clone(), sub: sub.clone() }
+        let interactive = open_topo_el(tile, meta, mut ctx, mut out)
         if !ico.is_empty() {
             out.push_str("<div class=\"iui-topo-tile-ico\">${render_icon(ico, "iui-svg")}</div>")
         }
@@ -143,14 +164,18 @@ priv fn render_topo_tiles(tc: std.json.Cursor, cols: u64, mut out: std.bytes.Byt
         if !sub.is_empty() {
             out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
         }
-        out.push_str("</div>")
+        if interactive {
+            out.push_str("</button>")
+        } else {
+            out.push_str("</div>")
+        }
         ti += 1
         continue()
     }
     out.push_str("</div>")
 }
 
-priv fn render_topo_specs(sc: std.json.Cursor, mut out: std.bytes.Bytes) {
+priv fn render_topo_specs(sc: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     out.push_str("<div class=\"iui-topo-specs\">")
     let sa = sc
     let si: u64 = 0
@@ -161,7 +186,10 @@ priv fn render_topo_specs(sc: std.json.Cursor, mut out: std.bytes.Bytes) {
         let lbl = cur_str(spec, "label", "")
         let val = cur_str(spec, "value", "")
         let sub = cur_str(spec, "sub", "")
-        out.push_str("<div class=\"iui-topo-spec\">")
+        let title_s = if !lbl.is_empty() { lbl.clone() } else { val.clone() }
+        let sub_s = if !sub.is_empty() && !lbl.is_empty() { "${val} · ${sub}" } else if !lbl.is_empty() { val.clone() } else { sub.clone() }
+        let meta = TopoElMeta { cls: "iui-topo-spec", style: "text-align:left", id_prefix: "topo-spec", title: title_s, sub: sub_s }
+        let interactive = open_topo_el(spec, meta, mut ctx, mut out)
         if !lbl.is_empty() {
             out.push_str("<div class=\"iui-xs\">${html_escape(lbl)}</div>")
         }
@@ -169,14 +197,18 @@ priv fn render_topo_specs(sc: std.json.Cursor, mut out: std.bytes.Bytes) {
         if !sub.is_empty() {
             out.push_str("<div class=\"iui-xs\">${html_escape(sub)}</div>")
         }
-        out.push_str("</div>")
+        if interactive {
+            out.push_str("</button>")
+        } else {
+            out.push_str("</div>")
+        }
         si += 1
         continue()
     }
     out.push_str("</div>")
 }
 
-priv fn render_topo_tier(n: std.json.Cursor, mut out: std.bytes.Bytes) {
+priv fn render_topo_tier(n: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
     let title = cur_str(n, "title", "")
     let sub = cur_str(n, "subtitle", "")
     let ico = cur_str(n, "icon", "")
@@ -192,20 +224,25 @@ priv fn render_topo_tier(n: std.json.Cursor, mut out: std.bytes.Bytes) {
     }
     out.push_str("</div></div>")
     if cur_opt_field(n, "tiles") is .Some(tc) {
-        render_topo_tiles(tc, cols, mut out)
+        render_topo_tiles(tc, cols, mut ctx, mut out)
     }
     if cur_opt_field(n, "specs") is .Some(sc) {
-        render_topo_specs(sc, mut out)
+        render_topo_specs(sc, mut ctx, mut out)
     }
     if cur_opt_field(n, "inset") is .Some(ic) {
         let ititle = cur_str(ic, "title", "")
         let isub = cur_str(ic, "sub", "")
-        out.push_str("<div class=\"iui-topo-inset\">")
+        let meta = TopoElMeta { cls: "iui-topo-inset", style: "", id_prefix: "topo-inset", title: ititle.clone(), sub: isub.clone() }
+        let interactive = open_topo_el(ic, meta, mut ctx, mut out)
         out.push_str("<div style=\"font-size:14px;font-weight:700;line-height:1.25\">${html_escape(ititle)}</div>")
         if !isub.is_empty() {
             out.push_str("<div class=\"iui-xs\">${html_escape(isub)}</div>")
         }
-        out.push_str("</div>")
+        if interactive {
+            out.push_str("</button>")
+        } else {
+            out.push_str("</div>")
+        }
     }
     out.push_str("</div>")
 }
@@ -222,7 +259,7 @@ priv fn render_flow_svg_half(dir: str, is_top: bool, col: str, mut out: std.byte
     out.push_str("<svg width=\"24\" height=\"18\" viewBox=\"0 0 24 18\" aria-hidden=\"true\"><path d=\"${d}\" fill=\"none\" stroke=\"${col}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>")
 }
 
-priv fn render_flow_bridge(fc: std.json.Cursor, mut out: std.bytes.Bytes) -> bool {
+priv fn render_flow_bridge(fc: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
     let lanes = Vec.new<std.json.Cursor>()
     let fa = fc
     let fi: u64 = 0
@@ -247,12 +284,18 @@ priv fn render_flow_bridge(fc: std.json.Cursor, mut out: std.bytes.Bytes) -> boo
         let sub = cur_str(fl, "sub", "")
         out.push_str("<div class=\"iui-flow-lane\">")
         render_flow_svg_half(dir, true, col, mut out)
-        out.push_str("<div class=\"iui-flow-pill\" style=\"background:color-mix(in srgb,${col} 18%,var(--iui-card));border-color:color-mix(in srgb,${col} 30%,transparent);color:var(--iui-ink)\">")
+        let pill_style = "background:color-mix(in srgb,${col} 18%,var(--iui-card));border-color:color-mix(in srgb,${col} 30%,transparent);color:var(--iui-ink)"
+        let meta = TopoElMeta { cls: "iui-flow-pill", style: pill_style, id_prefix: "topo-flow", title: lbl.clone(), sub: sub.clone() }
+        let interactive = open_topo_el(fl, meta, mut ctx, mut out)
         out.push_str("<span style=\"font-weight:600\">${html_escape(lbl)}</span>")
         if !sub.is_empty() {
             out.push_str("<span style=\"color:var(--iui-dim);font-size:11px\">${html_escape(sub)}</span>")
         }
-        out.push_str("</div>")
+        if interactive {
+            out.push_str("</button>")
+        } else {
+            out.push_str("</div>")
+        }
         render_flow_svg_half(dir, false, col, mut out)
         out.push_str("</div>")
     }
@@ -260,7 +303,7 @@ priv fn render_flow_bridge(fc: std.json.Cursor, mut out: std.bytes.Bytes) -> boo
     true
 }
 
-priv fn render_flow_group_at(c: std.json.Cursor, target_idx: u64, mut out: std.bytes.Bytes) -> bool {
+priv fn render_flow_group_at(c: std.json.Cursor, target_idx: u64, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
     if cur_opt_field(c, "flows") is .Some(fc) {
         let fa = fc
         let fi: u64 = 0
@@ -269,7 +312,7 @@ priv fn render_flow_group_at(c: std.json.Cursor, target_idx: u64, mut out: std.b
             let nxt = fa.next_elem() catch { std.json.Bad { .. } => break }
             let .Some(fg) = nxt else { break }
             if fi == target_idx {
-                return render_flow_bridge(fg, mut out)
+                return render_flow_bridge(fg, mut ctx, mut out)
             }
             fi += 1
             continue()
@@ -295,7 +338,7 @@ priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl
         return prev_n
     }
     if li > 0 {
-        let drew_flow = render_flow_group_at(root_cur, li - 1, mut out)
+        let drew_flow = render_flow_group_at(root_cur, li - 1, mut ctx, mut out)
         if !drew_flow {
             if prev_n == 1 && cur_n > 1 {
                 push_connector_svg(cur_n, false, edge_lbl, mut out)
@@ -308,7 +351,7 @@ priv fn render_topo_layer(layer: std.json.Cursor, li: u64, prev_n: u64, edge_lbl
     }
     if cur_n == 1 {
         if is_composite_tier(nodes[0]) {
-            render_topo_tier(nodes[0], mut out)
+            render_topo_tier(nodes[0], mut ctx, mut out)
         } else {
             out.push_str("<div style=\"max-width:240px;margin:0 auto\">")
             render_topo_card(nodes[0], mut ctx, mut out)
