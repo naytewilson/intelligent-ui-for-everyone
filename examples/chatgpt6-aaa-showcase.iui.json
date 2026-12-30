@@ -201,8 +201,8 @@
             { "id": "west", "label": "US-West", "value": "Burst", "tone": "blue", "detail": "Illustrative cloud compute & CI region." }
           ],
           "routes": [
-            { "from": [44.3, -69.8], "to": [41.5, -75.0], "label": "LAN", "color": "green", "detail": "Direct Tailscale / LAN sync between Neo and Dell." },
-            { "from": [41.5, -75.0], "to": [37.77, -122.42], "label": "Git / CI", "color": "blue", "dash": true, "detail": "Non-force git push & cloud burst artifact sync." }
+            { "from": [45.8, -68.5], "to": [39.2, -78.2], "label": "", "color": "green", "detail": "Direct Tailscale / LAN sync between Neo and Dell." },
+            { "from": [39.2, -78.2], "to": [37.77, -122.42], "label": "Git / CI", "color": "blue", "dash": true, "detail": "Non-force git push & cloud burst artifact sync." }
           ],
           "pins": [
             {

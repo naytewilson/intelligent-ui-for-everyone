@@ -775,7 +775,7 @@ pub fn push_diagram2d_css(mut b: std.bytes.Bytes) {
     b.push_str(".iui-d2d-pin{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:999px;border:2px solid var(--iui-card);background:var(--iui-blue);color:#fff;font-size:11px;font-weight:700;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:0 2px 6px rgba(0,0,0,.28);transition:transform .12s ease,background .12s ease}")
     b.push_str(".iui-d2d-pin:hover,.iui-d2d-pin[aria-pressed=true]{transform:translate(-50%,-50%) scale(1.16)}")
     b.push_str(".iui-d2d-pin[data-tone=ok]{background:var(--iui-green)}.iui-d2d-pin[data-tone=warn]{background:var(--iui-amber)}.iui-d2d-pin[data-tone=err]{background:var(--iui-red)}")
-    b.push_str(".iui-d2d-drawer{padding:10px 12px;border-radius:8px;background:var(--iui-soft);border:1px solid var(--iui-line);display:grid;gap:6px;font-size:13px}")
+    b.push_str(".iui-d2d-drawer{padding:10px 12px;border-radius:8px;background:var(--iui-soft);border:1px solid var(--iui-line);display:grid;gap:6px;font-size:13px}.iui-d2d-drawer[hidden]{display:none}")
 }
 
 pub fn push_diagram2d_js(mut b: std.bytes.Bytes) {
