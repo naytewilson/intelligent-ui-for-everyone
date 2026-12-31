@@ -1,0 +1,1511 @@
+namespace iui
+
+// OpenAI Intelligent UI core architecture in pure Blood:
+// 1. Auto-closing stream syntax repair (`repair_partial_json`)
+// 2. Pure-Blood DIL JSX/MDX-lite transpiler (`looks_like_dil`, `transpile_dil_to_json`)
+// 3. Atomic composable `compose` block renderer (`render_compose`, `push_compose_css`, `push_compose_js`)
+
+pub const CSS_COMPOSE: u64 = 33554432
+pub const FEAT_COMPOSE: u64 = 536870912
+
+priv const CMP_MAX_DEPTH: u64 = 12
+priv const CMP_MAX_NODES: u64 = 240
+
+priv const RPJ_OBJ_KEY: u8 = 0
+priv const RPJ_OBJ_IN_KEY: u8 = 1
+priv const RPJ_OBJ_COLON: u8 = 2
+priv const RPJ_OBJ_VAL: u8 = 3
+priv const RPJ_OBJ_AFTER: u8 = 4
+priv const RPJ_ARR_VAL: u8 = 10
+priv const RPJ_ARR_AFTER: u8 = 11
+
+priv const CVAR_NUM: u8 = 0
+priv const CVAR_BOOL: u8 = 1
+priv const CVAR_STR: u8 = 2
+
+priv struct ComposeVar {
+    key: str
+    kind: u8
+    num: f64
+    text: str
+}
+
+priv struct ComposeCtx {
+    vars: Vec<ComposeVar>
+    fvars: Vec<FormulaVar>
+    node_count: u64
+}
+
+priv struct RpjState {
+    out: Vec<u8>
+    stack: Vec<u8>
+    key_pos: Vec<u64>
+    in_str: bool
+    esc: bool
+    tok_start: u64
+    tok_active: bool
+}
+
+priv struct DilAttr {
+    key: str
+    val: str
+}
+
+priv struct DilStateVar {
+    key: str
+    val_json: str
+}
+
+priv struct DilScan {
+    src: str
+    pos: u64
+}
+
+// --- Shared byte helpers ---
+
+priv fn dc_is_ws(ch: u8) -> bool {
+    ch == 32 || ch == 9 || ch == 10 || ch == 13
+}
+
+priv fn dc_is_digit(ch: u8) -> bool {
+    ch >= 48 && ch <= 57
+}
+
+priv fn dc_is_ident_start(ch: u8) -> bool {
+    (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
+}
+
+priv fn dc_is_ident_char(ch: u8) -> bool {
+    dc_is_ident_start(ch) || dc_is_digit(ch) || ch == 45
+}
+
+priv fn dc_slice(s: str, from: u64, to: u64) -> str {
+    let n = s.len()
+    let end = if to < n { to } else { n }
+    if from >= end { return "" }
+    let b = std.bytes.Bytes.with_capacity(end - from)
+    for i in from..end {
+        b.push_byte(s.byte(i))
+    }
+    bytes_to_str(b)
+}
+
+priv fn dc_trim_start(s: str) -> str {
+    let i: u64 = 0
+    let n = s.len()
+    while i < n && dc_is_ws(s.byte(i)) {
+        i += 1
+    }
+    dc_slice(s, i, n)
+}
+
+priv fn dc_starts_at(s: str, pos: u64, needle: str) -> bool {
+    let nlen = needle.len()
+    if pos + nlen > s.len() { return false }
+    for i in 0..nlen {
+        if s.byte(pos + i) != needle.byte(i) { return false }
+    }
+    true
+}
+
+priv fn dc_is_strict_num(raw: str) -> bool {
+    let t = raw.trim()
+    let n = t.len()
+    if n == 0 { return false }
+    let i: u64 = 0
+    if t.byte(i) == 45 { i += 1 }
+    let digits: u64 = 0
+    while i < n && dc_is_digit(t.byte(i)) { i += 1; digits += 1 }
+    if i < n && t.byte(i) == 46 {
+        i += 1
+        while i < n && dc_is_digit(t.byte(i)) { i += 1; digits += 1 }
+    }
+    if digits == 0 { return false }
+    if i < n && (t.byte(i) == 101 || t.byte(i) == 69) {
+        i += 1
+        if i < n && (t.byte(i) == 43 || t.byte(i) == 45) { i += 1 }
+        let ed: u64 = 0
+        while i < n && dc_is_digit(t.byte(i)) { i += 1; ed += 1 }
+        if ed == 0 { return false }
+    }
+    i == n
+}
+
+priv fn dc_vec_push_str(mut v: Vec<u8>, s: str) {
+    for i in 0..s.len() {
+        v.push(s.byte(i))
+    }
+}
+
+priv fn dc_vec_to_str(v: Vec<u8>) -> str {
+    let b = std.bytes.Bytes.with_capacity(v.len() + 8)
+    for i in 0..v.len() {
+        b.push_byte(v[i])
+    }
+    bytes_to_str(b)
+}
+
+priv fn dc_vec_truncate(mut v: Vec<u8>, target: u64) {
+    while v.len() > target {
+        let _ = v.pop() catch { std.NotFound { .. } => break }
+    }
+}
+
+priv fn dc_trim_tail_ws(mut v: Vec<u8>) {
+    while v.len() > 0 && dc_is_ws(v[v.len() - 1]) {
+        let _ = v.pop() catch { std.NotFound { .. } => break }
+    }
+}
+
+priv fn dc_find_str(hay: str, needle: str) -> Option<u64> {
+    let hlen = hay.len()
+    let nlen = needle.len()
+    if nlen == 0 || nlen > hlen { return .None }
+    let limit = hlen - nlen + 1
+    for i in 0..limit {
+        if dc_starts_at(hay, i, needle) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+// =========================================================================
+// 1. Auto-closing stream syntax repair
+// =========================================================================
+
+priv fn rpj_is_valid_json(raw: str) -> bool {
+    let cur = std.json.Cursor.new(std.bytes.of_str(raw))
+    let ok = try {
+        cur.skip_value()?
+        cur.at_end()
+    }
+    match ok {
+        .Ok(done) => done
+        .Err(std.json.Bad { .. }) => false
+    }
+}
+
+priv fn rpj_top_state(st: RpjState) -> u8 {
+    let n = st.stack.len()
+    if n == 0 { return 255 }
+    st.stack[n - 1]
+}
+
+priv fn rpj_set_top(mut st: RpjState, val: u8) {
+    let n = st.stack.len()
+    if n > 0 {
+        st.stack[n - 1] = val
+    }
+}
+
+priv fn rpj_mark_val_done(mut st: RpjState) {
+    let top = rpj_top_state(st)
+    if top == RPJ_OBJ_VAL {
+        rpj_set_top(mut st, RPJ_OBJ_AFTER)
+    } else if top == RPJ_ARR_VAL {
+        rpj_set_top(mut st, RPJ_ARR_AFTER)
+    }
+}
+
+priv fn rpj_finish_tok(mut st: RpjState) {
+    if !st.tok_active { return }
+    st.tok_active = false
+    rpj_mark_val_done(mut st)
+}
+
+priv fn rpj_step_str(mut st: RpjState, ch: u8) {
+    st.out.push(ch)
+    if st.esc {
+        st.esc = false
+        return
+    }
+    if ch == 92 {
+        st.esc = true
+        return
+    }
+    if ch == 34 {
+        st.in_str = false
+        let top = rpj_top_state(st)
+        if top == RPJ_OBJ_IN_KEY {
+            rpj_set_top(mut st, RPJ_OBJ_COLON)
+        } else {
+            rpj_mark_val_done(mut st)
+        }
+    }
+}
+
+priv fn rpj_step_open(mut st: RpjState, ch: u8) {
+    rpj_finish_tok(mut st)
+    st.out.push(ch)
+    if ch == 123 {
+        st.stack.push(RPJ_OBJ_KEY)
+        st.key_pos.push(st.out.len())
+    } else {
+        st.stack.push(RPJ_ARR_VAL)
+        st.key_pos.push(0)
+    }
+}
+
+priv fn rpj_step_close(mut st: RpjState, ch: u8) {
+    rpj_finish_tok(mut st)
+    st.out.push(ch)
+    if st.stack.len() > 0 {
+        let _ = st.stack.pop() catch { std.NotFound { .. } => 0 }
+        let _ = st.key_pos.pop() catch { std.NotFound { .. } => 0 }
+    }
+    rpj_mark_val_done(mut st)
+}
+
+priv fn rpj_step_punct(mut st: RpjState, ch: u8) {
+    rpj_finish_tok(mut st)
+    st.out.push(ch)
+    let top = rpj_top_state(st)
+    if ch == 58 && top == RPJ_OBJ_COLON {
+        rpj_set_top(mut st, RPJ_OBJ_VAL)
+    } else if ch == 44 {
+        if top == RPJ_OBJ_AFTER || top == RPJ_OBJ_VAL {
+            rpj_set_top(mut st, RPJ_OBJ_KEY)
+        } else if top == RPJ_ARR_AFTER {
+            rpj_set_top(mut st, RPJ_ARR_VAL)
+        }
+    }
+}
+
+priv fn rpj_step_char(mut st: RpjState, ch: u8) {
+    if st.in_str {
+        rpj_step_str(mut st, ch)
+        return
+    }
+    if dc_is_ws(ch) {
+        rpj_finish_tok(mut st)
+        st.out.push(ch)
+        return
+    }
+    if ch == 34 {
+        rpj_finish_tok(mut st)
+        let top = rpj_top_state(st)
+        if top == RPJ_OBJ_KEY {
+            let kn = st.key_pos.len()
+            if kn > 0 { st.key_pos[kn - 1] = st.out.len() }
+            rpj_set_top(mut st, RPJ_OBJ_IN_KEY)
+        }
+        st.in_str = true
+        st.out.push(ch)
+        return
+    }
+    if ch == 123 || ch == 91 { rpj_step_open(mut st, ch); return }
+    if ch == 125 || ch == 93 { rpj_step_close(mut st, ch); return }
+    if ch == 58 || ch == 44 { rpj_step_punct(mut st, ch); return }
+    if !st.tok_active {
+        st.tok_active = true
+        st.tok_start = st.out.len()
+    }
+    st.out.push(ch)
+}
+
+priv fn rpj_match_prefix(buf: Vec<u8>, start: u64, word: str) -> bool {
+    let tlen = buf.len() - start
+    if tlen == 0 || tlen >= word.len() { return false }
+    for i in 0..tlen {
+        if buf[start + i] != word.byte(i) { return false }
+    }
+    true
+}
+
+priv fn rpj_repair_number(mut out: Vec<u8>, start: u64) {
+    let n = out.len()
+    if n <= start { return }
+    let cut = n
+    let scan = start
+    while scan < n {
+        let c = out[scan]
+        if c == 101 || c == 69 {
+            let j = scan + 1
+            if j < n && (out[j] == 43 || out[j] == 45) { j += 1 }
+            if j >= n {
+                cut = scan
+            }
+            break
+        }
+        scan += 1
+    }
+    if cut < n { dc_vec_truncate(mut out, cut) }
+    while out.len() > start && (out[out.len() - 1] == 46 || out[out.len() - 1] == 45) {
+        dc_vec_truncate(mut out, out.len() - 1)
+    }
+    if out.len() == start {
+        out.push(48)
+    }
+}
+
+priv fn rpj_complete_partial_token(mut st: RpjState) -> bool {
+    if !st.tok_active { return false }
+    let start = st.tok_start
+    let tlen = st.out.len() - start
+    if tlen == 0 {
+        st.tok_active = false
+        return false
+    }
+    let first = st.out[start]
+    if first == 116 && tlen >= 2 && rpj_match_prefix(st.out, start, "true") {
+        dc_vec_truncate(mut st.out, start)
+        dc_vec_push_str(mut st.out, "true")
+        st.tok_active = false
+        return true
+    }
+    if first == 102 && tlen >= 3 && rpj_match_prefix(st.out, start, "false") {
+        dc_vec_truncate(mut st.out, start)
+        dc_vec_push_str(mut st.out, "false")
+        st.tok_active = false
+        return true
+    }
+    if first == 110 && tlen >= 2 && rpj_match_prefix(st.out, start, "null") {
+        dc_vec_truncate(mut st.out, start)
+        dc_vec_push_str(mut st.out, "null")
+        st.tok_active = false
+        return true
+    }
+    if first == 45 || dc_is_digit(first) {
+        rpj_repair_number(mut st.out, start)
+        st.tok_active = false
+        return true
+    }
+    dc_vec_truncate(mut st.out, start)
+    st.tok_active = false
+    false
+}
+
+priv fn rpj_strip_tail_comma(mut out: Vec<u8>) {
+    dc_trim_tail_ws(mut out)
+    if out.len() > 0 && out[out.len() - 1] == 44 {
+        dc_vec_truncate(mut out, out.len() - 1)
+        dc_trim_tail_ws(mut out)
+    }
+}
+
+priv fn rpj_strip_orphan_key(mut st: RpjState) {
+    let kn = st.key_pos.len()
+    if kn > 0 {
+        let kp = st.key_pos[kn - 1]
+        if kp > 0 && kp <= st.out.len() {
+            dc_vec_truncate(mut st.out, kp)
+        }
+    }
+    rpj_strip_tail_comma(mut st.out)
+}
+
+priv fn rpj_repair_eof_tail(mut st: RpjState) {
+    if st.in_str {
+        if st.esc && st.out.len() > 0 {
+            dc_vec_truncate(mut st.out, st.out.len() - 1)
+        }
+        st.out.push(34)
+        st.in_str = false
+        let top = rpj_top_state(st)
+        if top == RPJ_OBJ_IN_KEY {
+            rpj_strip_orphan_key(mut st)
+            return
+        }
+        rpj_mark_val_done(mut st)
+        return
+    }
+    if rpj_complete_partial_token(mut st) {
+        rpj_mark_val_done(mut st)
+        return
+    }
+    let top = rpj_top_state(st)
+    if top == RPJ_OBJ_COLON {
+        rpj_strip_orphan_key(mut st)
+    } else if top == RPJ_OBJ_VAL {
+        dc_trim_tail_ws(mut st.out)
+        if st.out.len() > 0 && st.out[st.out.len() - 1] == 58 {
+            rpj_strip_orphan_key(mut st)
+        }
+    } else if top == RPJ_OBJ_KEY || top == RPJ_ARR_VAL {
+        rpj_strip_tail_comma(mut st.out)
+    }
+}
+
+pub fn repair_partial_json(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return raw.clone() }
+    if rpj_is_valid_json(raw) { return raw.clone() }
+    let st = RpjState {
+        out: Vec.new<u8>(),
+        stack: Vec.new<u8>(),
+        key_pos: Vec.new<u64>(),
+        in_str: false,
+        esc: false,
+        tok_start: 0,
+        tok_active: false,
+    }
+    for i in 0..raw.len() {
+        rpj_step_char(mut st, raw.byte(i))
+    }
+    rpj_repair_eof_tail(mut st)
+    while st.stack.len() > 0 {
+        let s = st.stack.pop() catch { std.NotFound { .. } => break }
+        if s < RPJ_ARR_VAL {
+            st.out.push(125)
+        } else {
+            st.out.push(93)
+        }
+    }
+    dc_vec_to_str(st.out)
+}
+
+// =========================================================================
+// 2. Pure-Blood OpenAI DIL JSX/MDX-lite transpiler
+// =========================================================================
+
+priv fn dil_starts_with_root_tag(s: str) -> bool {
+    s.starts_with("<iui") || s.starts_with("<Card") || s.starts_with("<Box") ||
+    s.starts_with("<Row") || s.starts_with("<Grid") || s.starts_with("<Stat") ||
+    s.starts_with("<Slider") || s.starts_with("<Button") || s.starts_with("<Stack")
+}
+
+priv fn dil_has_jsx_tag(s: str) -> bool {
+    s.contains("<Card") || s.contains("<Box") || s.contains("<Row") ||
+    s.contains("<Stat") || s.contains("<Slider") || s.contains("<Button")
+}
+
+pub fn looks_like_dil(raw: str) -> bool {
+    let t = dc_trim_start(raw)
+    if t.is_empty() { return false }
+    if dil_starts_with_root_tag(t) { return true }
+    if t.contains("useState(") && dil_has_jsx_tag(t) { return true }
+    false
+}
+
+priv fn dil_skip_ws(mut sc: DilScan) {
+    let n = sc.src.len()
+    while sc.pos < n && dc_is_ws(sc.src.byte(sc.pos)) {
+        sc.pos += 1
+    }
+}
+
+priv fn dil_skip_ws_and_comments(mut sc: DilScan) {
+    let n = sc.src.len()
+    loop () {
+        dil_skip_ws(mut sc)
+        if sc.pos + 1 < n && sc.src.byte(sc.pos) == 47 && sc.src.byte(sc.pos + 1) == 47 {
+            while sc.pos < n && sc.src.byte(sc.pos) != 10 { sc.pos += 1 }
+            continue()
+        }
+        break
+    }
+}
+
+priv fn dil_read_ident(mut sc: DilScan) -> str {
+    let start = sc.pos
+    let n = sc.src.len()
+    while sc.pos < n && dc_is_ident_char(sc.src.byte(sc.pos)) {
+        sc.pos += 1
+    }
+    dc_slice(sc.src, start, sc.pos)
+}
+
+priv fn dil_state_val_to_json(raw: str) -> str {
+    let t = raw.trim()
+    if t.is_empty() { return "0" }
+    if t == "true" || t == "false" { return t }
+    let first = t.byte(0)
+    if (first == 34 || first == 39) && t.len() >= 2 {
+        let inner = dc_slice(t, 1, t.len() - 1)
+        return json_escape(inner)
+    }
+    if dc_is_strict_num(t) { return t }
+    json_escape(t)
+}
+
+priv fn dil_parse_one_use_state(mut sc: DilScan, mut vars: Vec<DilStateVar>) -> bool {
+    let save = sc.pos
+    let kw = dil_read_ident(mut sc)
+    if kw != "const" && kw != "let" { sc.pos = save; return false }
+    dil_skip_ws(mut sc)
+    if sc.pos >= sc.src.len() || sc.src.byte(sc.pos) != 91 { sc.pos = save; return false }
+    sc.pos += 1
+    dil_skip_ws(mut sc)
+    let name = dil_read_ident(mut sc)
+    if name.is_empty() { sc.pos = save; return false }
+    while sc.pos < sc.src.len() && sc.src.byte(sc.pos) != 93 { sc.pos += 1 }
+    if sc.pos >= sc.src.len() { sc.pos = save; return false }
+    sc.pos += 1
+    dil_skip_ws(mut sc)
+    if sc.pos >= sc.src.len() || sc.src.byte(sc.pos) != 61 { sc.pos = save; return false }
+    sc.pos += 1
+    dil_skip_ws(mut sc)
+    if !dc_starts_at(sc.src, sc.pos, "useState(") { sc.pos = save; return false }
+    sc.pos += 9
+    let vstart = sc.pos
+    let depth: u64 = 1
+    while sc.pos < sc.src.len() && depth > 0 {
+        let ch = sc.src.byte(sc.pos)
+        if ch == 40 { depth += 1 }
+        if ch == 41 { depth -= 1 }
+        if depth > 0 { sc.pos += 1 }
+    }
+    let vraw = dc_slice(sc.src, vstart, sc.pos)
+    if sc.pos < sc.src.len() && sc.src.byte(sc.pos) == 41 { sc.pos += 1 }
+    if sc.pos < sc.src.len() && sc.src.byte(sc.pos) == 59 { sc.pos += 1 }
+    vars.push(DilStateVar { key: name, val_json: dil_state_val_to_json(vraw) })
+    true
+}
+
+priv fn dil_read_quoted_attr(mut sc: DilScan, quote: u8) -> str {
+    let b = std.bytes.Bytes.with_capacity(24)
+    let n = sc.src.len()
+    while sc.pos < n {
+        let ch = sc.src.byte(sc.pos)
+        sc.pos += 1
+        if ch == 92 && sc.pos < n {
+            let nxt = sc.src.byte(sc.pos)
+            sc.pos += 1
+            b.push_byte(nxt)
+            continue()
+        }
+        if ch == quote { break }
+        b.push_byte(ch)
+    }
+    bytes_to_str(b)
+}
+
+priv fn dil_read_brace_attr(mut sc: DilScan) -> str {
+    let start = sc.pos
+    let depth: u64 = 1
+    let n = sc.src.len()
+    while sc.pos < n && depth > 0 {
+        let ch = sc.src.byte(sc.pos)
+        if ch == 123 { depth += 1 }
+        if ch == 125 { depth -= 1 }
+        if depth > 0 { sc.pos += 1 }
+    }
+    let raw = dc_slice(sc.src, start, sc.pos).trim()
+    if sc.pos < n && sc.src.byte(sc.pos) == 125 { sc.pos += 1 }
+    if raw.len() >= 2 && (raw.byte(0) == 34 || raw.byte(0) == 39) {
+        return dc_slice(raw, 1, raw.len() - 1)
+    }
+    raw
+}
+
+priv fn dil_parse_attrs(mut sc: DilScan) -> (Vec<DilAttr>, bool) {
+    let attrs = Vec.new<DilAttr>()
+    let self_close = false
+    let n = sc.src.len()
+    loop () {
+        dil_skip_ws(mut sc)
+        if sc.pos >= n { return (attrs, true) }
+        let ch = sc.src.byte(sc.pos)
+        if ch == 62 { sc.pos += 1; return (attrs, self_close) }
+        if ch == 47 {
+            sc.pos += 1
+            if sc.pos < n && sc.src.byte(sc.pos) == 62 { sc.pos += 1 }
+            return (attrs, true)
+        }
+        let key = dil_read_ident(mut sc)
+        if key.is_empty() { sc.pos += 1; continue() }
+        dil_skip_ws(mut sc)
+        let val = "true"
+        if sc.pos < n && sc.src.byte(sc.pos) == 61 {
+            sc.pos += 1
+            dil_skip_ws(mut sc)
+            if sc.pos >= n { attrs.push(DilAttr { key: key, val: "" }); return (attrs, true) }
+            let vc = sc.src.byte(sc.pos)
+            if vc == 34 || vc == 39 {
+                sc.pos += 1
+                val = dil_read_quoted_attr(mut sc, vc)
+            } else if vc == 123 {
+                sc.pos += 1
+                val = dil_read_brace_attr(mut sc)
+            } else {
+                val = dil_read_ident(mut sc)
+            }
+        }
+        attrs.push(DilAttr { key: key, val: val })
+    }
+}
+
+priv fn dil_attr_get(attrs: Vec<DilAttr>, key: str) -> Option<str> {
+    for i in 0..attrs.len() {
+        if attrs[i].key == key {
+            return .Some(attrs[i].val.clone())
+        }
+    }
+    .None
+}
+
+priv fn dil_is_void_tag(low: str) -> bool {
+    low == "divider" || low == "stat" || low == "metric" || low == "progress" ||
+    low == "slider" || low == "toggle" || low == "select" || low == "numberinput" ||
+    low == "number_input" || low == "bars"
+}
+
+priv fn dil_tag_to_type(low: str) -> str {
+    if low == "numberinput" { return "number_input" }
+    if low == "when" { return "if" }
+    if low == "metric" { return "stat" }
+    low.clone()
+}
+
+priv fn dil_push_str_attr(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, key: str, json_key: str) {
+    if dil_attr_get(attrs, key) is .Some(v) {
+        out.push_byte(44)
+        json_escape_push(mut out, json_key)
+        out.push_byte(58)
+        json_escape_push(mut out, v)
+    }
+}
+
+priv fn dil_push_num_attr(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, key: str, json_key: str) {
+    if dil_attr_get(attrs, key) is .Some(v) {
+        let tv = v.trim()
+        if dc_is_strict_num(tv) {
+            out.push_byte(44)
+            json_escape_push(mut out, json_key)
+            out.push_byte(58)
+            out.push_str(tv)
+        }
+    }
+}
+
+priv fn dil_emit_node_attrs(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, low: str) {
+    dil_push_str_attr(mut out, attrs, "title", "title")
+    dil_push_str_attr(mut out, attrs, "label", "label")
+    dil_push_str_attr(mut out, attrs, "expr", "expr")
+    dil_push_str_attr(mut out, attrs, "unit", "unit")
+    dil_push_str_attr(mut out, attrs, "prefix", "prefix")
+    dil_push_str_attr(mut out, attrs, "tone", "tone")
+    dil_push_str_attr(mut out, attrs, "color", "color")
+    dil_push_str_attr(mut out, attrs, "bind", "bind")
+    dil_push_str_attr(mut out, attrs, "set", "set")
+    dil_push_str_attr(mut out, attrs, "cond", "cond")
+    dil_push_str_attr(mut out, attrs, "options", "options")
+    dil_push_str_attr(mut out, attrs, "items", "items")
+    dil_push_str_attr(mut out, attrs, "value", "value")
+    dil_push_num_attr(mut out, attrs, "cols", "cols")
+    dil_push_num_attr(mut out, attrs, "min", "min")
+    dil_push_num_attr(mut out, attrs, "max", "max")
+    dil_push_num_attr(mut out, attrs, "step", "step")
+    if low == "stat" && dil_attr_get(attrs, "positive") is .Some(pv) {
+        let bval = if pv == "true" || pv == "1" { "true" } else { "false" }
+        out.push_str(",\"positive\":")
+        out.push_str(bval)
+    }
+}
+
+priv fn dil_read_text_until_tag(mut sc: DilScan) -> str {
+    let start = sc.pos
+    let n = sc.src.len()
+    while sc.pos < n && sc.src.byte(sc.pos) != 60 {
+        sc.pos += 1
+    }
+    dc_slice(sc.src, start, sc.pos).trim()
+}
+
+priv fn dil_consume_close_tag(mut sc: DilScan, tag: str) {
+    if !dc_starts_at(sc.src, sc.pos, "</") { return }
+    let save = sc.pos
+    sc.pos += 2
+    let cname = dil_read_ident(mut sc)
+    if std.text.ascii_lower_str(cname) != std.text.ascii_lower_str(tag) {
+        sc.pos = save
+        return
+    }
+    while sc.pos < sc.src.len() && sc.src.byte(sc.pos) != 62 { sc.pos += 1 }
+    if sc.pos < sc.src.len() { sc.pos += 1 }
+}
+
+priv fn dil_is_leaf_text_tag(low: str) -> bool {
+    low == "text" || low == "badge" || low == "button"
+}
+
+priv fn dil_emit_leaf_text(mut out: std.bytes.Bytes, low: str, attrs: Vec<DilAttr>, inner: str) {
+    if inner.is_empty() { return }
+    if low == "text" && dil_attr_get(attrs, "text") is .None {
+        out.push_str(",\"text\":")
+        json_escape_push(mut out, inner)
+    } else if low == "badge" && dil_attr_get(attrs, "text") is .None && dil_attr_get(attrs, "label") is .None {
+        out.push_str(",\"text\":")
+        json_escape_push(mut out, inner)
+    } else if low == "button" && dil_attr_get(attrs, "label") is .None {
+        out.push_str(",\"label\":")
+        json_escape_push(mut out, inner)
+    }
+}
+
+priv fn dil_parse_node(mut sc: DilScan, depth: u64, mut out: std.bytes.Bytes) -> bool {
+    if depth >= CMP_MAX_DEPTH { return false }
+    dil_skip_ws(mut sc)
+    if sc.pos >= sc.src.len() || sc.src.byte(sc.pos) != 60 { return false }
+    if dc_starts_at(sc.src, sc.pos, "</") { return false }
+    sc.pos += 1
+    let tag = dil_read_ident(mut sc)
+    if tag.is_empty() { return false }
+    let low = std.text.ascii_lower_str(tag)
+    let (attrs, self_close) = dil_parse_attrs(mut sc)
+    let ntype = dil_tag_to_type(low)
+    out.push_str("{\"type\":")
+    json_escape_push(mut out, ntype)
+    dil_emit_node_attrs(mut out, attrs, low)
+    if self_close || dil_is_void_tag(low) {
+        out.push_byte(125)
+        return true
+    }
+    if dil_is_leaf_text_tag(low) {
+        let inner = dil_read_text_until_tag(mut sc)
+        dil_emit_leaf_text(mut out, low, attrs, inner)
+        dil_consume_close_tag(mut sc, tag)
+        out.push_byte(125)
+        return true
+    }
+    out.push_str(",\"children\":[")
+    let count: u64 = 0
+    let n = sc.src.len()
+    loop () {
+        dil_skip_ws(mut sc)
+        if sc.pos >= n { break }
+        if dc_starts_at(sc.src, sc.pos, "</") {
+            dil_consume_close_tag(mut sc, tag)
+            break
+        }
+        if sc.src.byte(sc.pos) == 60 {
+            let child_buf = std.bytes.Bytes.with_capacity(64)
+            if dil_parse_node(mut sc, depth + 1, mut child_buf) {
+                if count > 0 { out.push_byte(44) }
+                out.push_str(bytes_to_str(child_buf))
+                count += 1
+            } else {
+                break
+            }
+        } else {
+            let txt = dil_read_text_until_tag(mut sc)
+            if !txt.is_empty() {
+                if count > 0 { out.push_byte(44) }
+                out.push_str("{\"type\":\"text\",\"text\":")
+                json_escape_push(mut out, txt)
+                out.push_byte(125)
+                count += 1
+            }
+        }
+    }
+    out.push_str("]}")
+    true
+}
+
+priv fn dil_push_state_json(mut out: std.bytes.Bytes, vars: Vec<DilStateVar>) {
+    out.push_byte(123)
+    for i in 0..vars.len() {
+        if i > 0 { out.push_byte(44) }
+        json_escape_push(mut out, vars[i].key)
+        out.push_byte(58)
+        out.push_str(vars[i].val_json)
+    }
+    out.push_byte(125)
+}
+
+priv fn dil_flush_compose_block(mut blocks: std.bytes.Bytes, mut block_count: u64, vars: Vec<DilStateVar>, mut children: std.bytes.Bytes, child_count: u64) {
+    if child_count == 0 { return }
+    if block_count > 0 { blocks.push_byte(44) }
+    blocks.push_str("{\"type\":\"compose\",\"state\":")
+    dil_push_state_json(mut blocks, vars)
+    blocks.push_str(",\"children\":[")
+    blocks.push_str(bytes_to_str(children))
+    blocks.push_str("]}")
+    block_count += 1
+    children = std.bytes.Bytes.with_capacity(128)
+}
+
+priv fn dil_strip_iui_wrapper(mut sc: DilScan) {
+    dil_skip_ws_and_comments(mut sc)
+    if dc_starts_at(sc.src, sc.pos, "<iui") {
+        let save = sc.pos
+        sc.pos += 4
+        let nxt = if sc.pos < sc.src.len() { sc.src.byte(sc.pos) } else { 0 }
+        if nxt == 62 || dc_is_ws(nxt) || nxt == 47 {
+            while sc.pos < sc.src.len() && sc.src.byte(sc.pos) != 62 { sc.pos += 1 }
+            if sc.pos < sc.src.len() { sc.pos += 1 }
+        } else {
+            sc.pos = save
+        }
+    }
+}
+
+priv fn dil_skip_close_iui(mut sc: DilScan) {
+    let n = sc.src.len()
+    while sc.pos < n && sc.src.byte(sc.pos) != 62 { sc.pos += 1 }
+    if sc.pos < n { sc.pos += 1 }
+}
+
+priv fn dil_emit_prose_block(mut blocks: std.bytes.Bytes, mut block_count: u64, prose: str) {
+    if block_count > 0 { blocks.push_byte(44) }
+    blocks.push_str("{\"type\":\"prose\",\"body\":")
+    json_escape_push(mut blocks, prose)
+    blocks.push_byte(125)
+    block_count += 1
+}
+
+pub fn transpile_dil_to_json(raw: str) -> Option<str> {
+    if !looks_like_dil(raw) { return .None }
+    let sc = DilScan { src: raw.clone(), pos: 0 }
+    let vars = Vec.new<DilStateVar>()
+    dil_strip_iui_wrapper(mut sc)
+    loop () {
+        dil_skip_ws_and_comments(mut sc)
+        if !dil_parse_one_use_state(mut sc, mut vars) { break }
+    }
+    let blocks = std.bytes.Bytes.with_capacity(raw.len() + 128)
+    let block_count: u64 = 0
+    let children = std.bytes.Bytes.with_capacity(raw.len() + 64)
+    let child_count: u64 = 0
+    let n = sc.src.len()
+    loop () {
+        dil_skip_ws_and_comments(mut sc)
+        if sc.pos >= n { break }
+        if dc_starts_at(sc.src, sc.pos, "</iui") {
+            dil_skip_close_iui(mut sc)
+            continue()
+        }
+        if sc.src.byte(sc.pos) == 60 {
+            if dc_starts_at(sc.src, sc.pos, "</") { break }
+            let node_buf = std.bytes.Bytes.with_capacity(64)
+            if !dil_parse_node(mut sc, 0, mut node_buf) { break }
+            if child_count > 0 { children.push_byte(44) }
+            children.push_str(bytes_to_str(node_buf))
+            child_count += 1
+            continue()
+        }
+        let prose = dil_read_text_until_tag(mut sc)
+        if prose.is_empty() { continue() }
+        dil_flush_compose_block(mut blocks, mut block_count, vars, mut children, child_count)
+        child_count = 0
+        dil_emit_prose_block(mut blocks, mut block_count, prose)
+    }
+    dil_flush_compose_block(mut blocks, mut block_count, vars, mut children, child_count)
+    if block_count == 0 { return .None }
+    let doc = std.bytes.Bytes.with_capacity(blocks.len() + 24)
+    doc.push_str("{\"blocks\":[")
+    doc.push_str(bytes_to_str(blocks))
+    doc.push_str("]}")
+    .Some(bytes_to_str(doc))
+}
+
+// =========================================================================
+// 3. Atomic composable `compose` block renderer
+// =========================================================================
+
+priv fn cmp_read_state(c: std.json.Cursor, mut cctx: ComposeCtx) {
+    let .Some(sc) = cur_opt_field(c, "state") else { return }
+    let s = sc
+    loop () {
+        let nxt = s.next_field() catch { std.json.Bad { .. } => break }
+        let .Some(f) = nxt else { break }
+        let key = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed { .. } => continue() }
+        let k = f.value.kind() catch { std.json.Bad { .. } => continue() }
+        if k == std.json.Kind.Number {
+            let v = f.value.as_f64() catch { std.json.Bad { .. } => 0.0 }
+            cctx.vars.push(ComposeVar { key: key.clone(), kind: CVAR_NUM, num: v, text: "" })
+            cctx.fvars.push(FormulaVar { name: key, val: v })
+        } else if k == std.json.Kind.Bool {
+            let b = f.value.as_bool() catch { std.json.Bad { .. } => false }
+            let nv = if b { 1.0 } else { 0.0 }
+            cctx.vars.push(ComposeVar { key: key.clone(), kind: CVAR_BOOL, num: nv, text: "" })
+            cctx.fvars.push(FormulaVar { name: key, val: nv })
+        } else if k == std.json.Kind.Str {
+            let sv = f.value.as_str() catch { std.json.Bad { .. } => continue() }
+            cctx.vars.push(ComposeVar { key: key, kind: CVAR_STR, num: 0.0, text: sv })
+        } else {
+            let _ = f.value.skip_value() catch { std.json.Bad { .. } => break }
+        }
+        continue()
+    }
+}
+
+priv fn cmp_state_json(cctx: ComposeCtx) -> str {
+    let b = std.bytes.Bytes.with_capacity(64)
+    b.push_byte(123)
+    for i in 0..cctx.vars.len() {
+        if i > 0 { b.push_byte(44) }
+        json_escape_push(mut b, cctx.vars[i].key)
+        b.push_byte(58)
+        if cctx.vars[i].kind == CVAR_BOOL {
+            b.push_str(if cctx.vars[i].num != 0.0 { "true" } else { "false" })
+        } else if cctx.vars[i].kind == CVAR_STR {
+            json_escape_push(mut b, cctx.vars[i].text)
+        } else {
+            b.push_str(fmt_clean(cctx.vars[i].num))
+        }
+    }
+    b.push_byte(125)
+    bytes_to_str(b)
+}
+
+priv fn cmp_get_var(cctx: ComposeCtx, key: str) -> Option<ComposeVar> {
+    for i in 0..cctx.vars.len() {
+        if cctx.vars[i].key == key {
+            return .Some(cctx.vars[i].clone())
+        }
+    }
+    .None
+}
+
+priv fn cmp_eval_num(expr: str, cctx: ComposeCtx) -> Option<f64> {
+    eval_formula_public(expr, cctx.fvars)
+}
+
+priv fn cmp_apply_op(op: str, a: f64, b: f64) -> bool {
+    if op == ">=" { return a >= b }
+    if op == "<=" { return a <= b }
+    if op == "!=" { return a != b }
+    if op == "==" { return a == b }
+    if op == ">" { return a > b }
+    if op == "<" { return a < b }
+    false
+}
+
+priv fn cmp_eval_cond(cond: str, cctx: ComposeCtx) -> bool {
+    let t = cond.trim()
+    if t.is_empty() { return true }
+    let ops = [">=", "<=", "!=", "==", ">", "<"]
+    for i in 0..6 {
+        let op = ops[i]
+        let .Some(idx) = dc_find_str(t, op) else { continue() }
+        let lhs = dc_slice(t, 0, idx).trim()
+        let rhs = dc_slice(t, idx + op.len(), t.len()).trim()
+        let lv = cmp_eval_num(lhs, cctx)
+        let rv = cmp_eval_num(rhs, cctx)
+        if lv is .Some(a) && rv is .Some(b) {
+            return cmp_apply_op(op, a, b)
+        }
+        return true
+    }
+    if cmp_eval_num(t, cctx) is .Some(v) { return v != 0.0 }
+    if cmp_get_var(cctx, t) is .Some(cv) {
+        return if cv.kind == CVAR_STR { !cv.text.is_empty() } else { cv.num != 0.0 }
+    }
+    false
+}
+
+priv fn cmp_fmt_num(val: f64, prefix: str, unit: str) -> str {
+    let num = if prefix == "$" || unit == "$" {
+        fmt_int_commas(std.f64.round(val).to_i64())
+    } else {
+        fmt_clean(val)
+    }
+    if unit.is_empty() { return "${prefix}${num}" }
+    if unit == "%" { return "${prefix}${num}%" }
+    "${prefix}${num} ${unit}"
+}
+
+priv fn cmp_render_template(tpl: str, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let i: u64 = 0
+    let n = tpl.len()
+    while i < n {
+        if dc_starts_at(tpl, i, "{{") {
+            let end_rel = dc_find_str(dc_slice(tpl, i + 2, n), "}}")
+            if end_rel is .Some(rel) {
+                let expr = dc_slice(tpl, i + 2, i + 2 + rel).trim()
+                let resolved = if cmp_eval_num(expr, cctx) is .Some(v) {
+                    fmt_clean(v)
+                } else if cmp_get_var(cctx, expr) is .Some(cv) && cv.kind == CVAR_STR {
+                    cv.text
+                } else {
+                    ""
+                }
+                html_escape_push(mut out, resolved)
+                i = i + 2 + rel + 2
+                continue()
+            }
+        }
+        let ch = tpl.byte(i)
+        if ch == 38 { out.push_str("&amp;") }
+        else if ch == 60 { out.push_str("&lt;") }
+        else if ch == 62 { out.push_str("&gt;") }
+        else if ch == 34 { out.push_str("&quot;") }
+        else if ch == 39 { out.push_str("&#39;") }
+        else { out.push_byte(ch) }
+        i += 1
+    }
+}
+
+priv fn cmp_push_attr_esc(mut out: std.bytes.Bytes, name: str, val: str) {
+    out.push_byte(32)
+    out.push_str(name)
+    out.push_str("=\"")
+    html_escape_push(mut out, val)
+    out.push_byte(34)
+}
+
+priv fn cmp_children_cursor(node: std.json.Cursor) -> Option<std.json.Cursor> {
+    if cur_opt_field(node, "children") is .Some(c) { return .Some(c) }
+    if cur_opt_field(node, "nodes") is .Some(c) { return .Some(c) }
+    cur_opt_field(node, "items")
+}
+
+priv fn cmp_render_children(node: std.json.Cursor, depth: u64, mut ctx: RenderCtx, mut cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let .Some(cc) = cmp_children_cursor(node) else { return }
+    let arr = cc
+    loop () {
+        if cctx.node_count >= CMP_MAX_NODES { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(child) = nxt else { break }
+        cmp_render_node(child, depth + 1, mut ctx, mut cctx, mut out)
+    }
+}
+
+priv fn cmp_render_text(node: std.json.Cursor, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let txt = cur_str(node, "text", cur_str(node, "body", ""))
+    out.push_str("<p class=\"iui-cmp-text\"")
+    if txt.contains("{{") {
+        cmp_push_attr_esc(mut out, "data-cmp-tpl", txt)
+    }
+    out.push_byte(62)
+    cmp_render_template(txt, cctx, mut out)
+    out.push_str("</p>")
+}
+
+priv fn cmp_render_stat(node: std.json.Cursor, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let label = cur_str(node, "label", "")
+    let expr = cur_str(node, "expr", "")
+    let unit = cur_str(node, "unit", "")
+    let prefix = cur_str(node, "prefix", "")
+    let pos = cur_bool(node, "positive", false)
+    let val_txt = if !expr.is_empty() {
+        if cmp_eval_num(expr, cctx) is .Some(v) { cmp_fmt_num(v, prefix, unit) } else { "—" }
+    } else {
+        cur_str(node, "value", "—")
+    }
+    out.push_str("<div class=\"iui-cmp-stat\">")
+    if !label.is_empty() {
+        out.push_str("<span class=\"iui-cmp-stat-lbl\">")
+        html_escape_push(mut out, label)
+        out.push_str("</span>")
+    }
+    out.push_str("<strong class=\"iui-cmp-stat-val")
+    if pos { out.push_str(" is-pos") }
+    out.push_byte(34)
+    if !expr.is_empty() {
+        cmp_push_attr_esc(mut out, "data-cmp-expr", expr)
+        if !prefix.is_empty() { cmp_push_attr_esc(mut out, "data-cmp-prefix", prefix) }
+        if !unit.is_empty() { cmp_push_attr_esc(mut out, "data-cmp-unit", unit) }
+    }
+    out.push_byte(62)
+    html_escape_push(mut out, val_txt)
+    out.push_str("</strong></div>")
+}
+
+priv fn cmp_render_badge(node: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let txt = cur_str(node, "text", cur_str(node, "label", ""))
+    let tone = std.text.ascii_lower_str(cur_str(node, "tone", "info"))
+    out.push_str("<span class=\"iui-cmp-badge\"")
+    if !tone.is_empty() { cmp_push_attr_esc(mut out, "data-tone", tone) }
+    out.push_byte(62)
+    html_escape_push(mut out, txt)
+    out.push_str("</span>")
+}
+
+priv fn cmp_render_progress(node: std.json.Cursor, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let expr = cur_str(node, "expr", "0")
+    let mx = cur_f64(node, "max", 100.0)
+    let safe_mx = if mx > 0.0 { mx } else { 100.0 }
+    let color = sanitize_color(cur_str(node, "color", "blue"), "#588bd9")
+    let label = cur_str(node, "label", "")
+    let val = if cmp_eval_num(expr, cctx) is .Some(v) { v } else { 0.0 }
+    let pct = (val / safe_mx) * 100.0
+    let clamped = if pct < 0.0 { 0.0 } else if pct > 100.0 { 100.0 } else { pct }
+    out.push_str("<div class=\"iui-cmp-prog\">")
+    if !label.is_empty() {
+        out.push_str("<div class=\"iui-cmp-prog-head\"><span>")
+        html_escape_push(mut out, label)
+        out.push_str("</span></div>")
+    }
+    out.push_str("<div class=\"iui-cmp-prog-track\"><div class=\"iui-cmp-prog-fill\"")
+    cmp_push_attr_esc(mut out, "data-cmp-prog", expr)
+    cmp_push_attr_esc(mut out, "data-cmp-max", fmt_clean(safe_mx))
+    out.push_str(" style=\"width:${fmt_f1(clamped)}%;background:${color}\"></div></div></div>")
+}
+
+priv fn cmp_button_set_json(node: std.json.Cursor) -> str {
+    let .Some(sc) = cur_opt_field(node, "set") else { return "" }
+    let k = sc.kind() catch { std.json.Bad { .. } => return "" }
+    if k == std.json.Kind.Str {
+        return ""
+    }
+    if k != std.json.Kind.Object { return "" }
+    let b = std.bytes.Bytes.with_capacity(48)
+    b.push_byte(123)
+    let count: u64 = 0
+    let obj = sc
+    loop () {
+        let nxt = obj.next_field() catch { std.json.Bad { .. } => break }
+        let .Some(f) = nxt else { break }
+        let key = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed { .. } => continue() }
+        let expr = f.value.as_str() catch { std.json.Bad { .. } => continue() }
+        if count > 0 { b.push_byte(44) }
+        json_escape_push(mut b, key)
+        b.push_byte(58)
+        json_escape_push(mut b, expr)
+        count += 1
+    }
+    b.push_byte(125)
+    bytes_to_str(b)
+}
+
+priv fn cmp_render_button(node: std.json.Cursor, mut out: std.bytes.Bytes) {
+    let label = cur_str(node, "label", "Run")
+    let tone = std.text.ascii_lower_str(cur_str(node, "tone", ""))
+    let set_str = cur_str(node, "set", "")
+    let set_json = cmp_button_set_json(node)
+    out.push_str("<button type=\"button\" class=\"iui-cmp-btn\"")
+    if !tone.is_empty() { cmp_push_attr_esc(mut out, "data-tone", tone) }
+    if !set_json.is_empty() {
+        cmp_push_attr_esc(mut out, "data-cmp-set-json", set_json)
+    } else if !set_str.is_empty() {
+        cmp_push_attr_esc(mut out, "data-cmp-set", set_str)
+    }
+    out.push_byte(62)
+    html_escape_push(mut out, label)
+    out.push_str("</button>")
+}
+
+priv fn cmp_render_slider(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let bind = cur_str(node, "bind", "x")
+    let label = cur_str(node, "label", bind)
+    let mn = cur_f64(node, "min", 0.0)
+    let mx = cur_f64(node, "max", 100.0)
+    let step = cur_f64(node, "step", 1.0)
+    let unit = cur_str(node, "unit", "")
+    let prefix = cur_str(node, "prefix", "")
+    let init = if cmp_get_var(cctx, bind) is .Some(cv) { cv.num } else { mn }
+    let id = ctx_next_id(mut ctx, "iui-cmp")
+    out.push_str("<label class=\"iui-cmp-ctrl\" for=\"${id}\"><span class=\"iui-cmp-ctrl-head\"><span>")
+    html_escape_push(mut out, label)
+    out.push_str("</span><strong class=\"iui-cmp-ctrl-val\"")
+    cmp_push_attr_esc(mut out, "data-cmp-expr", bind)
+    if !prefix.is_empty() { cmp_push_attr_esc(mut out, "data-cmp-prefix", prefix) }
+    if !unit.is_empty() { cmp_push_attr_esc(mut out, "data-cmp-unit", unit) }
+    out.push_byte(62)
+    html_escape_push(mut out, cmp_fmt_num(init, prefix, unit))
+    out.push_str("</strong></span><input type=\"range\" class=\"iui-cmp-range\" id=\"${id}\" name=\"${id}\" min=\"${fmt_clean(mn)}\" max=\"${fmt_clean(mx)}\" step=\"${fmt_clean(step)}\" value=\"${fmt_clean(init)}\"")
+    cmp_push_attr_esc(mut out, "data-cmp-bind", bind)
+    out.push_str("></label>")
+}
+
+priv fn cmp_render_toggle(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let bind = cur_str(node, "bind", "flag")
+    let label = cur_str(node, "label", bind)
+    let checked = if cmp_get_var(cctx, bind) is .Some(cv) { cv.num != 0.0 } else { false }
+    let id = ctx_next_id(mut ctx, "iui-cmp")
+    out.push_str("<label class=\"iui-cmp-toggle\" for=\"${id}\"><input type=\"checkbox\" id=\"${id}\" name=\"${id}\"")
+    cmp_push_attr_esc(mut out, "data-cmp-bind", bind)
+    if checked { out.push_str(" checked") }
+    out.push_str("><span>")
+    html_escape_push(mut out, label)
+    out.push_str("</span></label>")
+}
+
+priv fn cmp_push_select_opt(mut out: std.bytes.Bytes, entry: str, cur_val: str) {
+    let t = entry.trim()
+    if t.is_empty() { return }
+    let val = t.clone()
+    let lbl = t.clone()
+    if dc_find_str(t, ":") is .Some(colon) {
+        val = dc_slice(t, 0, colon).trim()
+        lbl = dc_slice(t, colon + 1, t.len()).trim()
+    }
+    out.push_str("<option value=\"")
+    html_escape_push(mut out, val)
+    out.push_byte(34)
+    if val == cur_val { out.push_str(" selected") }
+    out.push_byte(62)
+    html_escape_push(mut out, lbl)
+    out.push_str("</option>")
+}
+
+priv fn cmp_render_select(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let bind = cur_str(node, "bind", "mode")
+    let label = cur_str(node, "label", bind)
+    let opts = cur_str(node, "options", "")
+    let cur_val = if cmp_get_var(cctx, bind) is .Some(cv) {
+        if cv.kind == CVAR_STR { cv.text } else { fmt_clean(cv.num) }
+    } else { "" }
+    let id = ctx_next_id(mut ctx, "iui-cmp")
+    out.push_str("<label class=\"iui-cmp-ctrl\" for=\"${id}\"><span class=\"iui-cmp-ctrl-lbl\">")
+    html_escape_push(mut out, label)
+    out.push_str("</span><select class=\"iui-cmp-select\" id=\"${id}\" name=\"${id}\"")
+    cmp_push_attr_esc(mut out, "data-cmp-bind", bind)
+    out.push_byte(62)
+    let start: u64 = 0
+    for i in 0..opts.len() {
+        if opts.byte(i) == 124 {
+            cmp_push_select_opt(mut out, dc_slice(opts, start, i), cur_val)
+            start = i + 1
+        }
+    }
+    cmp_push_select_opt(mut out, dc_slice(opts, start, opts.len()), cur_val)
+    out.push_str("</select></label>")
+}
+
+priv fn cmp_render_number_input(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let bind = cur_str(node, "bind", "x")
+    let label = cur_str(node, "label", bind)
+    let mn = cur_str(node, "min", "")
+    let mx = cur_str(node, "max", "")
+    let step = cur_str(node, "step", "1")
+    let init = if cmp_get_var(cctx, bind) is .Some(cv) { fmt_clean(cv.num) } else { "0" }
+    let id = ctx_next_id(mut ctx, "iui-cmp")
+    out.push_str("<label class=\"iui-cmp-ctrl\" for=\"${id}\"><span class=\"iui-cmp-ctrl-lbl\">")
+    html_escape_push(mut out, label)
+    out.push_str("</span><input type=\"number\" class=\"iui-cmp-num\" id=\"${id}\" name=\"${id}\" value=\"")
+    html_escape_push(mut out, init)
+    out.push_byte(34)
+    if !mn.is_empty() { cmp_push_attr_esc(mut out, "min", mn) }
+    if !mx.is_empty() { cmp_push_attr_esc(mut out, "max", mx) }
+    if !step.is_empty() { cmp_push_attr_esc(mut out, "step", step) }
+    cmp_push_attr_esc(mut out, "data-cmp-bind", bind)
+    out.push_str("></label>")
+}
+
+priv fn cmp_push_bar_item(mut out: std.bytes.Bytes, entry: str, idx: u64, cctx: ComposeCtx) {
+    let t = entry.trim()
+    if t.is_empty() { return }
+    let lbl = t.clone()
+    let expr = t.clone()
+    if dc_find_str(t, ":") is .Some(colon) {
+        lbl = dc_slice(t, 0, colon).trim()
+        expr = dc_slice(t, colon + 1, t.len()).trim()
+    }
+    let val = if cmp_eval_num(expr, cctx) is .Some(v) { v } else { 0.0 }
+    let w = if val < 0.0 { 0.0 } else if val > 100.0 { 100.0 } else { val }
+    let col = palette_hex(idx)
+    out.push_str("<div class=\"iui-cmp-bar-row\"><span class=\"iui-cmp-bar-lbl\">")
+    html_escape_push(mut out, lbl)
+    out.push_str("</span><div class=\"iui-cmp-bar-track\"><div class=\"iui-cmp-bar-fill\"")
+    cmp_push_attr_esc(mut out, "data-cmp-bar", expr)
+    out.push_str(" style=\"width:${fmt_f1(w)}%;background:${col}\"></div></div><span class=\"iui-cmp-bar-val\"")
+    cmp_push_attr_esc(mut out, "data-cmp-expr", expr)
+    out.push_str(">")
+    html_escape_push(mut out, fmt_clean(val))
+    out.push_str("</span></div>")
+}
+
+priv fn cmp_render_bars(node: std.json.Cursor, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let items = cur_str(node, "items", "")
+    out.push_str("<div class=\"iui-cmp-bars\">")
+    let start: u64 = 0
+    let idx: u64 = 0
+    for i in 0..items.len() {
+        if items.byte(i) == 124 {
+            cmp_push_bar_item(mut out, dc_slice(items, start, i), idx, cctx)
+            start = i + 1
+            idx += 1
+        }
+    }
+    cmp_push_bar_item(mut out, dc_slice(items, start, items.len()), idx, cctx)
+    out.push_str("</div>")
+}
+
+priv fn cmp_render_container(node: std.json.Cursor, kind: str, depth: u64, mut ctx: RenderCtx, mut cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    if kind == "card" || kind == "box" {
+        let cls = if kind == "card" { "iui-cmp-card" } else { "iui-cmp-box" }
+        out.push_str("<div class=\"${cls}\">")
+        let title = cur_str(node, "title", "")
+        if !title.is_empty() {
+            out.push_str("<div class=\"iui-cmp-title\">")
+            html_escape_push(mut out, title)
+            out.push_str("</div>")
+        }
+        cmp_render_children(node, depth, mut ctx, mut cctx, mut out)
+        out.push_str("</div>")
+        return
+    }
+    if kind == "row" {
+        out.push_str("<div class=\"iui-cmp-row\">")
+        cmp_render_children(node, depth, mut ctx, mut cctx, mut out)
+        out.push_str("</div>")
+        return
+    }
+    if kind == "stack" {
+        out.push_str("<div class=\"iui-cmp-stack\">")
+        cmp_render_children(node, depth, mut ctx, mut cctx, mut out)
+        out.push_str("</div>")
+        return
+    }
+    if kind == "grid" {
+        let cols = cur_u64(node, "cols", 2)
+        let safe_cols = if cols < 1 { 1 } else if cols > 4 { 4 } else { cols }
+        out.push_str("<div class=\"iui-cmp-grid\" style=\"--iui-cmp-cols:${safe_cols}\">")
+        cmp_render_children(node, depth, mut ctx, mut cctx, mut out)
+        out.push_str("</div>")
+        return
+    }
+    let cond = cur_str(node, "cond", "")
+    let show = cmp_eval_cond(cond, cctx)
+    out.push_str("<div class=\"iui-cmp-if\"")
+    cmp_push_attr_esc(mut out, "data-cmp-cond", cond)
+    if !show { out.push_str(" hidden") }
+    out.push_byte(62)
+    cmp_render_children(node, depth, mut ctx, mut cctx, mut out)
+    out.push_str("</div>")
+}
+
+priv fn cmp_render_node(node: std.json.Cursor, depth: u64, mut ctx: RenderCtx, mut cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    if depth >= CMP_MAX_DEPTH || cctx.node_count >= CMP_MAX_NODES { return }
+    cctx.node_count += 1
+    let kind = std.text.ascii_lower_str(cur_str(node, "type", ""))
+    if kind == "box" || kind == "card" || kind == "row" || kind == "stack" || kind == "grid" || kind == "if" || kind == "when" {
+        cmp_render_container(node, kind, depth, mut ctx, mut cctx, mut out)
+        return
+    }
+    if kind == "text" { cmp_render_text(node, cctx, mut out); return }
+    if kind == "stat" || kind == "metric" { cmp_render_stat(node, cctx, mut out); return }
+    if kind == "badge" { cmp_render_badge(node, mut out); return }
+    if kind == "progress" { cmp_render_progress(node, cctx, mut out); return }
+    if kind == "divider" { out.push_str("<hr class=\"iui-cmp-divider\">"); return }
+    if kind == "button" { cmp_render_button(node, mut out); return }
+    if kind == "slider" { cmp_render_slider(node, mut ctx, cctx, mut out); return }
+    if kind == "toggle" { cmp_render_toggle(node, mut ctx, cctx, mut out); return }
+    if kind == "select" { cmp_render_select(node, mut ctx, cctx, mut out); return }
+    if kind == "number_input" { cmp_render_number_input(node, mut ctx, cctx, mut out); return }
+    if kind == "bars" { cmp_render_bars(node, cctx, mut out); return }
+}
+
+pub fn render_compose(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_COMPOSE)
+    ctx_css(mut ctx, CSS_COMPOSE)
+    let cctx = ComposeCtx {
+        vars: Vec.new<ComposeVar>(),
+        fvars: Vec.new<FormulaVar>(),
+        node_count: 0,
+    }
+    cmp_read_state(c, mut cctx)
+    let cfg = "{\"state\":${cmp_state_json(cctx)}}"
+    out.push_str("<section class=\"iui-cmp\"")
+    cmp_push_attr_esc(mut out, "data-iui-compose", cfg)
+    out.push_byte(62)
+    let title = cur_str(c, "title", "")
+    if !title.is_empty() {
+        out.push_str("<div class=\"iui-cmp-title\">")
+        html_escape_push(mut out, title)
+        out.push_str("</div>")
+    }
+    cmp_render_children(c, 0, mut ctx, mut cctx, mut out)
+    out.push_str("</section>")
+}
+
+// --- Tree-shaken CSS & zero-eval interactive JS ---
+
+pub fn push_compose_css(mut b: std.bytes.Bytes) {
+    b.push_str(".iui-cmp{display:grid;gap:12px;color:var(--iui-ink);font-size:14px;line-height:1.45;min-width:0}\n")
+    b.push_str(".iui-cmp-card{background:var(--iui-card);border:1px solid var(--iui-line);border-radius:16px;padding:14px 16px;display:grid;gap:10px;min-width:0}\n")
+    b.push_str(".iui-cmp-box{background:color-mix(in srgb,var(--iui-card) 72%,transparent);border:1px solid var(--iui-line);border-radius:12px;padding:12px;display:grid;gap:8px;min-width:0}\n")
+    b.push_str(".iui-cmp-title{font-size:15px;font-weight:650;letter-spacing:-.01em;color:var(--iui-ink);line-height:1.25}\n")
+    b.push_str(".iui-cmp-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}\n")
+    b.push_str(".iui-cmp-stack{display:grid;gap:10px;min-width:0}\n")
+    b.push_str(".iui-cmp-grid{display:grid;grid-template-columns:repeat(var(--iui-cmp-cols,2),minmax(0,1fr));gap:10px;min-width:0}\n")
+    b.push_str("@media(max-width:440px){.iui-cmp-grid{grid-template-columns:minmax(0,1fr)}}\n")
+    b.push_str(".iui-cmp-if{display:grid;gap:8px;min-width:0}\n")
+    b.push_str(".iui-cmp-if[hidden]{display:none}\n")
+    b.push_str(".iui-cmp-text{margin:0;color:var(--iui-ink);line-height:1.5}\n")
+    b.push_str(".iui-cmp-stat{display:grid;gap:2px;background:color-mix(in srgb,var(--iui-paper) 55%,var(--iui-card));border:1px solid var(--iui-line);border-radius:12px;padding:10px 12px;min-width:0}\n")
+    b.push_str(".iui-cmp-stat-lbl{font-size:12px;color:var(--iui-dim);font-weight:500}\n")
+    b.push_str(".iui-cmp-stat-val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--iui-ink);line-height:1.2}\n")
+    b.push_str(".iui-cmp-stat-val.is-pos{color:var(--iui-green)}\n")
+    b.push_str(".iui-cmp-badge{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;border:1px solid color-mix(in srgb,var(--iui-blue) 40%,transparent);background:color-mix(in srgb,var(--iui-blue) 12%,var(--iui-card));color:var(--iui-ink)}\n")
+    b.push_str(".iui-cmp-badge[data-tone=\"ok\"],.iui-cmp-badge[data-tone=\"success\"]{border-color:color-mix(in srgb,var(--iui-green) 42%,transparent);background:color-mix(in srgb,var(--iui-green) 14%,var(--iui-card))}\n")
+    b.push_str(".iui-cmp-badge[data-tone=\"warn\"],.iui-cmp-badge[data-tone=\"warning\"]{border-color:color-mix(in srgb,var(--iui-amber) 45%,transparent);background:color-mix(in srgb,var(--iui-amber) 14%,var(--iui-card))}\n")
+    b.push_str(".iui-cmp-badge[data-tone=\"error\"],.iui-cmp-badge[data-tone=\"danger\"]{border-color:color-mix(in srgb,var(--iui-red) 45%,transparent);background:color-mix(in srgb,var(--iui-red) 14%,var(--iui-card))}\n")
+    b.push_str(".iui-cmp-prog{display:grid;gap:5px;min-width:0}\n")
+    b.push_str(".iui-cmp-prog-head{display:flex;justify-content:space-between;font-size:12px;color:var(--iui-dim)}\n")
+    b.push_str(".iui-cmp-prog-track{height:8px;border-radius:999px;background:var(--iui-track);overflow:hidden}\n")
+    b.push_str(".iui-cmp-prog-fill{height:100%;border-radius:999px;transition:width .18s var(--iui-ease)}\n")
+    b.push_str(".iui-cmp-divider{border:0;border-top:1px solid var(--iui-line);margin:2px 0;width:100%}\n")
+    b.push_str(".iui-cmp-btn{appearance:none;border:1px solid var(--iui-line);background:var(--iui-card);color:var(--iui-ink);font:600 13px/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:7px 13px;border-radius:10px;cursor:pointer;transition:transform .1s ease,border-color .15s ease,background .15s ease}\n")
+    b.push_str(".iui-cmp-btn:hover,.iui-cmp-btn:focus-visible{border-color:var(--iui-blue);outline:none;transform:translateY(-1px)}\n")
+    b.push_str(".iui-cmp-btn[data-tone=\"primary\"]{background:var(--iui-blue);border-color:var(--iui-blue);color:#fff}\n")
+    b.push_str(".iui-cmp-btn[data-tone=\"ok\"],.iui-cmp-btn[data-tone=\"success\"]{background:var(--iui-green);border-color:var(--iui-green);color:#fff}\n")
+    b.push_str(".iui-cmp-btn[data-tone=\"danger\"],.iui-cmp-btn[data-tone=\"error\"]{background:var(--iui-red);border-color:var(--iui-red);color:#fff}\n")
+    b.push_str(".iui-cmp-ctrl{display:grid;gap:5px;min-width:0;font-size:13px;color:var(--iui-ink)}\n")
+    b.push_str(".iui-cmp-ctrl-head{display:flex;justify-content:space-between;align-items:center;gap:8px}\n")
+    b.push_str(".iui-cmp-ctrl-lbl{font-size:12px;color:var(--iui-dim);font-weight:500}\n")
+    b.push_str(".iui-cmp-ctrl-val{font-variant-numeric:tabular-nums;font-weight:600}\n")
+    b.push_str(".iui-cmp-range{width:100%;accent-color:var(--iui-blue);margin:0}\n")
+    b.push_str(".iui-cmp-toggle{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--iui-ink);cursor:pointer}\n")
+    b.push_str(".iui-cmp-select,.iui-cmp-num{width:100%;box-sizing:border-box;border:1px solid var(--iui-line);background:var(--iui-paper);color:var(--iui-ink);border-radius:10px;padding:6px 10px;font:500 13px/1.3 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}\n")
+    b.push_str(".iui-cmp-bars{display:grid;gap:8px;min-width:0}\n")
+    b.push_str(".iui-cmp-bar-row{display:grid;grid-template-columns:minmax(64px,auto) minmax(0,1fr) auto;align-items:center;gap:8px;font-size:12px}\n")
+    b.push_str(".iui-cmp-bar-lbl{color:var(--iui-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n")
+    b.push_str(".iui-cmp-bar-track{height:8px;border-radius:999px;background:var(--iui-track);overflow:hidden}\n")
+    b.push_str(".iui-cmp-bar-fill{height:100%;border-radius:999px;transition:width .18s var(--iui-ease)}\n")
+    b.push_str(".iui-cmp-bar-val{font-variant-numeric:tabular-nums;font-weight:600;color:var(--iui-ink)}\n")
+}
+
+pub fn push_compose_js(mut b: std.bytes.Bytes) {
+    b.push_str("function iuiCmpFmt(v,pre,u){\n")
+    b.push_str("  if(!isFinite(v))return '0';\n")
+    b.push_str("  var num=(pre==='$'||u==='$')?Math.round(v).toLocaleString('en-US'):(Math.abs(v-Math.round(v))<0.005?String(Math.round(v)):v.toFixed(2).replace(/\\.?0+$/,''));\n")
+    b.push_str("  if(!u)return pre+num;\n")
+    b.push_str("  return u==='%'?pre+num+'%':pre+num+' '+u;\n}\n")
+    b.push_str("function iuiCmpNumVars(st){var out={};Object.keys(st).forEach(function(k){var v=st[k];if(typeof v==='boolean')out[k]=v?1:0;else if(typeof v==='number'&&isFinite(v))out[k]=v;});return out;}\n")
+    b.push_str("function iuiCmpEval(expr,st){if(typeof window.iuiEvalExpr!=='function')return NaN;return window.iuiEvalExpr(expr,iuiCmpNumVars(st));}\n")
+    b.push_str("function iuiCmpCond(cond,st){\n")
+    b.push_str("  var t=(cond||'').trim();if(!t)return true;\n")
+    b.push_str("  var ops=['>=','<=','!=','==','>','<'];\n")
+    b.push_str("  for(var i=0;i<ops.length;i++){var op=ops[i],idx=t.indexOf(op);if(idx>0){\n")
+    b.push_str("    var a=iuiCmpEval(t.slice(0,idx),st),c=iuiCmpEval(t.slice(idx+op.length),st);\n")
+    b.push_str("    if(isFinite(a)&&isFinite(c)){if(op==='>=')return a>=c;if(op==='<=')return a<=c;if(op==='!=')return a!==c;if(op==='==')return a===c;if(op==='>')return a>c;if(op==='<')return a<c;}\n")
+    b.push_str("    return true;\n  }}\n")
+    b.push_str("  var v=iuiCmpEval(t,st);if(isFinite(v))return v!==0;return Boolean(st[t]);\n}\n")
+    b.push_str("function iuiCmpApplySet(raw,jsonRaw,st){\n")
+    b.push_str("  if(jsonRaw){try{var o=JSON.parse(jsonRaw);Object.keys(o).forEach(function(k){var v=iuiCmpEval(String(o[k]),st);if(isFinite(v))st[k]=v;});}catch(e){}return;}\n")
+    b.push_str("  if(!raw)return;\n")
+    b.push_str("  raw.split(';').forEach(function(stmt){var eq=stmt.indexOf('=');if(eq<1)return;var k=stmt.slice(0,eq).trim(),ex=stmt.slice(eq+1).trim();var v=iuiCmpEval(ex,st);if(isFinite(v))st[k]=v;});\n}\n")
+    b.push_str("scope.querySelectorAll('[data-iui-compose]').forEach(function(root){if(root.dataset.iuiCmpBound)return;root.dataset.iuiCmpBound='1';\n")
+    b.push_str("  var st={};try{var cfg=JSON.parse(root.getAttribute('data-iui-compose')||'{}');if(cfg&&cfg.state)st=cfg.state;}catch(e){}\n")
+    b.push_str("  function sync(){\n")
+    b.push_str("    root.querySelectorAll('[data-cmp-tpl]').forEach(function(el){\n")
+    b.push_str("      var tpl=el.getAttribute('data-cmp-tpl')||'';\n")
+    b.push_str("      el.textContent=tpl.replace(/\\{\\{([^}]+)\\}\\}/g,function(_,ex){var k=ex.trim();if(typeof st[k]==='string')return st[k];var v=iuiCmpEval(k,st);return isFinite(v)?iuiCmpFmt(v,'',''):'';});\n")
+    b.push_str("    });\n")
+    b.push_str("    root.querySelectorAll('[data-cmp-expr]').forEach(function(el){\n")
+    b.push_str("      var v=iuiCmpEval(el.getAttribute('data-cmp-expr')||'',st);\n")
+    b.push_str("      if(isFinite(v))el.textContent=iuiCmpFmt(v,el.getAttribute('data-cmp-prefix')||'',el.getAttribute('data-cmp-unit')||'');\n")
+    b.push_str("    });\n")
+    b.push_str("    root.querySelectorAll('[data-cmp-prog]').forEach(function(el){\n")
+    b.push_str("      var v=iuiCmpEval(el.getAttribute('data-cmp-prog')||'',st),mx=parseFloat(el.getAttribute('data-cmp-max')||'100')||100;\n")
+    b.push_str("      if(isFinite(v))el.style.width=Math.max(0,Math.min(100,(v/mx)*100)).toFixed(1)+'%';\n")
+    b.push_str("    });\n")
+    b.push_str("    root.querySelectorAll('[data-cmp-bar]').forEach(function(el){\n")
+    b.push_str("      var v=iuiCmpEval(el.getAttribute('data-cmp-bar')||'',st);\n")
+    b.push_str("      if(isFinite(v))el.style.width=Math.max(0,Math.min(100,v)).toFixed(1)+'%';\n")
+    b.push_str("    });\n")
+    b.push_str("    root.querySelectorAll('[data-cmp-cond]').forEach(function(el){\n")
+    b.push_str("      el.hidden=!iuiCmpCond(el.getAttribute('data-cmp-cond')||'',st);\n")
+    b.push_str("    });\n")
+    b.push_str("    root.querySelectorAll('[data-cmp-bind]').forEach(function(inp){\n")
+    b.push_str("      var k=inp.getAttribute('data-cmp-bind');if(!k||!(k in st))return;\n")
+    b.push_str("      if(inp.type==='checkbox')inp.checked=Boolean(st[k]);\n")
+    b.push_str("      else if(document.activeElement!==inp)inp.value=String(st[k]);\n")
+    b.push_str("    });\n")
+    b.push_str("  }\n")
+    b.push_str("  root.querySelectorAll('[data-cmp-bind]').forEach(function(inp){\n")
+    b.push_str("    var ev=(inp.type==='checkbox'||inp.tagName==='SELECT')?'change':'input';\n")
+    b.push_str("    inp.addEventListener(ev,function(){\n")
+    b.push_str("      var k=inp.getAttribute('data-cmp-bind');if(!k)return;\n")
+    b.push_str("      if(inp.type==='checkbox')st[k]=inp.checked;\n")
+    b.push_str("      else if(inp.tagName==='SELECT'){var n=parseFloat(inp.value);st[k]=isFinite(n)&&String(n)===inp.value.trim()?n:inp.value;}\n")
+    b.push_str("      else{var v=parseFloat(inp.value);if(isFinite(v))st[k]=v;}\n")
+    b.push_str("      sync();\n")
+    b.push_str("    });\n")
+    b.push_str("  });\n")
+    b.push_str("  root.querySelectorAll('[data-cmp-set],[data-cmp-set-json]').forEach(function(btn){\n")
+    b.push_str("    btn.addEventListener('click',function(){\n")
+    b.push_str("      iuiCmpApplySet(btn.getAttribute('data-cmp-set')||'',btn.getAttribute('data-cmp-set-json')||'',st);\n")
+    b.push_str("      sync();\n")
+    b.push_str("      var lbl=(btn.textContent||'action').trim();\n")
+    b.push_str("      if(typeof iuiSelect==='function')iuiSelect('compose',lbl,lbl+' '+JSON.stringify(st),btn);\n")
+    b.push_str("    });\n")
+    b.push_str("  });\n")
+    b.push_str("  sync();\n")
+    b.push_str("});\n")
+}
