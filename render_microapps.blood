@@ -1,0 +1,676 @@
+namespace iui
+
+// GPT-6 interactive micro-apps: probability_sim, sync_timer, flashcards.
+// Pure Blood, offline-first (zero CDN, zero eval()/new Function()), unique
+// id/name on every form input, compact 390x844 & <agent-embed> (<=420px) layout.
+
+pub const CSS_PROB_SIM: u64 = 67108864
+pub const CSS_SYNC_TIMER: u64 = 134217728
+pub const CSS_FLASHCARDS: u64 = 268435456
+pub const FEAT_PROB_SIM: u64 = 1073741824
+pub const FEAT_SYNC_TIMER: u64 = 2147483648
+pub const FEAT_FLASHCARDS: u64 = 4294967296
+
+priv struct PsOutcome {
+    pub label: str
+    pub weight: f64
+    pub value: f64
+    pub color: str
+}
+
+priv struct StTrack {
+    pub label: str
+    pub duration_sec: u64
+    pub detail: str
+    pub color: str
+}
+
+priv struct StItem {
+    pub label: str
+    pub amount: f64
+    pub unit: str
+}
+
+priv struct FcCard {
+    pub front: str
+    pub back: str
+    pub tag: str
+    pub hint: str
+}
+
+priv fn fmt_mmss(total_sec: u64) -> str {
+    let mins = total_sec / 60
+    let secs = total_sec % 60
+    let b = std.bytes.Bytes.with_capacity(12)
+    if mins < 10 { b.push_byte(48) }
+    b.push_u64(mins)
+    b.push_byte(58)
+    if secs < 10 { b.push_byte(48) }
+    b.push_u64(secs)
+    bytes_to_str(b)
+}
+
+priv fn default_die_outcomes() -> Vec<PsOutcome> {
+    let out = Vec.new<PsOutcome>()
+    for i in 1..7 {
+        let label = "${i}"
+        out.push(PsOutcome {
+            label: label,
+            weight: 1.0,
+            value: i.to_f64(),
+            color: palette_hex(i - 1),
+        })
+    }
+    out
+}
+
+priv fn parse_ps_outcomes(c: std.json.Cursor) -> Vec<PsOutcome> {
+    let out = Vec.new<PsOutcome>()
+    let .Some(cur) = cur_opt_field(c, "outcomes") else {
+        return default_die_outcomes()
+    }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 12 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let w = cur_f64(el, "weight", 1.0)
+        let weight = if w > 0.0 { w } else { 1.0 }
+        let val = cur_f64(el, "value", (i + 1).to_f64())
+        let lbl = cur_str(el, "label", "${i + 1}")
+        let col = sanitize_color(cur_str(el, "color", ""), palette_hex(i))
+        out.push(PsOutcome { label: lbl, weight: weight, value: val, color: col })
+        i += 1
+        continue()
+    }
+    if out.len() == 0 {
+        return default_die_outcomes()
+    }
+    out
+}
+
+priv fn push_ps_cfg_json(
+    mode: str,
+    seed: u64,
+    sample_size: u64,
+    outcomes: Vec<PsOutcome>,
+    mut jb: std.bytes.Bytes,
+) {
+    jb.push_str("{\"mode\":")
+    json_escape_push(mut jb, mode)
+    jb.push_str(",\"seed\":")
+    jb.push_u64(seed)
+    jb.push_str(",\"sample_size\":")
+    jb.push_u64(sample_size)
+    jb.push_str(",\"outcomes\":[")
+    for i in 0..outcomes.len() {
+        if i > 0 { jb.push_byte(44) }
+        let o = outcomes[i]
+        jb.push_str("{\"label\":")
+        json_escape_push(mut jb, o.label)
+        jb.push_str(",\"weight\":")
+        jb.push_str(fmt_clean(o.weight))
+        jb.push_str(",\"value\":")
+        jb.push_str(fmt_clean(o.value))
+        jb.push_str(",\"color\":")
+        json_escape_push(mut jb, o.color)
+        jb.push_byte(125)
+    }
+    jb.push_str("]}")
+}
+
+priv fn render_ps_batch_btns(mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-ma-pills\">")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-primary\" data-ps-run=\"1\">Run 1&times;</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn\" data-ps-run=\"100\">Run 100&times;</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn\" data-ps-run=\"1000\">Run 1,000&times;</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-ghost\" data-ps-reset>Reset</button>")
+    out.push_str("</div>")
+}
+
+priv fn render_ps_monty_body(mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-ma-kpis\">")
+    out.push_str("<div class=\"iui-ma-kpi\"><span class=\"iui-xs\">Trials</span><b data-ps-trials>0</b></div>")
+    out.push_str("<div class=\"iui-ma-kpi\"><span class=\"iui-xs\">Switch</span><b data-ps-switch-rate>0.0%</b></div>")
+    out.push_str("<div class=\"iui-ma-kpi\"><span class=\"iui-xs\">Stay</span><b data-ps-stay-rate>0.0%</b></div>")
+    out.push_str("</div>")
+    out.push_str("<div class=\"iui-ma-doors\" role=\"group\" aria-label=\"Choose a door\">")
+    for i in 0..3 {
+        let num = i + 1
+        out.push_str("<button type=\"button\" class=\"iui-ma-door\" data-ps-door=\"${i}\" aria-pressed=\"false\">")
+        out.push_str("<span class=\"iui-ma-door-num\">Door ${num}</span>")
+        out.push_str("<span class=\"iui-ma-door-state\" data-ps-dstate=\"${i}\">Pick</span>")
+        out.push_str("</button>")
+    }
+    out.push_str("</div>")
+    out.push_str("<div class=\"iui-ma-prompt\" data-ps-prompt>Tap a door to start a round, or run a batch below.</div>")
+    out.push_str("<div class=\"iui-ma-choice\" data-ps-choice hidden>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn\" data-ps-act=\"stay\">Stay</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-primary\" data-ps-act=\"switch\">Switch</button>")
+    out.push_str("</div>")
+    out.push_str("<div class=\"iui-ma-conv\">")
+    out.push_str("<div class=\"iui-ma-cbar\"><div class=\"iui-between iui-xs\"><span>Switch empirical</span><b data-ps-lbl=\"switch\">0.0%</b></div>")
+    out.push_str("<div class=\"iui-ma-track\"><div class=\"iui-ma-fill iui-ma-sw\" data-ps-bar=\"switch\" style=\"width:0%\"></div><span class=\"iui-ma-mark\" style=\"left:66.7%\" title=\"Theoretical 66.7%\"></span></div></div>")
+    out.push_str("<div class=\"iui-ma-cbar\"><div class=\"iui-between iui-xs\"><span>Stay empirical</span><b data-ps-lbl=\"stay\">0.0%</b></div>")
+    out.push_str("<div class=\"iui-ma-track\"><div class=\"iui-ma-fill iui-ma-st\" data-ps-bar=\"stay\" style=\"width:0%\"></div><span class=\"iui-ma-mark\" style=\"left:33.3%\" title=\"Theoretical 33.3%\"></span></div></div>")
+    out.push_str("</div>")
+    render_ps_batch_btns(mut out)
+}
+
+priv fn render_ps_hist_svg(mut out: std.bytes.Bytes) {
+    out.push_str("<div class=\"iui-ma-hframe\"><svg class=\"iui-ma-svg\" viewBox=\"0 0 320 112\" role=\"img\" aria-label=\"Empirical histogram\">")
+    out.push_str("<line x1=\"8\" y1=\"92\" x2=\"312\" y2=\"92\" stroke=\"var(--iui-line)\" stroke-width=\"1\"/>")
+    for b in 0..12 {
+        let x = 10 + b * 25
+        out.push_str("<rect data-ps-hbin=\"${b}\" x=\"${x}\" y=\"92\" width=\"21\" height=\"0\" rx=\"3\" fill=\"var(--iui-blue)\" opacity=\"0.88\"/>")
+    }
+    out.push_str("<text data-ps-hmin x=\"8\" y=\"106\" font-size=\"9\" fill=\"var(--iui-dim)\">1.0</text>")
+    out.push_str("<text data-ps-hmid x=\"160\" y=\"106\" text-anchor=\"middle\" font-size=\"9\" fill=\"var(--iui-dim)\">3.5</text>")
+    out.push_str("<text data-ps-hmax x=\"312\" y=\"106\" text-anchor=\"end\" font-size=\"9\" fill=\"var(--iui-dim)\">6.0</text>")
+    out.push_str("</svg></div>")
+}
+
+priv fn render_ps_clt_body(sample_size: u64, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let sl_id = ctx_next_id(mut ctx, "ps-n")
+    out.push_str("<div class=\"iui-ma-kpis\">")
+    out.push_str("<div class=\"iui-ma-kpi\"><span class=\"iui-xs\">Trials</span><b data-ps-trials>0</b></div>")
+    out.push_str("<div class=\"iui-ma-kpi\"><span class=\"iui-xs\">Emp. Mean</span><b data-ps-mean>&mdash;</b></div>")
+    out.push_str("<div class=\"iui-ma-kpi\"><span class=\"iui-xs\">Sample n</span><b data-ps-n>${sample_size}</b></div>")
+    out.push_str("</div>")
+    out.push_str("<label class=\"iui-ma-slider\" for=\"${sl_id}\"><span class=\"iui-xs\">Sample size (n)</span>")
+    out.push_str("<input id=\"${sl_id}\" name=\"${sl_id}\" type=\"range\" class=\"iui-range\" min=\"1\" max=\"20\" value=\"${sample_size}\" data-ps-sample>")
+    out.push_str("</label>")
+    render_ps_hist_svg(mut out)
+    render_ps_batch_btns(mut out)
+}
+
+pub fn render_probability_sim(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_PROB_SIM)
+    ctx_css(mut ctx, CSS_PROB_SIM)
+    let raw_mode = std.text.ascii_lower_str(cur_str(c, "mode", "monty_hall").trim())
+    let mode = if raw_mode == "clt" || raw_mode == "dice" || raw_mode == "custom" { raw_mode } else { "monty_hall" }
+    let is_monty = mode == "monty_hall"
+    let default_title = if is_monty { "Monty Hall Simulator" } else { "Distribution Simulator" }
+    let title = cur_str(c, "title", default_title)
+    let subtitle = cur_str(c, "subtitle", "")
+    let raw_seed = cur_u64(c, "seed", 1337)
+    let seed = if raw_seed == 0 { 1337 } else { raw_seed }
+    let raw_n = cur_u64(c, "sample_size", 2)
+    let sample_size = if raw_n < 1 { 1 } else if raw_n > 20 { 20 } else { raw_n }
+    let outcomes = parse_ps_outcomes(c)
+
+    let jb = std.bytes.Bytes.with_capacity(256)
+    push_ps_cfg_json(mode, seed, sample_size, outcomes, mut jb)
+    let base = ctx_next_id(mut ctx, "ps")
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-ma-card\" data-iui-probsim=\"${html_escape(bytes_to_str(jb))}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    let badge = if is_monty { "3 Doors" } else { "12-Bin CLT" }
+    out.push_str("<span class=\"iui-ma-tag\">${badge}</span></div>")
+    if !subtitle.is_empty() {
+        out.push_str("<p class=\"iui-xs\">${html_escape(subtitle)}</p>")
+    }
+    if is_monty {
+        render_ps_monty_body(mut out)
+    } else {
+        render_ps_clt_body(sample_size, mut ctx, mut out)
+    }
+    out.push_str("</article>")
+}
+
+priv fn parse_st_tracks(c: std.json.Cursor) -> Vec<StTrack> {
+    let out = Vec.new<StTrack>()
+    let .Some(cur) = cur_opt_field(c, "tracks") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 10 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let dur = cur_u64(el, "duration_sec", 60)
+        out.push(StTrack {
+            label: cur_str(el, "label", "Step ${i + 1}"),
+            duration_sec: dur,
+            detail: cur_str(el, "detail", ""),
+            color: sanitize_color(cur_str(el, "color", ""), palette_hex(i)),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_st_items(c: std.json.Cursor) -> Vec<StItem> {
+    let out = Vec.new<StItem>()
+    let .Some(cur) = cur_opt_field(c, "items") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 16 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        out.push(StItem {
+            label: cur_str(el, "label", "Item ${i + 1}"),
+            amount: cur_f64(el, "amount", 1.0),
+            unit: cur_str(el, "unit", ""),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_st_scales(c: std.json.Cursor) -> Vec<f64> {
+    let out = cur_f64_vec(c, "scales")
+    if out.len() > 0 {
+        return out
+    }
+    let def = Vec.new<f64>()
+    def.push(1.0)
+    def.push(2.0)
+    def.push(4.0)
+    def
+}
+
+priv fn calc_total_dur(tracks: Vec<StTrack>, sequential: bool) -> u64 {
+    let total: u64 = 0
+    for i in 0..tracks.len() {
+        let d = tracks[i].duration_sec
+        if sequential {
+            total += d
+        } else if d > total {
+            total = d
+        }
+    }
+    total
+}
+
+priv fn render_st_tracks(tracks: Vec<StTrack>, total: u64, sequential: bool, mut out: std.bytes.Bytes) {
+    if tracks.len() == 0 {
+        out.push_str("<p class=\"iui-xs iui-ma-empty\">No timer tracks configured.</p>")
+        return
+    }
+    out.push_str("<div class=\"iui-ma-tracks\">")
+    let acc: u64 = 0
+    for i in 0..tracks.len() {
+        let t = tracks[i]
+        let offset = if sequential { acc } else if total >= t.duration_sec { total - t.duration_sec } else { 0 }
+        acc += t.duration_sec
+        let badge = if offset == 0 { "NOW" } else { "T-${fmt_mmss(offset)}" }
+        let bcls = if offset == 0 { "iui-ma-badge iui-ma-now" } else { "iui-ma-badge" }
+        let rem = fmt_mmss(t.duration_sec)
+        out.push_str("<div class=\"iui-ma-trow\" data-st-track=\"${i}\" data-dur=\"${t.duration_sec}\" data-offset=\"${offset}\">")
+        out.push_str("<div class=\"iui-between\"><span class=\"iui-ma-tname\"><i class=\"iui-dot\" style=\"background:${t.color}\"></i>${html_escape(t.label)}</span>")
+        out.push_str("<span class=\"iui-ma-tmeta\"><span class=\"${bcls}\" data-st-badge>${badge}</span><b class=\"iui-ma-tnum\" data-st-rem>${rem}</b></span></div>")
+        if !t.detail.is_empty() {
+            out.push_str("<span class=\"iui-xs\">${html_escape(t.detail)}</span>")
+        }
+        out.push_str("<div class=\"iui-ma-tbar\"><div class=\"iui-ma-tfill\" data-st-fill style=\"width:0%;background:${t.color}\"></div></div>")
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn render_st_scaler(items: Vec<StItem>, scales: Vec<f64>, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    if items.len() == 0 { return }
+    out.push_str("<div class=\"iui-ma-scaler\">")
+    out.push_str("<div class=\"iui-between\"><span class=\"iui-xs\">Checklist &amp; scale</span><div class=\"iui-ma-pills\">")
+    for i in 0..scales.len() {
+        let s = scales[i]
+        let s_str = fmt_clean(s)
+        let active = if i == 0 { "true" } else { "false" }
+        out.push_str("<button type=\"button\" class=\"iui-ma-pill\" data-st-scale=\"${s_str}\" aria-pressed=\"${active}\">${s_str}&times;</button>")
+    }
+    out.push_str("</div></div><div class=\"iui-ma-items\">")
+    for i in 0..items.len() {
+        let it = items[i]
+        let id = ctx_next_id(mut ctx, "st-item")
+        let base_amt = fmt_clean(it.amount)
+        let unit_esc = html_escape(it.unit)
+        let unit_disp = if it.unit.is_empty() { "" } else { " ${unit_esc}" }
+        out.push_str("<label class=\"iui-ma-item\" for=\"${id}\">")
+        out.push_str("<input id=\"${id}\" name=\"${id}\" type=\"checkbox\" data-st-chk>")
+        out.push_str("<span class=\"iui-ma-ilbl\">${html_escape(it.label)}</span>")
+        out.push_str("<b class=\"iui-ma-tnum\" data-st-amt data-base=\"${base_amt}\" data-unit=\"${unit_esc}\">${base_amt}${unit_disp}</b>")
+        out.push_str("</label>")
+    }
+    out.push_str("</div></div>")
+}
+
+pub fn render_sync_timer(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_SYNC_TIMER)
+    ctx_css(mut ctx, CSS_SYNC_TIMER)
+    let raw_mode = std.text.ascii_lower_str(cur_str(c, "mode", "finish_together").trim())
+    let sequential = raw_mode == "sequential"
+    let mode = if sequential { "sequential" } else { "finish_together" }
+    let title = cur_str(c, "title", "Sync Timer")
+    let subtitle = cur_str(c, "subtitle", "")
+    let tracks = parse_st_tracks(c)
+    let items = parse_st_items(c)
+    let scales = parse_st_scales(c)
+    let total = calc_total_dur(tracks, sequential)
+    let base = ctx_next_id(mut ctx, "st")
+    let mode_lbl = if sequential { "Sequential" } else { "Finish Together" }
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-ma-card\" data-iui-synctimer=\"${mode}\" data-total=\"${total}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<div class=\"iui-ma-tmeta\"><span class=\"iui-ma-tag\">${mode_lbl}</span><b class=\"iui-ma-clock\" data-st-clock>${fmt_mmss(total)}</b></div></div>")
+    if !subtitle.is_empty() {
+        out.push_str("<p class=\"iui-xs\">${html_escape(subtitle)}</p>")
+    }
+    out.push_str("<div class=\"iui-ma-ctrlrow\"><div class=\"iui-ma-pills\">")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-primary\" data-st-start>Start</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn\" data-st-pause disabled>Pause</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-ghost\" data-st-reset>Reset</button>")
+    out.push_str("</div><div class=\"iui-ma-pills\" role=\"group\" aria-label=\"Speed\">")
+    out.push_str("<button type=\"button\" class=\"iui-ma-pill\" data-st-speed=\"1\" aria-pressed=\"true\">1&times;</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-pill\" data-st-speed=\"10\" aria-pressed=\"false\">10&times;</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-pill\" data-st-speed=\"60\" aria-pressed=\"false\">60&times;</button>")
+    out.push_str("</div></div>")
+    render_st_tracks(tracks, total, sequential, mut out)
+    render_st_scaler(items, scales, mut ctx, mut out)
+    out.push_str("</article>")
+}
+
+priv fn parse_fc_cards(c: std.json.Cursor) -> Vec<FcCard> {
+    let out = Vec.new<FcCard>()
+    let .Some(cur) = cur_opt_field(c, "cards") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 64 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        out.push(FcCard {
+            front: cur_str(el, "front", ""),
+            back: cur_str(el, "back", ""),
+            tag: cur_str(el, "tag", ""),
+            hint: cur_str(el, "hint", ""),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn push_fc_json(cards: Vec<FcCard>, mut jb: std.bytes.Bytes) {
+    jb.push_byte(91)
+    for i in 0..cards.len() {
+        if i > 0 { jb.push_byte(44) }
+        let fc = cards[i]
+        jb.push_str("{\"front\":")
+        json_escape_push(mut jb, fc.front)
+        jb.push_str(",\"back\":")
+        json_escape_push(mut jb, fc.back)
+        jb.push_str(",\"tag\":")
+        json_escape_push(mut jb, fc.tag)
+        jb.push_str(",\"hint\":")
+        json_escape_push(mut jb, fc.hint)
+        jb.push_byte(125)
+    }
+    jb.push_byte(93)
+}
+
+pub fn render_flashcards(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_enable(mut ctx, FEAT_FLASHCARDS)
+    ctx_css(mut ctx, CSS_FLASHCARDS)
+    let title = cur_str(c, "title", "Flashcards")
+    let subtitle = cur_str(c, "subtitle", "")
+    let cards = parse_fc_cards(c)
+    let base = ctx_next_id(mut ctx, "fc")
+
+    if cards.len() == 0 {
+        out.push_str("<article id=\"${base}\" class=\"iui-surface iui-ma-card\">")
+        out.push_str("<h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+        out.push_str("<p class=\"iui-xs iui-ma-empty\">No flashcards provided.</p></article>")
+        return
+    }
+
+    let jb = std.bytes.Bytes.with_capacity(256)
+    push_fc_json(cards, mut jb)
+    let first = cards[0]
+    let total = cards.len()
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-ma-card\" data-iui-flashcards=\"${html_escape(bytes_to_str(jb))}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<span class=\"iui-xs iui-ma-tnum\" data-fc-progress>0 / ${total} mastered</span></div>")
+    if !subtitle.is_empty() {
+        out.push_str("<p class=\"iui-xs\">${html_escape(subtitle)}</p>")
+    }
+    out.push_str("<div class=\"iui-ma-tbar\"><div class=\"iui-ma-tfill iui-ma-ok\" data-fc-bar style=\"width:0%\"></div></div>")
+    out.push_str("<div class=\"iui-ma-ctrlrow\"><div class=\"iui-ma-pills\" role=\"group\" aria-label=\"Filter\">")
+    out.push_str("<button type=\"button\" class=\"iui-ma-pill\" data-fc-filter=\"all\" aria-pressed=\"true\">All</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-pill\" data-fc-filter=\"review\" aria-pressed=\"false\">Needs review</button>")
+    out.push_str("</div><button type=\"button\" class=\"iui-ma-pill\" data-fc-shuffle>Shuffle</button></div>")
+    out.push_str("<div class=\"iui-ma-scene\"><div class=\"iui-ma-flip\" data-fc-card tabindex=\"0\" role=\"button\" aria-pressed=\"false\" aria-label=\"Flip flashcard\">")
+    out.push_str("<div class=\"iui-ma-face iui-ma-front\"><span class=\"iui-ma-tag\" data-fc-tag")
+    if first.tag.is_empty() { out.push_str(" hidden") }
+    out.push_str(">${html_escape(first.tag)}</span><p class=\"iui-ma-q\" data-fc-front>${html_escape(first.front)}</p>")
+    out.push_str("<span class=\"iui-xs\" data-fc-hint")
+    if first.hint.is_empty() { out.push_str(" hidden") }
+    out.push_str(">${html_escape(first.hint)}</span><span class=\"iui-ma-cue\">Tap or Space to flip</span></div>")
+    out.push_str("<div class=\"iui-ma-face iui-ma-back\"><span class=\"iui-ma-tag\">Answer</span>")
+    out.push_str("<p class=\"iui-ma-a\" data-fc-back>${html_escape(first.back)}</p><span class=\"iui-ma-cue\">Tap or Space to flip back</span></div>")
+    out.push_str("</div></div>")
+    out.push_str("<p class=\"iui-xs iui-ma-empty\" data-fc-empty hidden>All cards mastered! Switch to All to review again.</p>")
+    out.push_str("<div class=\"iui-ma-ctrlrow\"><div class=\"iui-ma-pills\">")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn\" data-fc-prev>Prev</button>")
+    out.push_str("<span class=\"iui-xs iui-ma-tnum\" data-fc-idx>1 / ${total}</span>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn\" data-fc-next>Next</button>")
+    out.push_str("</div><div class=\"iui-ma-pills\">")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-warn\" data-fc-review>Needs review &#8635;</button>")
+    out.push_str("<button type=\"button\" class=\"iui-ma-btn iui-ma-okbtn\" data-fc-got>Got it &#10003;</button>")
+    out.push_str("</div></div></article>")
+}
+
+priv fn push_ma_shared_css(mut b: std.bytes.Bytes) {
+    b.push_str(".iui-ma-card{display:grid;gap:10px;padding:12px 14px}")
+    b.push_str(".iui-ma-tag{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:2px 7px;border-radius:99px;background:var(--iui-paper);border:1px solid var(--iui-line);color:var(--iui-dim);white-space:nowrap}")
+    b.push_str(".iui-ma-pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}")
+    b.push_str(".iui-ma-ctrlrow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}")
+    b.push_str(".iui-ma-btn,.iui-ma-pill{border:1px solid var(--iui-line);background:var(--iui-paper);color:var(--iui-ink);border-radius:99px;padding:5px 10px;font:600 12px/1.1 inherit;cursor:pointer;white-space:nowrap}")
+    b.push_str(".iui-ma-btn:disabled{opacity:.42;cursor:default}")
+    b.push_str(".iui-ma-primary{background:var(--iui-blue);border-color:var(--iui-blue);color:#fff}")
+    b.push_str(".iui-ma-ghost{background:transparent;color:var(--iui-dim)}")
+    b.push_str(".iui-ma-pill[aria-pressed=\"true\"]{border-color:var(--iui-blue);background:color-mix(in srgb,var(--iui-blue) 14%,var(--iui-paper))}")
+    b.push_str(".iui-ma-tbar{height:6px;border-radius:99px;background:var(--iui-track);overflow:hidden}")
+    b.push_str(".iui-ma-tfill{height:100%;border-radius:99px;transition:width .18s ease}")
+    b.push_str(".iui-ma-tnum{font-variant-numeric:tabular-nums}")
+    b.push_str(".iui-ma-empty{text-align:center;padding:12px 8px;color:var(--iui-dim)}")
+}
+
+pub fn push_microapps_css(mut b: std.bytes.Bytes, css_mask: u64) {
+    let any = (css_mask & (CSS_PROB_SIM | CSS_SYNC_TIMER | CSS_FLASHCARDS)) != 0
+    if !any { return }
+    push_ma_shared_css(mut b)
+    if (css_mask & CSS_PROB_SIM) != 0 {
+        b.push_str(".iui-ma-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}")
+        b.push_str(".iui-ma-kpi{background:var(--iui-paper);border:1px solid var(--iui-line);border-radius:10px;padding:6px 8px;display:grid;gap:1px;text-align:center}")
+        b.push_str(".iui-ma-kpi b{font-size:15px;font-variant-numeric:tabular-nums}")
+        b.push_str(".iui-ma-doors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}")
+        b.push_str(".iui-ma-door{border:1px solid var(--iui-line);background:var(--iui-paper);color:var(--iui-ink);border-radius:12px;padding:14px 6px;display:grid;gap:4px;justify-items:center;cursor:pointer;transition:transform .12s ease,border-color .12s ease}")
+        b.push_str(".iui-ma-door[aria-pressed=\"true\"]{border-color:var(--iui-blue);background:color-mix(in srgb,var(--iui-blue) 12%,var(--iui-paper))}")
+        b.push_str(".iui-ma-door[data-state=\"goat\"]{border-color:var(--iui-red);opacity:.72}")
+        b.push_str(".iui-ma-door[data-state=\"car\"]{border-color:var(--iui-green);background:color-mix(in srgb,var(--iui-green) 16%,var(--iui-paper))}")
+        b.push_str(".iui-ma-door-num{font-weight:700;font-size:13px}.iui-ma-door-state{font-size:11px;color:var(--iui-dim)}")
+        b.push_str(".iui-ma-prompt{font-size:12px;color:var(--iui-dim);min-height:18px}")
+        b.push_str(".iui-ma-choice{display:flex;gap:8px}.iui-ma-choice[hidden]{display:none}")
+        b.push_str(".iui-ma-conv{display:grid;gap:7px}.iui-ma-cbar{display:grid;gap:3px}")
+        b.push_str(".iui-ma-track{position:relative;height:10px;border-radius:99px;background:var(--iui-track);overflow:hidden}")
+        b.push_str(".iui-ma-fill{height:100%;border-radius:99px;transition:width .18s ease}")
+        b.push_str(".iui-ma-sw{background:var(--iui-green)}.iui-ma-st{background:var(--iui-amber)}")
+        b.push_str(".iui-ma-mark{position:absolute;top:-1px;bottom:-1px;width:0;border-left:2px dashed var(--iui-ink);opacity:.65}")
+        b.push_str(".iui-ma-slider{display:grid;gap:4px}.iui-ma-hframe{border:1px solid var(--iui-line);border-radius:10px;background:var(--iui-paper);padding:6px}.iui-ma-svg{display:block;width:100%;height:auto}\n")
+    }
+    if (css_mask & CSS_SYNC_TIMER) != 0 {
+        b.push_str(".iui-ma-clock{font-size:17px;font-variant-numeric:tabular-nums;color:var(--iui-ink)}")
+        b.push_str(".iui-ma-tracks{display:grid;gap:8px}")
+        b.push_str(".iui-ma-trow{display:grid;gap:4px;padding:7px 9px;border:1px solid var(--iui-line);border-radius:10px;background:var(--iui-paper)}")
+        b.push_str(".iui-ma-tname{font-size:13px;font-weight:600}.iui-ma-tmeta{display:inline-flex;align-items:center;gap:6px}")
+        b.push_str(".iui-ma-badge{font-size:10px;font-weight:700;padding:2px 6px;border-radius:99px;border:1px solid var(--iui-line);color:var(--iui-dim);font-variant-numeric:tabular-nums}")
+        b.push_str(".iui-ma-now{color:var(--iui-blue);border-color:var(--iui-blue);background:color-mix(in srgb,var(--iui-blue) 12%,var(--iui-paper))}")
+        b.push_str(".iui-ma-done{color:var(--iui-green);border-color:var(--iui-green);background:color-mix(in srgb,var(--iui-green) 14%,var(--iui-paper))}")
+        b.push_str(".iui-ma-scaler{display:grid;gap:6px;padding-top:6px;border-top:1px solid var(--iui-line)}")
+        b.push_str(".iui-ma-items{display:grid;gap:4px}")
+        b.push_str(".iui-ma-item{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0;cursor:pointer}")
+        b.push_str(".iui-ma-item input{width:15px;height:15px;accent-color:var(--iui-blue);flex-shrink:0}")
+        b.push_str(".iui-ma-ilbl{flex:1}.iui-ma-item input:checked+.iui-ma-ilbl{text-decoration:line-through;opacity:.55}\n")
+    }
+    if (css_mask & CSS_FLASHCARDS) != 0 {
+        b.push_str(".iui-ma-ok{background:var(--iui-green)}")
+        b.push_str(".iui-ma-okbtn{background:var(--iui-green);border-color:var(--iui-green);color:#09090b}")
+        b.push_str(".iui-ma-warn{border-color:var(--iui-amber);color:var(--iui-ink)}")
+        b.push_str(".iui-ma-scene{perspective:900px}")
+        b.push_str(".iui-ma-flip{position:relative;min-height:132px;transform-style:preserve-3d;transition:transform .36s var(--iui-ease);cursor:pointer;outline:none}")
+        b.push_str(".iui-ma-flip.is-flipped{transform:rotateY(180deg)}")
+        b.push_str(".iui-ma-flip:focus-visible .iui-ma-face{outline:2px solid var(--iui-blue);outline-offset:2px}")
+        b.push_str(".iui-ma-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:1px solid var(--iui-line);border-radius:14px;background:var(--iui-paper);padding:14px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:6px}")
+        b.push_str(".iui-ma-back{transform:rotateY(180deg);background:color-mix(in srgb,var(--iui-blue) 7%,var(--iui-paper))}")
+        b.push_str(".iui-ma-q{font-size:16px;font-weight:700;line-height:1.3}.iui-ma-a{font-size:14px;line-height:1.4}")
+        b.push_str(".iui-ma-cue{font-size:10px;color:var(--iui-dim);opacity:.8}")
+        b.push_str("@media(prefers-reduced-motion:reduce){.iui-ma-flip{transition:none;transform-style:flat}.iui-ma-flip.is-flipped{transform:none}.iui-ma-back{transform:none;display:none}.iui-ma-flip.is-flipped .iui-ma-front{display:none}.iui-ma-flip.is-flipped .iui-ma-back{display:flex}}\n")
+    }
+}
+
+priv fn push_prob_sim_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-probsim]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-probsim')||'{}');\n")
+    b.push_str("  var st=(cfg.seed>>>0)||1337;\n")
+    b.push_str("  function rng(){st^=st<<13;st^=st>>>17;st^=st<<5;return (st>>>0)/4294967296;}\n")
+    b.push_str("  var tEl=root.querySelector('[data-ps-trials]');\n")
+    b.push_str("  if(cfg.mode==='monty_hall'){\n")
+    b.push_str("    var swW=0,swT=0,stW=0,stT=0,prize=0,pick=-1,rev=-1,phase='pick';\n")
+    b.push_str("    var swR=root.querySelector('[data-ps-switch-rate]'),stR=root.querySelector('[data-ps-stay-rate]');\n")
+    b.push_str("    var swB=root.querySelector('[data-ps-bar=\"switch\"]'),stB=root.querySelector('[data-ps-bar=\"stay\"]');\n")
+    b.push_str("    var swL=root.querySelector('[data-ps-lbl=\"switch\"]'),stL=root.querySelector('[data-ps-lbl=\"stay\"]');\n")
+    b.push_str("    var pr=root.querySelector('[data-ps-prompt]'),ch=root.querySelector('[data-ps-choice]');\n")
+    b.push_str("    var doors=root.querySelectorAll('[data-ps-door]');\n")
+    b.push_str("    function paint(){\n")
+    b.push_str("      var tot=swT+stT,sp=swT?(swW/swT*100):0,tp=stT?(stW/stT*100):0;\n")
+    b.push_str("      if(tEl)tEl.textContent=String(tot);\n")
+    b.push_str("      var ss=sp.toFixed(1)+'%',ts=tp.toFixed(1)+'%';\n")
+    b.push_str("      if(swR)swR.textContent=ss;if(stR)stR.textContent=ts;\n")
+    b.push_str("      if(swL)swL.textContent=ss;if(stL)stL.textContent=ts;\n")
+    b.push_str("      if(swB)swB.style.width=sp.toFixed(1)+'%';if(stB)stB.style.width=tp.toFixed(1)+'%';\n")
+    b.push_str("    }\n")
+    b.push_str("    function resetDoors(){phase='pick';pick=-1;rev=-1;if(ch)ch.hidden=true;doors.forEach(function(d,i){d.setAttribute('aria-pressed','false');d.removeAttribute('data-state');var s=d.querySelector('[data-ps-dstate]');if(s)s.textContent='Pick';});}\n")
+    b.push_str("    doors.forEach(function(d,idx){d.addEventListener('click',function(){\n")
+    b.push_str("      if(phase==='done')resetDoors();\n")
+    b.push_str("      if(phase!=='pick')return;\n")
+    b.push_str("      prize=Math.floor(rng()*3);pick=idx;\n")
+    b.push_str("      var cands=[0,1,2].filter(function(x){return x!==pick&&x!==prize;});\n")
+    b.push_str("      rev=cands[Math.floor(rng()*cands.length)];phase='choose';\n")
+    b.push_str("      doors.forEach(function(b,i){b.setAttribute('aria-pressed',String(i===pick));var s=b.querySelector('[data-ps-dstate]');if(i===rev){b.setAttribute('data-state','goat');if(s)s.textContent='Goat';}else if(i===pick){if(s)s.textContent='Chosen';}else{if(s)s.textContent='Closed';}});\n")
+    b.push_str("      if(ch)ch.hidden=false;\n")
+    b.push_str("      if(pr)pr.textContent='Door '+(rev+1)+' has a goat. Stay with Door '+(pick+1)+' or Switch?';\n")
+    b.push_str("    });});\n")
+    b.push_str("    root.querySelectorAll('[data-ps-act]').forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("      if(phase!=='choose')return;\n")
+    b.push_str("      var sw=btn.getAttribute('data-ps-act')==='switch';\n")
+    b.push_str("      var fin=sw?[0,1,2].find(function(x){return x!==pick&&x!==rev;}):pick;\n")
+    b.push_str("      var win=(fin===prize);if(sw){swT++;if(win)swW++;}else{stT++;if(win)stW++;}\n")
+    b.push_str("      phase='done';if(ch)ch.hidden=true;\n")
+    b.push_str("      doors.forEach(function(b,i){var s=b.querySelector('[data-ps-dstate]');b.setAttribute('aria-pressed',String(i===fin));b.setAttribute('data-state',i===prize?'car':'goat');if(s)s.textContent=i===prize?'Car':'Goat';});\n")
+    b.push_str("      if(pr)pr.textContent=(win?'Won car! ':'Got goat. ')+(sw?'Switched':'Stayed')+' to Door '+(fin+1)+'. Tap a door to play again.';\n")
+    b.push_str("      paint();if(typeof iuiSelect==='function')iuiSelect('probability_sim',sw?'Switch':'Stay',(win?'Win':'Loss')+' ('+(swT+stT)+' trials)',btn);\n")
+    b.push_str("    });});\n")
+    b.push_str("    root.querySelectorAll('[data-ps-run]').forEach(function(btn){btn.addEventListener('click',function(){\n")
+    b.push_str("      var n=+btn.getAttribute('data-ps-run')||1;\n")
+    b.push_str("      for(var i=0;i<n;i++){var p=Math.floor(rng()*3),g=Math.floor(rng()*3);swT++;if(g!==p)swW++;stT++;if(g===p)stW++;}\n")
+    b.push_str("      paint();if(pr)pr.textContent='Simulated '+n+' paired trials (Switch vs Stay).';\n")
+    b.push_str("      if(typeof iuiSelect==='function')iuiSelect('probability_sim','Run '+n+'x',(swT+stT)+' trials',btn);\n")
+    b.push_str("    });});\n")
+    b.push_str("    var rst=root.querySelector('[data-ps-reset]');if(rst)rst.addEventListener('click',function(){swW=0;swT=0;stW=0;stT=0;st=(cfg.seed>>>0)||1337;resetDoors();if(pr)pr.textContent='Tap a door to start a round, or run a batch below.';paint();});\n")
+    b.push_str("    paint();\n")
+    b.push_str("  }else{\n")
+    b.push_str("    var outs=cfg.outcomes||[],wsum=0,vmin=1e9,vmax=-1e9;\n")
+    b.push_str("    outs.forEach(function(o){wsum+=Math.max(0.0001,+o.weight||1);var v=+o.value||0;if(v<vmin)vmin=v;if(v>vmax)vmax=v;});\n")
+    b.push_str("    if(!outs.length){outs=[{value:1,weight:1}];wsum=1;vmin=1;vmax=1;}\n")
+    b.push_str("    var bins=[0,0,0,0,0,0,0,0,0,0,0,0],trials=0,sum=0,sampleN=cfg.sample_size||2;\n")
+    b.push_str("    var mEl=root.querySelector('[data-ps-mean]'),nEl=root.querySelector('[data-ps-n]'),sl=root.querySelector('[data-ps-sample]');\n")
+    b.push_str("    var mnT=root.querySelector('[data-ps-hmin]'),mdT=root.querySelector('[data-ps-hmid]'),mxT=root.querySelector('[data-ps-hmax]');\n")
+    b.push_str("    if(mnT)mnT.textContent=vmin.toFixed(1);if(mdT)mdT.textContent=((vmin+vmax)/2).toFixed(1);if(mxT)mxT.textContent=vmax.toFixed(1);\n")
+    b.push_str("    function draw(){var r=rng()*wsum,acc=0;for(var i=0;i<outs.length;i++){acc+=Math.max(0.0001,+outs[i].weight||1);if(r<=acc)return +outs[i].value||0;}return +outs[outs.length-1].value||0;}\n")
+    b.push_str("    function paint(){if(tEl)tEl.textContent=String(trials);if(mEl)mEl.textContent=trials?(sum/trials).toFixed(2):'—';if(nEl)nEl.textContent=String(sampleN);\n")
+    b.push_str("      var mx=1;for(var i=0;i<12;i++)if(bins[i]>mx)mx=bins[i];\n")
+    b.push_str("      for(var j=0;j<12;j++){var el=root.querySelector('[data-ps-hbin=\"'+j+'\"]');if(!el)continue;var h=bins[j]>0?Math.max(3,bins[j]/mx*80):0;el.setAttribute('y',(92-h).toFixed(1));el.setAttribute('height',h.toFixed(1));}\n")
+    b.push_str("    }\n")
+    b.push_str("    function run(n){var span=(vmax-vmin)||1;for(var i=0;i<n;i++){var s=0;for(var k=0;k<sampleN;k++)s+=draw();var avg=s/sampleN;var bi=Math.floor((avg-vmin)/span*12);if(bi<0)bi=0;if(bi>11)bi=11;bins[bi]++;trials++;sum+=avg;}paint();}\n")
+    b.push_str("    if(sl)sl.addEventListener('input',function(){sampleN=+sl.value||1;bins=[0,0,0,0,0,0,0,0,0,0,0,0];trials=0;sum=0;paint();});\n")
+    b.push_str("    root.querySelectorAll('[data-ps-run]').forEach(function(btn){btn.addEventListener('click',function(){var n=+btn.getAttribute('data-ps-run')||1;run(n);if(typeof iuiSelect==='function')iuiSelect('probability_sim','Run '+n+'x',trials+' trials',btn);});});\n")
+    b.push_str("    var rst2=root.querySelector('[data-ps-reset]');if(rst2)rst2.addEventListener('click',function(){bins=[0,0,0,0,0,0,0,0,0,0,0,0];trials=0;sum=0;st=(cfg.seed>>>0)||1337;paint();});\n")
+    b.push_str("    paint();\n")
+    b.push_str("  }\n")
+    b.push_str("});\n")
+}
+
+priv fn push_sync_timer_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-synctimer]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var total=+root.getAttribute('data-total')||0,elapsed=0,speed=1,iv=null;\n")
+    b.push_str("  var clock=root.querySelector('[data-st-clock]'),sBtn=root.querySelector('[data-st-start]'),pBtn=root.querySelector('[data-st-pause]'),rBtn=root.querySelector('[data-st-reset]');\n")
+    b.push_str("  var rows=root.querySelectorAll('[data-st-track]');\n")
+    b.push_str("  function pad(v){v=Math.max(0,Math.ceil(v));var m=Math.floor(v/60),s=v%60;return (m<10?'0':'')+m+':'+(s<10?'0':'')+s;}\n")
+    b.push_str("  function paint(){\n")
+    b.push_str("    if(clock)clock.textContent=pad(total-elapsed);\n")
+    b.push_str("    rows.forEach(function(r){var dur=+r.getAttribute('data-dur')||0,off=+r.getAttribute('data-offset')||0;\n")
+    b.push_str("      var bd=r.querySelector('[data-st-badge]'),rm=r.querySelector('[data-st-rem]'),fl=r.querySelector('[data-st-fill]');\n")
+    b.push_str("      if(elapsed<off){if(bd){bd.textContent='T-'+pad(off-elapsed);bd.className='iui-ma-badge';}if(rm)rm.textContent=pad(dur);if(fl)fl.style.width='0%';}\n")
+    b.push_str("      else if(elapsed<off+dur){var left=(off+dur)-elapsed,pct=dur>0?((elapsed-off)/dur*100):100;if(bd){bd.textContent='NOW';bd.className='iui-ma-badge iui-ma-now';}if(rm)rm.textContent=pad(left);if(fl)fl.style.width=Math.min(100,pct).toFixed(1)+'%';}\n")
+    b.push_str("      else{if(bd){bd.textContent='DONE';bd.className='iui-ma-badge iui-ma-done';}if(rm)rm.textContent='00:00';if(fl)fl.style.width='100%';}\n")
+    b.push_str("    });\n")
+    b.push_str("  }\n")
+    b.push_str("  function stop(){if(iv!==null){clearInterval(iv);iv=null;}if(sBtn)sBtn.disabled=(elapsed>=total);if(pBtn)pBtn.disabled=true;}\n")
+    b.push_str("  if(sBtn)sBtn.addEventListener('click',function(){if(iv!==null||elapsed>=total)return;sBtn.disabled=true;if(pBtn)pBtn.disabled=false;var last=Date.now();iv=setInterval(function(){var now=Date.now();elapsed+=(now-last)/1000*speed;last=now;if(elapsed>=total){elapsed=total;paint();stop();if(typeof iuiSelect==='function')iuiSelect('sync_timer','Done','All tracks finished',root);}else{paint();}},120);});\n")
+    b.push_str("  if(pBtn)pBtn.addEventListener('click',stop);\n")
+    b.push_str("  if(rBtn)rBtn.addEventListener('click',function(){stop();elapsed=0;if(sBtn)sBtn.disabled=false;paint();});\n")
+    b.push_str("  root.querySelectorAll('[data-st-speed]').forEach(function(btn){btn.addEventListener('click',function(){speed=+btn.getAttribute('data-st-speed')||1;root.querySelectorAll('[data-st-speed]').forEach(function(x){x.setAttribute('aria-pressed',String(x===btn));});});});\n")
+    b.push_str("  root.querySelectorAll('[data-st-scale]').forEach(function(btn){btn.addEventListener('click',function(){var sc=+btn.getAttribute('data-st-scale')||1;root.querySelectorAll('[data-st-scale]').forEach(function(x){x.setAttribute('aria-pressed',String(x===btn));});root.querySelectorAll('[data-st-amt]').forEach(function(el){var base=+el.getAttribute('data-base')||0,u=el.getAttribute('data-unit')||'',v=base*sc,n=Math.abs(v-Math.round(v))<0.005?String(Math.round(v)):v.toFixed(1);el.textContent=n+(u?' '+u:'');});});});\n")
+    b.push_str("  paint();\n")
+    b.push_str("});\n")
+}
+
+priv fn push_flashcards_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-flashcards]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cards=JSON.parse(root.getAttribute('data-iui-flashcards')||'[]');if(!cards.length)return;\n")
+    b.push_str("  var order=cards.map(function(_,i){return i;}),mastered={},filter='all',pos=0,flipped=false;\n")
+    b.push_str("  var cardEl=root.querySelector('[data-fc-card]'),fEl=root.querySelector('[data-fc-front]'),bEl=root.querySelector('[data-fc-back]');\n")
+    b.push_str("  var tagEl=root.querySelector('[data-fc-tag]'),hEl=root.querySelector('[data-fc-hint]'),emp=root.querySelector('[data-fc-empty]');\n")
+    b.push_str("  var pEl=root.querySelector('[data-fc-progress]'),bar=root.querySelector('[data-fc-bar]'),idxEl=root.querySelector('[data-fc-idx]');\n")
+    b.push_str("  function list(){return filter==='review'?order.filter(function(i){return !mastered[i];}):order;}\n")
+    b.push_str("  function setFlip(v){flipped=v;if(cardEl){cardEl.classList.toggle('is-flipped',flipped);cardEl.setAttribute('aria-pressed',String(flipped));}}\n")
+    b.push_str("  function paint(){var m=0;for(var k=0;k<cards.length;k++)if(mastered[k])m++;\n")
+    b.push_str("    if(pEl)pEl.textContent=m+' / '+cards.length+' mastered';if(bar)bar.style.width=(m/cards.length*100).toFixed(1)+'%';\n")
+    b.push_str("    var ls=list();if(!ls.length){if(cardEl)cardEl.parentElement.hidden=true;if(emp)emp.hidden=false;if(idxEl)idxEl.textContent='0 / 0';return;}\n")
+    b.push_str("    if(cardEl)cardEl.parentElement.hidden=false;if(emp)emp.hidden=true;\n")
+    b.push_str("    if(pos>=ls.length)pos=0;if(pos<0)pos=ls.length-1;\n")
+    b.push_str("    var c=cards[ls[pos]];if(fEl)fEl.textContent=c.front||'';if(bEl)bEl.textContent=c.back||'';\n")
+    b.push_str("    if(tagEl){tagEl.textContent=c.tag||'';tagEl.hidden=!c.tag;}\n")
+    b.push_str("    if(hEl){hEl.textContent=c.hint||'';hEl.hidden=!c.hint;}\n")
+    b.push_str("    if(idxEl)idxEl.textContent=(pos+1)+' / '+ls.length;setFlip(false);\n")
+    b.push_str("  }\n")
+    b.push_str("  function flip(){setFlip(!flipped);}\n")
+    b.push_str("  if(cardEl){cardEl.addEventListener('click',flip);cardEl.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter'){e.preventDefault();flip();}});}\n")
+    b.push_str("  var prev=root.querySelector('[data-fc-prev]'),next=root.querySelector('[data-fc-next]'),shuf=root.querySelector('[data-fc-shuffle]');\n")
+    b.push_str("  if(prev)prev.addEventListener('click',function(){pos--;paint();});\n")
+    b.push_str("  if(next)next.addEventListener('click',function(){pos++;paint();});\n")
+    b.push_str("  if(shuf)shuf.addEventListener('click',function(){for(var i=order.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=order[i];order[i]=order[j];order[j]=t;}pos=0;paint();});\n")
+    b.push_str("  var got=root.querySelector('[data-fc-got]'),rev=root.querySelector('[data-fc-review]');\n")
+    b.push_str("  if(got)got.addEventListener('click',function(){var ls=list();if(!ls.length)return;var ci=ls[pos];mastered[ci]=true;if(filter!=='review')pos++;paint();if(typeof iuiSelect==='function')iuiSelect('flashcards','Got it',cards[ci].front||'',got);});\n")
+    b.push_str("  if(rev)rev.addEventListener('click',function(){var ls=list();if(!ls.length)return;var ci=ls[pos];delete mastered[ci];pos++;paint();if(typeof iuiSelect==='function')iuiSelect('flashcards','Needs review',cards[ci].front||'',rev);});\n")
+    b.push_str("  root.querySelectorAll('[data-fc-filter]').forEach(function(btn){btn.addEventListener('click',function(){filter=btn.getAttribute('data-fc-filter')||'all';root.querySelectorAll('[data-fc-filter]').forEach(function(x){x.setAttribute('aria-pressed',String(x===btn));});pos=0;paint();});});\n")
+    b.push_str("  paint();\n")
+    b.push_str("});\n")
+}
+
+pub fn push_microapps_js(mut b: std.bytes.Bytes, features: u64) {
+    if (features & FEAT_PROB_SIM) != 0 {
+        push_prob_sim_js(mut b)
+    }
+    if (features & FEAT_SYNC_TIMER) != 0 {
+        push_sync_timer_js(mut b)
+    }
+    if (features & FEAT_FLASHCARDS) != 0 {
+        push_flashcards_js(mut b)
+    }
+}

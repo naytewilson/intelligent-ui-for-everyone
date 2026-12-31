@@ -61,8 +61,8 @@ priv fn mcp_error_envelope(id_raw: str, code: i64, msg: str) -> str {
 priv fn tools_manifest_json() -> str {
     let b = std.bytes.Bytes.with_capacity(4096)
     b.push_str("{\"tools\":[")
-    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into an interactive, mobile-first visual rendered directly inline in chat (via SEP-1865 MCP App ui://intelligent-ui/viewer.html) and/or saved as self-contained offline HTML with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), optional 'style' (default|minimal|editorial|blueprint|high_contrast), optional 'inline' (bool), optional 'output_path', and optional 'include_html'.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"inline\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"ui/resourceUri\":\"ui://intelligent-ui/viewer.html\"}},")
-    b.push_str("{\"name\":\"iui_dashboard\",\"description\":\"Open an interactive Intelligent UI dashboard in the Antigravity Side Panel (aux_pane). Calling with empty {} renders a live overview dashboard of all 34 primitives and capabilities; or pass 'spec'/'spec_json' to render a custom dashboard.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"output_path\":{\"type\":\"string\"}}},\"_meta\":")
+    b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into an interactive, mobile-first visual rendered directly inline in chat (via SEP-1865 MCP App ui://intelligent-ui/viewer.html) and/or saved as self-contained offline HTML with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), optional 'style' (default|minimal|editorial|blueprint|high_contrast), optional 'density' (simple|balanced|compact), optional 'repair_stream' (bool), optional 'inline' (bool), optional 'output_path', and optional 'include_html'.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"density\":{\"type\":\"string\",\"enum\":[\"simple\",\"balanced\",\"compact\"]},\"repair_stream\":{\"type\":\"boolean\"},\"inline\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"ui/resourceUri\":\"ui://intelligent-ui/viewer.html\"}},")
+    b.push_str("{\"name\":\"iui_dashboard\",\"description\":\"Open an interactive Intelligent UI dashboard in the Antigravity Side Panel (aux_pane). Calling with empty {} renders a live overview dashboard of all 34 primitives and capabilities; or pass 'spec'/'spec_json' to render a custom dashboard.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"density\":{\"type\":\"string\",\"enum\":[\"simple\",\"balanced\",\"compact\"]},\"repair_stream\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"}}},\"_meta\":")
     b.push_str(mcp_app_dashboard_meta_json())
     b.push_str("},")
     b.push_str("{\"name\":\"iui_open_file\",\"description\":\"Open a .iui.json visual explanation spec file in the Antigravity custom file viewer. Accepts a host resource 'uri' (antigravity-file://...), local 'path', 'spec'/'spec_json', or Antigravity 'file' descriptor.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"uri\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"file\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"resourceUri\":{\"type\":\"string\"}}}}},\"_meta\":")
@@ -77,7 +77,8 @@ priv fn tools_manifest_json() -> str {
     b.push_str("{\"name\":\"iui_state_load\",\"description\":\"Load persisted interactive widget state JSON by state_id. App-only visibility.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64}},\"required\":[\"state_id\"]},\"_meta\":")
     b.push_str(mcp_app_only_meta_json())
     b.push_str("},")
-    b.push_str("{\"name\":\"iui_state_read\",\"description\":\"Read persisted interactive widget state by state_id, or list all saved state_ids when omitted. Read-only.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64}}}}")
+    b.push_str("{\"name\":\"iui_state_read\",\"description\":\"Read persisted interactive widget state by state_id, or list all saved state_ids when omitted. Read-only.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64}}}},")
+    b.push_str("{\"name\":\"iui_preferences\",\"description\":\"Get or persist user UI preferences (density: simple|balanced|compact, style, theme) in the local state store (mode 0600).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"get\",\"set\"]},\"density\":{\"type\":\"string\",\"enum\":[\"simple\",\"balanced\",\"compact\"]},\"style\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\"}}}}")
     b.push_str("]}")
     bytes_to_str(b)
 }
@@ -147,7 +148,20 @@ priv fn resolve_render_state_id(args: std.json.Cursor, spec_str: str, res: Compi
     ""
 }
 
-priv fn write_and_reply_render_with_state(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool, state_id: str) -> str needs { std.sys.Fs } {
+priv fn push_render_extras(mut b: std.bytes.Bytes, density: str, repair_stream: bool, spec_json: str, include_spec: bool) {
+    if !density.is_empty() {
+        b.push_str(",\"density\":")
+        json_escape_push(mut b, density)
+    }
+    b.push_str(",\"repair_stream\":")
+    b.push_str(if repair_stream { "true" } else { "false" })
+    if include_spec && !spec_json.is_empty() && spec_json.len() <= 32768 {
+        b.push_str(",\"spec_json\":")
+        json_escape_push(mut b, spec_json)
+    }
+}
+
+priv fn write_and_reply_render_full(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool, state_id: str, density: str, repair_stream: bool, spec_json: str) -> str needs { std.sys.Fs } {
     if !out_path.is_empty() {
         let wr = try write_text_mode644(out_path, file_html)
         if wr is .Err(std.sys.IoError { kind, .. }) {
@@ -161,18 +175,20 @@ priv fn write_and_reply_render_with_state(id_raw: str, res: CompileResult, out_p
         txt.push_str(",\"state_id\":")
         json_escape_push(mut txt, state_id)
     }
+    push_render_extras(mut txt, density, repair_stream, spec_json, false)
     if include_html {
         txt.push_str(",\"html\":")
         json_escape_push(mut txt, res.html)
     }
     txt.push_byte(125)
 
-    let sc = std.bytes.Bytes.with_capacity(res.body_html.len() + 384)
+    let sc = std.bytes.Bytes.with_capacity(res.body_html.len() + 512)
     push_render_meta_fields(mut sc, res, csp_tier, out_path)
     if !state_id.is_empty() {
         sc.push_str(",\"state_id\":")
         json_escape_push(mut sc, state_id)
     }
+    push_render_extras(mut sc, density, repair_stream, spec_json, true)
     if res.body_html.len() <= 800000 {
         sc.push_str(",\"body_html\":")
         json_escape_push(mut sc, res.body_html)
@@ -182,15 +198,26 @@ priv fn write_and_reply_render_with_state(id_raw: str, res: CompileResult, out_p
 }
 
 priv fn write_and_reply_render(id_raw: str, res: CompileResult, out_path: str, file_html: str, include_html: bool) -> str needs { std.sys.Fs } {
-    write_and_reply_render_with_state(id_raw, res, out_path, file_html, include_html, "")
+    write_and_reply_render_full(id_raw, res, out_path, file_html, include_html, "", "", false, "")
 }
 
-priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+priv fn resolve_density_arg(args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
+    let raw = cur_str(args, "density", "")
+    if is_valid_density(raw) {
+        return raw
+    }
+    let (pref_density, _, _) = prefs_load(data_dir)
+    pref_density
+}
+
+priv fn dispatch_render(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
     let .Some(spec_str) = extract_spec_str(args) else {
         return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
     }
     let theme = cur_str(args, "theme", "")
     let style = cur_str(args, "style", "")
+    let density = resolve_density_arg(args, data_dir)
+    let repair_stream = cur_bool(args, "repair_stream", false)
     let out_path = cur_str(args, "output_path", "")
     let inline_arg = cur_bool(args, "inline", false)
     let default_inc = out_path.is_empty() && !inline_arg
@@ -210,22 +237,24 @@ priv fn dispatch_render(id_raw: str, args: std.json.Cursor) -> str needs { std.s
         res.html.clone()
     }
     let state_id = resolve_render_state_id(args, spec_str, res)
-    write_and_reply_render_with_state(id_raw, res, out_path, file_html, include_html, state_id)
+    write_and_reply_render_full(id_raw, res, out_path, file_html, include_html, state_id, density, repair_stream, spec_str)
 }
 
-priv fn dispatch_dashboard(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
+priv fn dispatch_dashboard(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
     let spec_str = match extract_spec_str(args) {
         .Some(s) => s
         .None => default_dashboard_spec()
     }
     let theme = cur_str(args, "theme", "")
     let style = cur_str(args, "style", "")
+    let density = resolve_density_arg(args, data_dir)
+    let repair_stream = cur_bool(args, "repair_stream", false)
     let out_path = cur_str(args, "output_path", "")
     let res = compile_json_styled(spec_str, theme, .Standalone, style)
     if !res.ok {
         return mcp_tool_err(id_raw, "dashboard compile failed: ${res.error}")
     }
-    write_and_reply_render(id_raw, res, out_path, res.html, false)
+    write_and_reply_render_full(id_raw, res, out_path, res.html, false, "", density, repair_stream, spec_str)
 }
 
 priv fn dispatch_open_file(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
@@ -419,11 +448,39 @@ priv fn dispatch_state_read(id_raw: str, args: std.json.Cursor, data_dir: str) -
     dispatch_state_load(id_raw, args, data_dir)
 }
 
+priv fn dispatch_preferences(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
+    let action = cur_str(args, "action", "get")
+    let (cur_density, cur_style, cur_theme) = prefs_load(data_dir)
+    if action == "get" {
+        let b = std.bytes.Bytes.with_capacity(192)
+        b.push_str("{\"ok\":true,\"density\":")
+        json_escape_push(mut b, cur_density)
+        b.push_str(",\"style\":")
+        json_escape_push(mut b, cur_style)
+        b.push_str(",\"theme\":")
+        json_escape_push(mut b, cur_theme)
+        b.push_byte(125)
+        let payload = bytes_to_str(b)
+        return mcp_tool_ok_structured(id_raw, payload, payload)
+    }
+    if action == "set" {
+        let density = if cur_opt_field(args, "density") is .Some(_) { cur_str(args, "density", "") } else { cur_density }
+        let style = if cur_opt_field(args, "style") is .Some(_) { cur_str(args, "style", "") } else { cur_style }
+        let theme = if cur_opt_field(args, "theme") is .Some(_) { cur_str(args, "theme", "") } else { cur_theme }
+        let (ok, payload) = prefs_save(data_dir, density, style, theme)
+        if !ok {
+            return mcp_tool_err(id_raw, payload)
+        }
+        return mcp_tool_ok_structured(id_raw, payload, payload)
+    }
+    mcp_tool_err(id_raw, "invalid action '${action}' (expected get|set)")
+}
+
 priv fn dispatch_tool_call(id_raw: str, params: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
     let name = cur_str(params, "name", "")
     let args = cur_opt_field(params, "arguments") ?? std.json.Cursor.new(std.bytes.of_str("{}"))
-    if name == "iui_render" { return dispatch_render(id_raw, args) }
-    if name == "iui_dashboard" { return dispatch_dashboard(id_raw, args) }
+    if name == "iui_render" { return dispatch_render(id_raw, args, data_dir) }
+    if name == "iui_dashboard" { return dispatch_dashboard(id_raw, args, data_dir) }
     if name == "iui_open_file" { return dispatch_open_file(id_raw, args) }
     if name == "iui_validate" { return dispatch_validate(id_raw, args) }
     if name == "iui_export" { return dispatch_export(id_raw, args) }
@@ -431,6 +488,7 @@ priv fn dispatch_tool_call(id_raw: str, params: std.json.Cursor, data_dir: str) 
     if name == "iui_state_save" { return dispatch_state_save(id_raw, args, data_dir) }
     if name == "iui_state_load" { return dispatch_state_load(id_raw, args, data_dir) }
     if name == "iui_state_read" { return dispatch_state_read(id_raw, args, data_dir) }
+    if name == "iui_preferences" { return dispatch_preferences(id_raw, args, data_dir) }
     mcp_tool_err(id_raw, "unknown tool: ${name}")
 }
 

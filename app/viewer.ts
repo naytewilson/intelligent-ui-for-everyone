@@ -27,6 +27,9 @@ interface IuiStructuredResult {
   ok?: boolean;
   title?: string;
   theme?: string;
+  density?: string;
+  repair_stream?: boolean;
+  spec_json?: string;
   inline?: boolean;
   state_id?: string;
   uri?: string;
@@ -77,6 +80,7 @@ const mount = document.getElementById('iui-mount');
 const app = new App({ name: 'Intelligent UI', version: '0.5.0' }, {});
 
 let forcedTheme: 'dark' | 'light' | null = null;
+let currentDensity: 'simple' | 'balanced' | 'compact' = 'balanced';
 let currentSelection: IuiSelection | null = null;
 let currentResult: IuiStructuredResult | null = null;
 let currentStateId: string | null = null;
@@ -108,6 +112,10 @@ let pendingStatePayload: unknown = undefined;
 let popoverEl: HTMLDivElement | null = null;
 const compareBasket = new Map<string, IuiSelection>();
 
+// Presentation (slide deck) mode state
+let presentBarEl: HTMLDivElement | null = null;
+let presentCleanup: (() => void) | null = null;
+
 function ensureViewerStyles(): void {
   if (document.getElementById('iui-viewer-runtime-css')) return;
   const style = document.createElement('style');
@@ -123,7 +131,16 @@ function ensureViewerStyles(): void {
     '[data-iui-popover] button{appearance:none;border:1px solid rgba(148,163,184,.28);background:rgba(148,163,184,.14);color:inherit;border-radius:8px;padding:4px 8px;font:inherit;cursor:pointer;white-space:nowrap}' +
     '[data-iui-popover] button:hover{background:rgba(148,163,184,.28)}' +
     '[data-iui-popover] button[data-active="true"]{background:rgba(88,139,217,.35);border-color:rgba(88,139,217,.75)}' +
-    '[data-iui-popover] .iui-pop-close{border-color:transparent;background:transparent;padding:4px 6px;font-size:14px;line-height:1}';
+    '[data-iui-popover] .iui-pop-close{border-color:transparent;background:transparent;padding:4px 6px;font-size:14px;line-height:1}' +
+    '[data-iui-present-bar]{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10000;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;' +
+    'background:rgba(24,24,27,.88);color:#fafafa;border:1px solid rgba(255,255,255,.18);box-shadow:0 12px 32px rgba(0,0,0,.38);' +
+    'backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font:500 12px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
+    '@media (prefers-color-scheme:light){:root:not([data-theme="dark"]) [data-iui-present-bar]{background:rgba(255,255,255,.92);color:#09090b;border-color:rgba(9,9,11,.14);box-shadow:0 12px 32px rgba(9,9,11,.16)}}' +
+    '[data-theme="light"] [data-iui-present-bar]{background:rgba(255,255,255,.92);color:#09090b;border-color:rgba(9,9,11,.14);box-shadow:0 12px 32px rgba(9,9,11,.16)}' +
+    '[data-iui-present-bar] button{appearance:none;border:1px solid rgba(148,163,184,.28);background:rgba(148,163,184,.14);color:inherit;border-radius:999px;padding:4px 10px;font:inherit;cursor:pointer;white-space:nowrap}' +
+    '[data-iui-present-bar] button:hover{background:rgba(148,163,184,.28)}' +
+    '[data-iui-present-bar] button:disabled{opacity:.42;cursor:default}' +
+    '[data-iui-present-bar] .iui-present-count{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}';
   document.head.appendChild(style);
 }
 
@@ -135,8 +152,8 @@ function slugName(title?: string): string {
   return s || 'intelligent-ui';
 }
 
-function downloadBlob(content: string, mime: string, filename: string): void {
-  const blob = new Blob([content], { type: mime });
+function downloadBlob(content: Blob | string, mime: string, filename: string): void {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -145,6 +162,276 @@ function downloadBlob(content: string, mime: string, filename: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function compressSpecToHash(text: string): Promise<string> {
+  const enc = new TextEncoder();
+  const rawBytes = enc.encode(text);
+  if (typeof CompressionStream === 'undefined') {
+    return base64UrlEncode(rawBytes);
+  }
+  const stream = new Blob([rawBytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const ab = await new Response(stream).arrayBuffer();
+  return base64UrlEncode(new Uint8Array(ab));
+}
+
+function normalizeDensity(raw?: string): 'simple' | 'balanced' | 'compact' {
+  if (raw === 'simple' || raw === 'compact' || raw === 'balanced') return raw;
+  return 'balanced';
+}
+
+function syncFormValues(srcRoot: HTMLElement, dstRoot: HTMLElement): void {
+  const srcInputs = srcRoot.querySelectorAll('input, textarea, select');
+  const dstInputs = dstRoot.querySelectorAll('input, textarea, select');
+  const n = Math.min(srcInputs.length, dstInputs.length);
+  for (let i = 0; i < n; i++) {
+    const s = srcInputs[i];
+    const d = dstInputs[i];
+    if (s instanceof HTMLInputElement && d instanceof HTMLInputElement) {
+      if (s.type === 'checkbox' || s.type === 'radio') {
+        if (s.checked) d.setAttribute('checked', 'checked');
+        else d.removeAttribute('checked');
+      } else {
+        d.setAttribute('value', s.value);
+      }
+    } else if (s instanceof HTMLTextAreaElement && d instanceof HTMLTextAreaElement) {
+      d.textContent = s.value;
+    } else if (s instanceof HTMLSelectElement && d instanceof HTMLSelectElement) {
+      const sOpts = s.options;
+      const dOpts = d.options;
+      for (let j = 0; j < Math.min(sOpts.length, dOpts.length); j++) {
+        if (sOpts[j].selected) dOpts[j].setAttribute('selected', 'selected');
+        else dOpts[j].removeAttribute('selected');
+      }
+    }
+  }
+}
+
+function resolveExportBackground(root: HTMLElement): string {
+  const bodyBg = getComputedStyle(document.body).backgroundColor;
+  const rootBg = getComputedStyle(root).backgroundColor;
+  const isClear = (c: string): boolean => !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)';
+  if (!isClear(rootBg)) return rootBg;
+  if (!isClear(bodyBg)) return bodyBg;
+  const prefersLight =
+    forcedTheme === 'light' ||
+    (!forcedTheme && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches);
+  return prefersLight ? '#ffffff' : '#0b0f17';
+}
+
+function exportRetinaPng(): void {
+  const root = mount?.querySelector('.iui-root') as HTMLElement | null;
+  if (!root) {
+    setStatus('Nothing to export');
+    return;
+  }
+  const rect = root.getBoundingClientRect();
+  const width = Math.max(1, Math.ceil(rect.width || 800));
+  const height = Math.max(1, Math.ceil(rect.height || 600));
+  const bg = resolveExportBackground(root);
+
+  const clone = root.cloneNode(true) as HTMLElement;
+  syncFormValues(root, clone);
+  clone.querySelectorAll('[data-iui-footer]').forEach((el) => el.remove());
+
+  let cssText = '';
+  document.querySelectorAll('style').forEach((st) => {
+    if (st.textContent) cssText += st.textContent + '\n';
+  });
+
+  const xhtmlNs = 'http://www.w3.org/1999/xhtml';
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svgEl = document.createElementNS(svgNs, 'svg');
+  svgEl.setAttribute('xmlns', svgNs);
+  svgEl.setAttribute('width', String(width));
+  svgEl.setAttribute('height', String(height));
+  svgEl.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+  const bgRect = document.createElementNS(svgNs, 'rect');
+  bgRect.setAttribute('width', '100%');
+  bgRect.setAttribute('height', '100%');
+  bgRect.setAttribute('fill', bg);
+  svgEl.appendChild(bgRect);
+
+  const fo = document.createElementNS(svgNs, 'foreignObject');
+  fo.setAttribute('width', '100%');
+  fo.setAttribute('height', '100%');
+
+  const wrap = document.createElementNS(xhtmlNs, 'div');
+  wrap.setAttribute('xmlns', xhtmlNs);
+  const styleEl = document.createElementNS(xhtmlNs, 'style');
+  styleEl.textContent = cssText;
+  wrap.appendChild(styleEl);
+  wrap.appendChild(clone);
+  fo.appendChild(wrap);
+  svgEl.appendChild(fo);
+
+  const svgMarkup = new XMLSerializer().serializeToString(svgEl);
+  const slug = slugName(currentResult?.title);
+  const fallbackSvg = (): void => {
+    downloadBlob(svgMarkup, 'image/svg+xml;charset=utf-8', `${slug}.svg`);
+    setStatus('PNG blocked; saved SVG');
+  };
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  const svgUrl = URL.createObjectURL(new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' }));
+  img.onload = () => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = width * 2;
+      canvas.height = height * 2;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        URL.revokeObjectURL(svgUrl);
+        fallbackSvg();
+        return;
+      }
+      ctx.scale(2, 2);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(svgUrl);
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          fallbackSvg();
+          return;
+        }
+        downloadBlob(blob, 'image/png', `${slug}.png`);
+        setStatus('Exported 2× PNG');
+      }, 'image/png');
+    } catch {
+      URL.revokeObjectURL(svgUrl);
+      fallbackSvg();
+    }
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(svgUrl);
+    fallbackSvg();
+  };
+  img.src = svgUrl;
+}
+
+function getPresentSlides(root: HTMLElement): HTMLElement[] {
+  const sections = Array.from(root.querySelectorAll('.iui-section')) as HTMLElement[];
+  if (sections.length >= 2) return sections;
+  const surfaces = Array.from(root.querySelectorAll('.iui-surface')) as HTMLElement[];
+  return surfaces.length >= 2 ? surfaces : [];
+}
+
+function exitPresentMode(): void {
+  if (presentCleanup) {
+    const fn = presentCleanup;
+    presentCleanup = null;
+    fn();
+  }
+  if (presentBarEl) {
+    presentBarEl.remove();
+    presentBarEl = null;
+  }
+}
+
+function enterPresentMode(root: HTMLElement, footerBar: HTMLElement | null): void {
+  const slides = getPresentSlides(root);
+  if (slides.length < 2) {
+    setStatus('Need ≥2 slides');
+    return;
+  }
+  ensureViewerStyles();
+  exitPresentMode();
+  hidePopover();
+
+  const savedDisplays = slides.map((s) => s.style.display);
+  const savedFooterDisplay = footerBar ? footerBar.style.display : '';
+  if (footerBar) footerBar.style.display = 'none';
+
+  let index = 0;
+  const bar = document.createElement('div');
+  bar.setAttribute('data-iui-present-bar', '');
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Presentation controls');
+
+  const prevBtn = document.createElement('button');
+  prevBtn.type = 'button';
+  prevBtn.textContent = '← Prev';
+
+  const countEl = document.createElement('span');
+  countEl.className = 'iui-present-count';
+
+  const nextBtn = document.createElement('button');
+  nextBtn.type = 'button';
+  nextBtn.textContent = 'Next →';
+
+  const exitBtn = document.createElement('button');
+  exitBtn.type = 'button';
+  exitBtn.textContent = 'Exit';
+
+  const renderSlide = (): void => {
+    for (let i = 0; i < slides.length; i++) {
+      slides[i].style.display = i === index ? savedDisplays[i] || '' : 'none';
+    }
+    countEl.textContent = `${index + 1} / ${slides.length}`;
+    prevBtn.disabled = index <= 0;
+    nextBtn.disabled = index >= slides.length - 1;
+  };
+
+  prevBtn.addEventListener('click', () => {
+    if (index > 0) {
+      index -= 1;
+      renderSlide();
+    }
+  });
+  nextBtn.addEventListener('click', () => {
+    if (index < slides.length - 1) {
+      index += 1;
+      renderSlide();
+    }
+  });
+  exitBtn.addEventListener('click', exitPresentMode);
+
+  const onKey = (ev: KeyboardEvent): void => {
+    if (ev.key === 'ArrowLeft') {
+      if (index > 0) {
+        index -= 1;
+        renderSlide();
+      }
+      ev.preventDefault();
+    } else if (ev.key === 'ArrowRight') {
+      if (index < slides.length - 1) {
+        index += 1;
+        renderSlide();
+      }
+      ev.preventDefault();
+    } else if (ev.key === 'Escape') {
+      exitPresentMode();
+      ev.preventDefault();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+
+  presentCleanup = () => {
+    document.removeEventListener('keydown', onKey);
+    for (let i = 0; i < slides.length; i++) {
+      slides[i].style.display = savedDisplays[i];
+    }
+    if (footerBar) footerBar.style.display = savedFooterDisplay;
+  };
+
+  bar.appendChild(prevBtn);
+  bar.appendChild(countEl);
+  bar.appendChild(nextBtn);
+  bar.appendChild(exitBtn);
+  document.body.appendChild(bar);
+  presentBarEl = bar;
+  renderSlide();
 }
 
 function extractPrimarySvg(): string | null {
@@ -457,6 +744,12 @@ function attachActionFooter(outputPath?: string): void {
   actions.appendChild(askBtn);
 
   actions.appendChild(
+    makeFooterBtn('PNG', () => {
+      exportRetinaPng();
+    })
+  );
+
+  actions.appendChild(
     makeFooterBtn('SVG', () => {
       const svg = extractPrimarySvg();
       if (!svg) {
@@ -483,6 +776,50 @@ function attachActionFooter(outputPath?: string): void {
       });
     })
   );
+
+  const rootEl = root as HTMLElement;
+  const densityBtn = makeFooterBtn('Simple', () => {
+    const next: 'simple' | 'balanced' = currentDensity === 'simple' ? 'balanced' : 'simple';
+    currentDensity = next;
+    rootEl.setAttribute('data-density', next);
+    densityBtn.setAttribute('aria-pressed', String(next === 'simple'));
+    setStatus(next === 'simple' ? 'Simple view' : 'Balanced view');
+    if (app.getHostCapabilities()?.serverTools) {
+      void app
+        .callServerTool({
+          name: 'iui_preferences',
+          arguments: { action: 'set', density: next },
+        })
+        .catch(() => {
+          // Preference persistence is optional when host blocks server tool calls.
+        });
+    }
+  });
+  densityBtn.setAttribute('data-iui-density-toggle', '');
+  densityBtn.setAttribute('aria-pressed', String(currentDensity === 'simple'));
+  actions.appendChild(densityBtn);
+
+  if (getPresentSlides(rootEl).length >= 2) {
+    const presentBtn = makeFooterBtn('Present', () => {
+      enterPresentMode(rootEl, bar);
+    });
+    presentBtn.setAttribute('data-iui-present-btn', '');
+    actions.appendChild(presentBtn);
+  }
+
+  const shareSpec = typeof currentResult?.spec_json === 'string' && currentResult.spec_json.trim()
+    ? currentResult.spec_json
+    : '';
+  if (shareSpec) {
+    const shareBtn = makeFooterBtn('Share', () => {
+      void compressSpecToHash(shareSpec)
+        .then((encoded) => copyText(`https://naytewilson.github.io/intelligent-ui-for-everyone/#spec=${encoded}`))
+        .then((copied) => setStatus(copied ? 'Share link copied' : 'Copy unavailable'))
+        .catch(() => setStatus('Share failed'));
+    });
+    shareBtn.setAttribute('data-iui-share-btn', '');
+    actions.appendChild(shareBtn);
+  }
 
   if (hasAbsPath && outputPath) {
     const sideBtn = makeFooterBtn('Open in Side Panel', () => {
@@ -563,6 +900,7 @@ function showMessage(heading: string, detail: string, allowReload = false): void
   askBtn = null;
   statusEl = null;
   baseStatus = '';
+  exitPresentMode();
   hidePopover();
   if (!mount) return;
   mount.innerHTML =
@@ -675,7 +1013,7 @@ async function flushStreamRender(): Promise<void> {
   streamInFlight = true;
   lastStreamTs = Date.now();
   try {
-    const toolArgs: Record<string, unknown> = { spec: partialSpec, inline: true };
+    const toolArgs: Record<string, unknown> = { spec: partialSpec, inline: true, repair_stream: true };
     if (typeof input.theme === 'string' && input.theme) toolArgs.theme = input.theme;
     if (typeof input.style === 'string' && input.style) toolArgs.style = input.style;
     const res = await app.callServerTool({ name: 'iui_render', arguments: toolArgs });
@@ -774,8 +1112,10 @@ function renderStructuredResult(sc: IuiStructuredResult): void {
   clearStreamingState();
   streamCancelled = false;
   currentResult = sc;
+  currentDensity = normalizeDensity(sc.density);
   currentSelection = null;
   currentStateId = typeof sc.state_id === 'string' && sc.state_id ? sc.state_id : null;
+  exitPresentMode();
   hidePopover();
 
   if (sc.ok === false) {
@@ -794,6 +1134,8 @@ function renderStructuredResult(sc: IuiStructuredResult): void {
   if (typeof sc.body_html === 'string' && sc.body_html.length > 0 && mount) {
     const saved = snapshotWidgetState();
     mount.innerHTML = sc.body_html;
+    const rootEl = mount.querySelector('.iui-root');
+    if (rootEl) rootEl.setAttribute('data-density', currentDensity);
     if (window.iuiHydrate) window.iuiHydrate(mount);
     applyWidgetState(saved);
     if (window.iuiContrast) window.iuiContrast();

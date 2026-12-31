@@ -59,7 +59,8 @@ priv fn count_state_files(data_dir: str) -> u64 needs { std.sys.Fs } {
     }
     let count: u64 = 0
     for i in 0..entries.len() {
-        if entries[i].name.ends_with(".json") {
+        let name = entries[i].name
+        if name.ends_with(".json") && name != "_prefs.json" {
             count += 1
         }
     }
@@ -141,7 +142,7 @@ pub fn state_list(data_dir: str) -> str needs { std.sys.Fs } {
     let ids = Vec.new<str>()
     for i in 0..entries.len() {
         let name = entries[i].name.clone()
-        if name.ends_with(".json") && name.len() > 5 {
+        if name.ends_with(".json") && name != "_prefs.json" && name.len() > 5 {
             let id = name[0..(name.len() - 5)].clone()
             ids.push(id)
         }
@@ -155,6 +156,60 @@ pub fn state_list(data_dir: str) -> str needs { std.sys.Fs } {
     }
     b.push_str("]}")
     bytes_to_str(b)
+}
+
+pub fn is_valid_density(density: str) -> bool {
+    density == "simple" || density == "balanced" || density == "compact"
+}
+
+priv fn prefs_file_path(data_dir: str) -> str {
+    std.path.join(data_dir, "_prefs.json")
+}
+
+pub fn prefs_load(data_dir: str) -> (str, str, str) needs { std.sys.Fs } {
+    let path = prefs_file_path(data_dir)
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return ("balanced", "", "")
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return ("balanced", "", "")
+        std.Malformed => return ("balanced", "", "")
+    }
+    if validate_full_json(std.bytes.of_str(text)) is .Some(_) {
+        return ("balanced", "", "")
+    }
+    let cur = std.json.Cursor.new(std.bytes.of_str(text))
+    let raw_density = cur_str(cur, "density", "balanced")
+    let density = if is_valid_density(raw_density) { raw_density } else { "balanced" }
+    let style = cur_str(cur, "style", "")
+    let theme = cur_str(cur, "theme", "")
+    (density, style, theme)
+}
+
+pub fn prefs_save(data_dir: str, density: str, style: str, theme: str) -> (bool, str) needs { std.sys.Fs } {
+    if !is_valid_density(density) {
+        return (false, "invalid density '${density}' (expected simple|balanced|compact)")
+    }
+    let mk = try std.sys.Fs.make_dir_all(data_dir)
+    if mk is .Err(std.sys.IoError { kind, .. }) {
+        return (false, "failed creating prefs directory ${data_dir}: ${kind}")
+    }
+    let b = std.bytes.Bytes.with_capacity(192)
+    b.push_str("{\"ok\":true,\"density\":")
+    json_escape_push(mut b, density)
+    b.push_str(",\"style\":")
+    json_escape_push(mut b, style)
+    b.push_str(",\"theme\":")
+    json_escape_push(mut b, theme)
+    b.push_byte(125)
+    let json = bytes_to_str(b)
+    let path = prefs_file_path(data_dir)
+    let wr = try write_text_mode600(path, json)
+    if wr is .Err(std.sys.IoError { kind, .. }) {
+        return (false, "failed writing prefs file: ${kind}")
+    }
+    (true, json)
 }
 
 test "state_id validation rejects traversal and invalid chars" {
@@ -229,5 +284,53 @@ test "mcp state tools and hideFloatingComposer metadata" {
 
         let bad_save = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_state_save\",\"arguments\":{\"state_id\":\"../bad\",\"state\":{}}}}", dir)
         assert bad_save is .Some(bs) && bs.contains("\"isError\":true")
+    }
+}
+
+test "prefs load save validation and mcp preferences tool" {
+    provide { std.sys.MemFs } {
+        let dir = "/mem/iui-prefs-test"
+        let (d0, s0, t0) = prefs_load(dir)
+        assert d0 == "balanced" && s0 == "" && t0 == ""
+
+        let (bad_ok, bad_msg) = prefs_save(dir, "huge", "minimal", "dark")
+        assert !bad_ok && bad_msg.contains("invalid density")
+
+        let (ok1, json1) = prefs_save(dir, "simple", "editorial", "light")
+        assert ok1 && json1.contains("\"density\":\"simple\"")
+        let (d1, s1, t1) = prefs_load(dir)
+        assert d1 == "simple" && s1 == "editorial" && t1 == "light"
+
+        // _prefs.json must not appear in state_list
+        assert state_list(dir) == "{\"ok\":true,\"states\":[]}"
+
+        // Corrupt prefs file falls back safely
+        let _ = try write_text_mode600(prefs_file_path(dir), "{not valid json")
+        let (d2, s2, t2) = prefs_load(dir)
+        assert d2 == "balanced" && s2 == "" && t2 == ""
+
+        // MCP tool registration + get/set + render/dashboard echo
+        let list = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}", dir)
+        assert list is .Some(l) && l.contains("\"name\":\"iui_preferences\"") && l.contains("\"repair_stream\"")
+
+        let get_default = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_preferences\",\"arguments\":{}}}", dir)
+        assert get_default is .Some(gd) && gd.contains("\"density\":\"balanced\"")
+
+        let set_simple = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_preferences\",\"arguments\":{\"action\":\"set\",\"density\":\"compact\",\"style\":\"minimal\",\"theme\":\"dark\"}}}", dir)
+        assert set_simple is .Some(ss) && ss.contains("\"density\":\"compact\"") && ss.contains("\"style\":\"minimal\"") && ss.contains("\"theme\":\"dark\"")
+
+        let bad_set = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_preferences\",\"arguments\":{\"action\":\"set\",\"density\":\"ultra\"}}}", dir)
+        assert bad_set is .Some(bs) && bs.contains("\"isError\":true")
+
+        let render_rep = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_render\",\"arguments\":{\"inline\":true,\"repair_stream\":true,\"spec\":{\"title\":\"Prefs Echo\",\"blocks\":[{\"type\":\"callout\",\"text\":\"hi\"}]}}}}", dir)
+        assert render_rep is .Some(rr)
+            && rr.contains("\"density\":\"compact\"")
+            && rr.contains("\"repair_stream\":true")
+            && rr.contains("\"spec_json\":\"")
+
+        let dash_rep = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_dashboard\",\"arguments\":{\"density\":\"simple\"}}}", dir)
+        assert dash_rep is .Some(dr)
+            && dr.contains("\"density\":\"simple\"")
+            && dr.contains("\"spec_json\":\"")
     }
 }

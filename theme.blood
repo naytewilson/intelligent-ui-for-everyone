@@ -85,7 +85,7 @@ pub const CSS_SEQUENCE: u64 = 65536
 pub const CSS_DISTRIBUTION: u64 = 131072
 pub const CSS_CODE_DIFF: u64 = 262144
 pub const CSS_CONTROLS: u64 = 524288
-pub const CSS_ALL: u64 = 33554431
+pub const CSS_ALL: u64 = 536870911
 
 priv fn has_css(mask: u64, bit: u64) -> bool {
     (mask & bit) != 0
@@ -101,6 +101,9 @@ priv fn push_core_css(mut b: std.bytes.Bytes, scheme: str) {
     b.push_str("body.iui-inline .iui-root{max-width:100%;padding:14px 14px 18px;gap:18px}\n")
     b.push_str("body.iui-inline .iui-h1{font-size:clamp(20px,5vw,26px)}\n")
     b.push_str("body.iui-inline .iui-h2{font-size:clamp(16px,4.2vw,19px)}\n")
+    b.push_str("body.iui-inline.iui-compact{.iui-root{padding:8px 10px 10px;gap:10px}.iui-surface{padding:12px}.iui-stack{gap:10px}.iui-num{font-size:clamp(17px,4.2vw,21px);margin:2px 0 0}.iui-range{margin:8px 0 2px}}\n")
+    b.push_str("[data-density=simple]{gap:12px;.iui-surface{background:var(--iui-paper);border:1px solid var(--iui-line)}.iui-eyebrow{display:none}.iui-section{animation:none}}\n")
+    b.push_str("[data-density=compact]{gap:14px;.iui-surface{padding:12px}}\n")
     b.push_str(".iui-root *,.iui-root *::before,.iui-root *::after{box-sizing:border-box;min-width:0}\n")
     b.push_str(".iui-root h1,.iui-root h2,.iui-root h3,.iui-root p,.iui-root figure{margin:0}\n")
     b.push_str(".iui-header{display:grid;gap:6px;text-align:center;justify-items:center;padding:4px 8px 0}\n")
@@ -433,6 +436,7 @@ pub fn stylesheet_css_for(theme_raw: str, css_mask: u64, style_preset: str) -> s
     }
     if has_css(css_mask, CSS_DIAGRAM2D) {
         push_diagram2d_css(mut b)
+        b.push_str("body.iui-inline.iui-compact .iui-d2d-svg{max-height:195px}\n")
     }
     if has_css(css_mask, CSS_SCENARIO | CSS_WALKTHROUGH | CSS_GEOMAP) {
         push_advanced_css(mut b, css_mask)
