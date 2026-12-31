@@ -670,12 +670,14 @@ priv fn dil_push_num_attr(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, key: st
 
 priv fn dil_emit_node_attrs(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, low: str) {
     dil_push_str_attr(mut out, attrs, "title", "title")
+    dil_push_str_attr(mut out, attrs, "text", "text")
     dil_push_str_attr(mut out, attrs, "label", "label")
     dil_push_str_attr(mut out, attrs, "expr", "expr")
     dil_push_str_attr(mut out, attrs, "unit", "unit")
     dil_push_str_attr(mut out, attrs, "prefix", "prefix")
     dil_push_str_attr(mut out, attrs, "tone", "tone")
     dil_push_str_attr(mut out, attrs, "color", "color")
+    dil_push_str_attr(mut out, attrs, "id", "id")
     dil_push_str_attr(mut out, attrs, "bind", "bind")
     dil_push_str_attr(mut out, attrs, "set", "set")
     dil_push_str_attr(mut out, attrs, "cond", "cond")
@@ -1159,7 +1161,7 @@ priv fn cmp_render_button(node: std.json.Cursor, mut out: std.bytes.Bytes) {
 }
 
 priv fn cmp_render_slider(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
-    let bind = cur_str(node, "bind", "x")
+    let bind = cur_str(node, "bind", cur_str(node, "id", "x"))
     let label = cur_str(node, "label", bind)
     let mn = cur_f64(node, "min", 0.0)
     let mx = cur_f64(node, "max", 100.0)
@@ -1182,7 +1184,7 @@ priv fn cmp_render_slider(node: std.json.Cursor, mut ctx: RenderCtx, cctx: Compo
 }
 
 priv fn cmp_render_toggle(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
-    let bind = cur_str(node, "bind", "flag")
+    let bind = cur_str(node, "bind", cur_str(node, "id", "flag"))
     let label = cur_str(node, "label", bind)
     let checked = if cmp_get_var(cctx, bind) is .Some(cv) { cv.num != 0.0 } else { false }
     let id = ctx_next_id(mut ctx, "iui-cmp")
@@ -1213,7 +1215,7 @@ priv fn cmp_push_select_opt(mut out: std.bytes.Bytes, entry: str, cur_val: str) 
 }
 
 priv fn cmp_render_select(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
-    let bind = cur_str(node, "bind", "mode")
+    let bind = cur_str(node, "bind", cur_str(node, "id", "mode"))
     let label = cur_str(node, "label", bind)
     let opts = cur_str(node, "options", "")
     let cur_val = if cmp_get_var(cctx, bind) is .Some(cv) {
@@ -1237,7 +1239,7 @@ priv fn cmp_render_select(node: std.json.Cursor, mut ctx: RenderCtx, cctx: Compo
 }
 
 priv fn cmp_render_number_input(node: std.json.Cursor, mut ctx: RenderCtx, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
-    let bind = cur_str(node, "bind", "x")
+    let bind = cur_str(node, "bind", cur_str(node, "id", "x"))
     let label = cur_str(node, "label", bind)
     let mn = cur_str(node, "min", "")
     let mx = cur_str(node, "max", "")
@@ -1428,6 +1430,7 @@ pub fn push_compose_css(mut b: std.bytes.Bytes) {
     b.push_str(".iui-cmp-bar-track{height:8px;border-radius:999px;background:var(--iui-track);overflow:hidden}\n")
     b.push_str(".iui-cmp-bar-fill{height:100%;border-radius:999px;transition:width .18s var(--iui-ease)}\n")
     b.push_str(".iui-cmp-bar-val{font-variant-numeric:tabular-nums;font-weight:600;color:var(--iui-ink)}\n")
+    b.push_str("body.iui-inline.iui-compact .iui-cmp-card{padding:10px 12px;gap:6px}body.iui-inline.iui-compact .iui-cmp-stat{padding:6px 10px}body.iui-inline.iui-compact .iui-cmp-stat-val{font-size:17px}body.iui-inline.iui-compact .iui-cmp-btn{padding:5px 10px;font-size:12px}\n")
 }
 
 pub fn push_compose_js(mut b: std.bytes.Bytes) {

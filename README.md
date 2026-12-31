@@ -72,7 +72,7 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Showcase & Live Wasm Playground
 
-- **Live in-browser playground (GitHub Pages):** https://naytewilson.github.io/intelligent-ui-for-everyone/ — powered by a **926 KB (`948,623` bytes) zero-import pure-Blood `wasm32` module** (`docs/iui.wasm`, `--release --opt z --lto full`), with shareable `#spec=` URLs (`deflate-raw` + base64url), style preset picker, and SVG download.
+- **Live in-browser playground (GitHub Pages):** https://naytewilson.github.io/intelligent-ui-for-everyone/ — powered by a **927 KB (`949,706` bytes) zero-import pure-Blood `wasm32` module** (`docs/iui.wasm`, `--release --opt z --lto full`), with shareable `#spec=` URLs (`deflate-raw` + base64url), style preset picker, and SVG download.
 - **Native binary:** `1,046,944` bytes (~1.0 MiB) Linux x86_64 (`--release --opt z --lto full`).
 - [`examples/blood-v028-performance.json`](examples/blood-v028-performance.json) → [`docs/showcase/blood-v028.html`](docs/showcase/blood-v028.html) (`39,259` bytes)
 - [`examples/visual-interface-lab.json`](examples/visual-interface-lab.json) → [`docs/showcase/laboratory.html`](docs/showcase/laboratory.html) (`193,214` bytes)
