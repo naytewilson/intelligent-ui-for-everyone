@@ -29,7 +29,7 @@ curl -fsSL https://naytewilson.github.io/intelligent-ui-for-everyone/install.sh 
 Or run the zero-dependency Wasm bundle directly from GitHub Releases with `npx` (no npmjs.org publish needed):
 
 ```sh
-npx --yes https://github.com/naytewilson/intelligent-ui-for-everyone/releases/latest/download/intelligent-ui-for-everyone.tgz mcp
+npx --yes --package=https://github.com/naytewilson/intelligent-ui-for-everyone/releases/latest/download/intelligent-ui-for-everyone.tgz iui mcp
 ```
 
 Or install a pinned release from inside a checkout:
@@ -65,7 +65,7 @@ node npm/bin/iui-wasm.mjs mcp
 Point any MCP client at `iui mcp` (native) or run `iui setup` to auto-wire Antigravity, Claude Code, Codex, and Cursor non-destructively — or use the zero-account GitHub Release Wasm URL:
 
 ```sh
-npx --yes https://github.com/naytewilson/intelligent-ui-for-everyone/releases/latest/download/intelligent-ui-for-everyone.tgz mcp
+npx --yes --package=https://github.com/naytewilson/intelligent-ui-for-everyone/releases/latest/download/intelligent-ui-for-everyone.tgz iui mcp
 ```
 
 ```json
