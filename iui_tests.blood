@@ -144,7 +144,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.8.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.8.1\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -230,7 +230,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.8.0\"") && cat.contains("\"canonical_count\":49") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"") && cat.contains("\"function_plot\"") && cat.contains("\"plot_3d\"") && cat.contains("\"state_machine\"") && cat.contains("\"graph_network\"") && cat.contains("\"vector_field\"")
+    assert cat.contains("\"version\":\"0.8.1\"") && cat.contains("\"canonical_count\":49") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"") && cat.contains("\"function_plot\"") && cat.contains("\"plot_3d\"") && cat.contains("\"state_machine\"") && cat.contains("\"graph_network\"") && cat.contains("\"vector_field\"")
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
@@ -703,8 +703,9 @@ test "v0.8.0 DIL stream repair, unified embedding, graph_network, vector_field, 
 
     // 7. Catalog version & counts
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.8.0\"")
+    assert cat.contains("\"version\":\"0.8.1\"")
     assert cat.contains("\"canonical_count\":49")
     assert cat.contains("\"total_entries\":50")
-    assert cat.contains("\"alias_count\":91")
+    let dash = default_dashboard_spec()
+    assert dash.contains("0.8.1") && dash.contains("\"sub\":\"91 shorthand aliases\"")
 }

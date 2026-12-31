@@ -16,7 +16,7 @@ priv struct SetupOpts {
 }
 
 priv fn embedded_skill_md() -> str {
-    "---\nname: intelligent-ui\ndescription: Generate ChatGPT-6-grade interactive, mobile-first visual explanations from conversation context using the `iui` Blood compiler (MCP or CLI). Use whenever a user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, calculus/3D plot, graph network, vector field, timeline, or decision matrix instead of writing raw HTML/CSS by hand.\n---\n\n# Intelligent UI for Everyone (`iui` v0.8.0)\n\nCall `iui_render` (`spec` object or `spec_json` string, or raw `<iui>` / `useState` DIL JSX with `<Tabs>`, `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<Block>` embedding, optional `repair_stream: true`, `inline: true`, `theme`: `auto|dark|light`, `style`, `density`) instead of improvising raw HTML/CSS.\n\nUse `iui_from_data` for zero-token CSV/TSV/JSONL/JSON ingest, `iui_catalog` for all 49 canonical primitives (50 entries, 91 aliases), `iui_validate` (`strict: true`) to audit specs, `iui_export` (`svg|tsv|csv|md`), and `iui_preferences` (`simple|balanced|compact`).\n"
+    "---\nname: intelligent-ui\ndescription: Generate ChatGPT-6-grade interactive, mobile-first visual explanations from conversation context using the `iui` Blood compiler (MCP or CLI). Use whenever a user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, calculus/3D plot, graph network, vector field, timeline, or decision matrix instead of writing raw HTML/CSS by hand.\n---\n\n# Intelligent UI for Everyone (`iui` v0.8.1)\n\nCall `iui_render` (`spec` object or `spec_json` string, or raw `<iui>` / `useState` DIL JSX with `<Tabs>`, `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<Block>` embedding, optional `repair_stream: true`, `inline: true`, `theme`: `auto|dark|light`, `style`, `density`) instead of improvising raw HTML/CSS.\n\nUse `iui_from_data` for zero-token CSV/TSV/JSONL/JSON ingest, `iui_catalog` for all 49 canonical primitives (50 entries, 91 aliases), `iui_validate` (`strict: true`) to audit specs, `iui_export` (`svg|tsv|csv|md`), and `iui_preferences` (`simple|balanced|compact`).\n"
 }
 
 priv fn parse_setup_opts(args: Vec<str>) -> SetupOpts needs { std.sys.Env } {
@@ -257,9 +257,9 @@ priv fn setup_json_target(path: str, bin_path: str, dry_run: bool) -> (bool, str
 
 priv fn setup_antigravity_target(home: str, bin_path: str, dry_run: bool) -> (bool, str) needs { std.sys.Fs } {
     let pdir = std.path.join(home, ".gemini/config/plugins/intelligent-ui")
-    let plugin_json = "{\n  \"name\": \"intelligent-ui\",\n  \"version\": \"0.8.0\",\n  \"description\": \"Zero-dependency pure Blood visual explanation compiler (iui) with 49 primitives, 91 aliases, live DIL JSX stream repair, unified <iui> primitive embedding, graph_network, vector_field, zero-token CSV/TSV/JSONL ingest (iui_from_data), and 11 stdio MCP tools.\"\n}\n"
+    let plugin_json = "{\n  \"name\": \"intelligent-ui\",\n  \"version\": \"0.8.1\",\n  \"description\": \"Zero-dependency pure Blood visual explanation compiler (iui) with 49 primitives, 91 aliases, live DIL JSX stream repair, unified <iui> primitive embedding, graph_network, vector_field, zero-token CSV/TSV/JSONL ingest (iui_from_data), and 11 stdio MCP tools.\"\n}\n"
     let mcp_json = "{\n  \"mcpServers\": {\n    \"intelligent-ui\": {\n      \"command\": ${json_escape(bin_path)},\n      \"args\": [\"mcp\", \"--data-dir=$$PLUGIN_DATA\"]\n    }\n  }\n}\n"
-    let rules_md = "# Intelligent UI (`iui` v0.8.0) Plugin Rules\n\nPrefer `iui_render`, `iui_from_data`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`, and `iui_preferences` over hand-written raw HTML/CSS. Supports 49 canonical primitives (50 entries, 91 aliases), live DIL JSX stream repair (`repair_stream: true`), unified `<iui>` embedding (`<Tabs>`, `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<Block>`), and flush headerless compact inline embeds (`inline: true`).\n"
+    let rules_md = "# Intelligent UI (`iui` v0.8.1) Plugin Rules\n\nPrefer `iui_render`, `iui_from_data`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`, and `iui_preferences` over hand-written raw HTML/CSS. Supports 49 canonical primitives (50 entries, 91 aliases), live DIL JSX stream repair (`repair_stream: true`), unified `<iui>` embedding (`<Tabs>`, `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<Block>`), and flush headerless compact inline embeds (`inline: true`).\n"
     let ok1 = setup_write_file(std.path.join(pdir, "plugin.json"), plugin_json, 0o644, dry_run)
     let ok2 = setup_write_file(std.path.join(pdir, "mcp_config.json"), mcp_json, 0o600, dry_run)
     let ok3 = setup_write_file(std.path.join(pdir, "rules/AGENTS.md"), rules_md, 0o644, dry_run)
@@ -295,12 +295,12 @@ pub fn run_setup_opts(args: Vec<str>) -> (bool, str) needs { std.sys.Fs, std.sys
     let opts = parse_setup_opts(args)
     if opts.do_claude {
         if setup_preflight_json(std.path.join(opts.home_dir, ".claude.json"), "claude") is .Some(err) {
-            return (false, "{\"ok\":false,\"version\":\"0.8.0\",\"error\":${json_escape(err)}}")
+            return (false, "{\"ok\":false,\"version\":\"0.8.1\",\"error\":${json_escape(err)}}")
         }
     }
     if opts.do_cursor {
         if setup_preflight_json(std.path.join(opts.home_dir, ".cursor/mcp.json"), "cursor") is .Some(err) {
-            return (false, "{\"ok\":false,\"version\":\"0.8.0\",\"error\":${json_escape(err)}}")
+            return (false, "{\"ok\":false,\"version\":\"0.8.1\",\"error\":${json_escape(err)}}")
         }
     }
     let skill_path = std.path.join(opts.home_dir, ".agents/skills/intelligent-ui/SKILL.md")
@@ -337,7 +337,7 @@ pub fn run_setup_opts(args: Vec<str>) -> (bool, str) needs { std.sys.Fs, std.sys
         push_target_json(mut targets, mut count, "codex", p, ok, if !rok { "read failed" } else if ok { "updated" } else { "write failed" })
     }
     out.push_str(if all_ok { "true" } else { "false" })
-    out.push_str(",\"version\":\"0.8.0\",\"dry_run\":")
+    out.push_str(",\"version\":\"0.8.1\",\"dry_run\":")
     out.push_str(if opts.dry_run { "true" } else { "false" })
     out.push_str(",\"bin\":")
     json_escape_push(mut out, opts.bin_path)

@@ -1,0 +1,18 @@
+{
+  "name": "intelligent-ui",
+  "displayName": "Intelligent UI for Everyone",
+  "version": "0.8.1",
+  "description": "ChatGPT-6-grade interactive visual explanations compiled in sub-millisecond pure Blood: 49 primitives, 91 aliases, zero-token CSV/TSV/JSONL ingest, live DIL JSX streaming, and inline MCP Apps.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Nayte Wilson",
+    "url": "https://github.com/naytewilson"
+  },
+  "homepage": "https://naytewilson.github.io/intelligent-ui-for-everyone/",
+  "repository": "https://github.com/naytewilson/intelligent-ui-for-everyone",
+  "suggestedPrompts": [
+    "Render an interactive before-and-after benchmark dashboard from our latest numbers",
+    "Ingest a CSV or JSONL file into an interactive KPI and chart visual with zero context bloat",
+    "Plot an interactive 3D surface, calculus integral, force-directed graph, or phase portrait inline"
+  ]
+}

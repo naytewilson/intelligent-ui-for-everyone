@@ -9,7 +9,7 @@ import readline from 'node:readline';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const MAX_STATE_BYTES = 65536;
 const MAX_STATE_FILES = 128;
 const VALID_DENSITIES = new Set(['simple', 'balanced', 'compact']);
@@ -707,7 +707,7 @@ function cmdSetup(args) {
   const entry = isWasmCmd
     ? { command: 'node', args: [launcherBin, 'mcp'] }
     : { command: launcherBin, args: ['mcp'] };
-  const skillMd = '---\nname: intelligent-ui\ndescription: Generate ChatGPT-6-grade interactive, mobile-first visual explanations using iui (MCP or CLI).\n---\n\n# Intelligent UI for Everyone (iui v0.8.0)\n\nCall `iui_render`, `iui_from_data`, `iui_catalog`, `iui_validate`, `iui_export`, and `iui_preferences` instead of raw HTML/CSS.\n';
+  const skillMd = '---\nname: intelligent-ui\ndescription: Generate ChatGPT-6-grade interactive, mobile-first visual explanations using iui (MCP or CLI).\n---\n\n# Intelligent UI for Everyone (iui v0.8.1)\n\nCall `iui_render`, `iui_from_data`, `iui_catalog`, `iui_validate`, `iui_export`, and `iui_preferences` instead of raw HTML/CSS.\n';
   const targets = [];
   let allOk = true;
   const skillPath = path.join(homeDir, '.agents', 'skills', 'intelligent-ui', 'SKILL.md');
@@ -736,9 +736,9 @@ function cmdSetup(args) {
     const pdir = path.join(homeDir, '.gemini', 'config', 'plugins', 'intelligent-ui');
     try {
       if (!dryRun) {
-        writeFileAtomic(path.join(pdir, 'plugin.json'), JSON.stringify({ name: 'intelligent-ui', version: VERSION, description: 'iui v0.8.0 MCP plugin (49 primitives, 91 aliases, 11 tools).' }, null, 2) + '\n', 0o644);
+        writeFileAtomic(path.join(pdir, 'plugin.json'), JSON.stringify({ name: 'intelligent-ui', version: VERSION, description: 'iui v0.8.1 MCP plugin (49 primitives, 91 aliases, 11 tools).' }, null, 2) + '\n', 0o644);
         writeFileAtomic(path.join(pdir, 'mcp_config.json'), JSON.stringify({ mcpServers: { 'intelligent-ui': { command: entry.command, args: [...entry.args, '--data-dir=${PLUGIN_DATA}'] } } }, null, 2) + '\n', 0o600);
-        writeFileAtomic(path.join(pdir, 'rules', 'AGENTS.md'), '# Intelligent UI (iui v0.8.0)\n\nPrefer `iui_render` and `iui_from_data` over hand-written raw HTML/CSS.\n', 0o644);
+        writeFileAtomic(path.join(pdir, 'rules', 'AGENTS.md'), '# Intelligent UI (iui v0.8.1)\n\nPrefer `iui_render` and `iui_from_data` over hand-written raw HTML/CSS.\n', 0o644);
         writeFileAtomic(path.join(pdir, 'skills', 'intelligent-ui', 'SKILL.md'), skillMd, 0o644);
       }
       targets.push({ target: 'antigravity', path: pdir, ok: true, status: 'updated' });

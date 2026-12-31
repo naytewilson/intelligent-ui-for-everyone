@@ -1,4 +1,4 @@
-# Intelligent UI for Everyone (`iui` v0.8.0)
+# Intelligent UI for Everyone (`iui` v0.8.1)
 
 **ChatGPT-6-grade interactive visual explanations for every AI assistant—compiled in sub-millisecond pure Blood (`0.0.28`) into zero-dependency, offline, mobile-first HTML.**
 
@@ -35,7 +35,7 @@ npx --yes --package=https://github.com/naytewilson/intelligent-ui-for-everyone/r
 Or install a pinned release from inside a checkout:
 
 ```sh
-sh scripts/install.sh --binary --tag v0.8.0 --setup
+sh scripts/install.sh --binary --tag v0.8.1 --setup
 ```
 
 ### Build from source (Blood `0.0.28+`)
@@ -114,7 +114,8 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Roadmap
 
-- **v0.8.0 (current):** 49 canonical primitives (50 entries, 91 aliases), force-directed `graph_network` (draggable, neighbor spotlight, Dijkstra shortest path), 2D `vector_field` (RK4 streamlines, presets, tap-to-seed), live token-by-token DIL JSX stream repair (`repair_partial_dil`), unified `<iui>` embedding (`<Tabs>`, `<Block>`, and all 49 primitives driven by `useState`), pure-Blood `iui setup` non-destructive MCP auto-wiring, standalone `docs/install.sh` (`curl | sh`), and versionless GitHub Release `.tgz` for zero-npm `npx`.
+- **v0.8.1 (current):** Native repo-root Antigravity plugin (`agy plugin install https://github.com/naytewilson/intelligent-ui-for-everyone` passes `--strict` with zero warnings, bundled logo, `suggestedPrompts`, `rules/AGENTS.md`, and native-or-Wasm `scripts/run-mcp.sh`), self-contained offline Gemini Agent cloud persistent VM tarball (`iui-gemini-cloud-vm.tar.gz` bundling `linux-x86_64` + `darwin-arm64` binaries, zero-import `iui.wasm` fallback, `GEMINI_AGENT_GUIDE.md`, and `install-gemini-vm.sh`), and fixed `default_dashboard_spec()` KPI subtitle key (`"sub"`).
+- **v0.8.0:** 49 canonical primitives (50 entries, 91 aliases), force-directed `graph_network` (draggable, neighbor spotlight, Dijkstra shortest path), 2D `vector_field` (RK4 streamlines, presets, tap-to-seed), live token-by-token DIL JSX stream repair (`repair_partial_dil`), unified `<iui>` embedding (`<Tabs>`, `<Block>`, and all 49 primitives driven by `useState`), pure-Blood `iui setup` non-destructive MCP auto-wiring, standalone `docs/install.sh` (`curl | sh`), and versionless GitHub Release `.tgz` for zero-npm `npx`.
 - **v0.7.0:** 47 canonical primitives (48 entries, 77+ aliases), zero-token tabular ingest (`iui ingest` + MCP `iui_from_data`), continuous calculus `function_plot`, orthographic drag-to-orbit `plot_3d`, interactive `state_machine` FSMs, **full 11-tool + SEP-1865 MCP App parity in `wasm/` + `npm/bin/iui-wasm.mjs`**.
 - **v0.6.0:** 44 canonical primitives (65+ aliases), DIL/JSX `compose` transpiler, partial-stream JSON repair, `probability_sim`, `sync_timer`, `flashcards`, arbitrary-key `table` inference, flush headerless auto-compact inline embeds, `density` preferences, `@Visualize` export triad.
 - **v0.5.0:** 40 canonical primitives (51+ aliases), `prose`, `math_eq`, `diagram_2d`, `scenario_table`, `code_walkthrough`, `geo_map`, streaming MCP App viewer, persistent widget state.

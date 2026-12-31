@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "iui": {
+      "command": "sh",
+      "args": ["${PLUGIN_ROOT}/scripts/run-mcp.sh", "--data-dir=${PLUGIN_DATA}"]
+    }
+  }
+}

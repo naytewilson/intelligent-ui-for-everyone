@@ -14,7 +14,7 @@ mkdir -p "$PLUGIN_DIR/skills/intelligent-ui" "$PLUGIN_DIR/rules"
 cat > "$PLUGIN_DIR/plugin.json" <<'EOF'
 {
   "name": "intelligent-ui",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Zero-dependency pure Blood visual explanation compiler (iui) with 49 primitives, 91 aliases, live DIL JSX stream repair, unified <iui> embedding, graph_network, vector_field, zero-token CSV/TSV/JSONL ingest (iui_from_data), density preferences, streaming MCP App inline views, and 11 stdio MCP tools."
 }
 EOF
