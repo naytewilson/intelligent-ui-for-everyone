@@ -40,7 +40,7 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 | `heatmap` | `title`, `rows: [str]`, `col_labels?: [str]`, `values: [[f64]]` |
 | `storage_treemap` | `title`, `used_label?`, `capacity_label?`, `unit?`, `items: [{ label, value, color? }]` |
 | `efficiency_bar` | `label`, `before`, `after`, `color?`, `takeaway?` |
-| `compose` | DIL/JSX micro-app: `state?: { k: val }`, `tree: [{ tag, props, children }]` (also accepts raw DIL `<iui>`/`useState` input) |
+| `compose` | DIL/JSX micro-app: `state?: { k: val }`, `children: [{ type, ...attrs, children? }]` (also accepts raw DIL `<iui>`/`useState` input) |
 | `probability_sim` | `mode?` (`"monty_hall"`\|`"clt"`\|`"dice"`\|`"custom"`), `title?`, `seed?`, `sample_size?`, `outcomes?: [{ label, weight, value, color? }]` |
 | `sync_timer` | `mode?` (`"finish_together"`\|`"sequential"`), `title?`, `tracks: [{ label, duration_sec, detail?, color? }]`, `scales?: [num]`, `items?: [{ label, amount, unit? }]` |
 | `flashcards` | `title?`, `subtitle?`, `cards: [{ front, back, tag?, hint? }]` |

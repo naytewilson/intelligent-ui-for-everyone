@@ -29,35 +29,35 @@
             "rate": 29,
             "annual": 0
           },
-          "tree": [
+          "children": [
             {
-              "tag": "Card",
-              "props": { "title": "Live Unit Economics Estimator" },
+              "type": "card",
+              "title": "Live Unit Economics Estimator",
               "children": [
                 {
-                  "tag": "Row",
+                  "type": "row",
                   "children": [
-                    { "tag": "Stat", "props": { "label": "Monthly MRR", "expr": "seats * rate * if_else(annual, 0.85, 1)", "prefix": "$", "positive": "true" } },
-                    { "tag": "Stat", "props": { "label": "Annual ARR", "expr": "seats * rate * 12 * if_else(annual, 0.85, 1)", "prefix": "$" } },
-                    { "tag": "Stat", "props": { "label": "Seats", "expr": "seats", "unit": "users" } }
+                    { "type": "stat", "label": "Monthly MRR", "expr": "seats * rate * if_else(annual, 0.85, 1)", "prefix": "$", "positive": true },
+                    { "type": "stat", "label": "Annual ARR", "expr": "seats * rate * 12 * if_else(annual, 0.85, 1)", "prefix": "$" },
+                    { "type": "stat", "label": "Seats", "expr": "seats", "unit": "users" }
                   ]
                 },
-                { "tag": "Slider", "props": { "id": "seats", "label": "Active Seats", "min": "50", "max": "1500", "step": "25", "value": "250" } },
-                { "tag": "Slider", "props": { "id": "rate", "label": "Monthly Rate ($)", "min": "9", "max": "99", "step": "1", "value": "29" } },
+                { "type": "slider", "id": "seats", "label": "Active Seats", "min": 50, "max": 1500, "step": 25, "value": 250 },
+                { "type": "slider", "id": "rate", "label": "Monthly Rate ($)", "min": 9, "max": 99, "step": 1, "value": 29 },
                 {
-                  "tag": "Row",
+                  "type": "row",
                   "children": [
-                    { "tag": "Button", "props": { "label": "Starter", "set": "seats=100;rate=19" } },
-                    { "tag": "Button", "props": { "label": "Growth", "set": "seats=500;rate=39" } },
-                    { "tag": "Toggle", "props": { "id": "annual", "label": "Annual 15% discount" } }
+                    { "type": "button", "label": "Starter", "set": "seats=100;rate=19" },
+                    { "type": "button", "label": "Growth", "set": "seats=500;rate=39" },
+                    { "type": "toggle", "id": "annual", "label": "Annual 15% discount" }
                   ]
                 },
-                { "tag": "Progress", "props": { "label": "Goal: $40k MRR", "expr": "seats * rate * if_else(annual, 0.85, 1)", "max": "40000", "color": "var(--iui-green)" } },
+                { "type": "progress", "label": "Goal: $40k MRR", "expr": "seats * rate * if_else(annual, 0.85, 1)", "max": 40000, "color": "var(--iui-green)" },
                 {
-                  "tag": "If",
-                  "props": { "cond": "seats * rate * if_else(annual, 0.85, 1) >= 20000" },
+                  "type": "if",
+                  "cond": "seats * rate * if_else(annual, 0.85, 1) >= 20000",
                   "children": [
-                    { "tag": "Badge", "props": { "text": "Target Velocity Met", "tone": "ok" } }
+                    { "type": "badge", "text": "Target Velocity Met", "tone": "ok" }
                   ]
                 }
               ]

@@ -237,7 +237,12 @@ priv fn rpj_step_open(mut st: RpjState, ch: u8) {
 }
 
 priv fn rpj_step_close(mut st: RpjState, ch: u8) {
-    rpj_finish_tok(mut st)
+    if st.tok_active {
+        let _ = rpj_complete_partial_token(mut st)
+        rpj_mark_val_done(mut st)
+    } else {
+        rpj_strip_tail_comma(mut st.out)
+    }
     st.out.push(ch)
     if st.stack.len() > 0 {
         let _ = st.stack.pop() catch { std.NotFound { .. } => 0 }
@@ -247,7 +252,12 @@ priv fn rpj_step_close(mut st: RpjState, ch: u8) {
 }
 
 priv fn rpj_step_punct(mut st: RpjState, ch: u8) {
-    rpj_finish_tok(mut st)
+    if ch == 44 && st.tok_active {
+        let _ = rpj_complete_partial_token(mut st)
+        rpj_mark_val_done(mut st)
+    } else {
+        rpj_finish_tok(mut st)
+    }
     st.out.push(ch)
     let top = rpj_top_state(st)
     if ch == 58 && top == RPJ_OBJ_COLON {
@@ -838,11 +848,11 @@ pub fn transpile_dil_to_json(raw: str) -> Option<str> {
     if !looks_like_dil(raw) { return .None }
     let sc = DilScan { src: raw.clone(), pos: 0 }
     let vars = Vec.new<DilStateVar>()
-    dil_strip_iui_wrapper(mut sc)
     loop () {
         dil_skip_ws_and_comments(mut sc)
         if !dil_parse_one_use_state(mut sc, mut vars) { break }
     }
+    dil_strip_iui_wrapper(mut sc)
     let blocks = std.bytes.Bytes.with_capacity(raw.len() + 128)
     let block_count: u64 = 0
     let children = std.bytes.Bytes.with_capacity(raw.len() + 64)
@@ -851,6 +861,10 @@ pub fn transpile_dil_to_json(raw: str) -> Option<str> {
     loop () {
         dil_skip_ws_and_comments(mut sc)
         if sc.pos >= n { break }
+        if dc_starts_at(sc.src, sc.pos, "<iui") {
+            dil_strip_iui_wrapper(mut sc)
+            continue()
+        }
         if dc_starts_at(sc.src, sc.pos, "</iui") {
             dil_skip_close_iui(mut sc)
             continue()

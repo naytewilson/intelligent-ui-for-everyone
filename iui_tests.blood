@@ -509,6 +509,10 @@ test "v0.6.0 formula cmp/if_else/rand SSR parity and stream JSON repair" {
     let r2 = repair_partial_json(s2)
     assert !r2.contains(",}")
     assert compile_json_full(s2, "", .Inline, "", "", true).ok
+    let s2_mid = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"CPU\",\"value\":\"42%\"},]}]}"
+    assert compile_json_full(s2_mid, "", .Inline, "", "", true).ok
+    let s4_mid = "{\"blocks\":[{\"type\":\"callout\",\"title\":\"Note\",\"body\":\"Hi\",\"open\":tru}]}"
+    assert compile_json_full(s4_mid, "", .Inline, "", "", true).ok
 
     let s3 = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\""
     let r3 = compile_json_full(s3, "", .Inline, "", "", true)
@@ -532,6 +536,8 @@ test "v0.6.0 DIL transpilation, compose reactivity, micro-apps, and iui_preferen
     assert rdil.ok
     assert rdil.block_count >= 1
     assert rdil.html.contains("data-iui-compose")
+    assert rdil.html.contains("iui-cmp-card")
+    assert rdil.html.contains("iui-cmp-if")
     assert rdil.html.contains("window.iuiEvalExpr")
     assert !rdil.html.contains("eval(")
     assert !rdil.html.contains("new Function")
