@@ -62,7 +62,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME:-dev}"
           if [ "$TAG" = "main" ] || [ -z "$TAG" ]; then
-            TAG="v0.7.0"
+            TAG="v0.8.0"
           fi
           PKG_NAME="intelligent-ui-for-everyone-${TAG}"
           STAGE_DIR="dist/${PKG_NAME}"
@@ -74,7 +74,9 @@ jobs:
           chmod +x "$STAGE_DIR/npm/bin/iui-wasm.mjs" "$STAGE_DIR/scripts/install.sh" "$STAGE_DIR/scripts/install-antigravity-plugin.sh"
           tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "$PKG_NAME"
           cp "dist/${PKG_NAME}.tar.gz" "dist/intelligent-ui-for-everyone-wasm.tar.gz"
-          (cd dist && sha256sum "${PKG_NAME}.tar.gz" intelligent-ui-for-everyone-wasm.tar.gz > SHA256SUMS.txt)
+          (cd npm && npm pack --pack-destination ../dist)
+          cp dist/intelligent-ui-for-everyone-*.tgz dist/intelligent-ui-for-everyone.tgz
+          (cd dist && sha256sum "${PKG_NAME}.tar.gz" intelligent-ui-for-everyone-wasm.tar.gz intelligent-ui-for-everyone-*.tgz intelligent-ui-for-everyone.tgz > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Attach artifacts to GitHub Release
@@ -83,4 +85,5 @@ jobs:
         with:
           files: |
             dist/*.tar.gz
+            dist/*.tgz
             dist/SHA256SUMS.txt

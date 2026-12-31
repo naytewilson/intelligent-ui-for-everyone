@@ -112,4 +112,4 @@ Supported `block.type` primitives (covering all 25 laboratory modules + Blood fl
 - No React/Node/Python runtime dependencies.
 - No server-side remote iframe hosting (offline single-file artifacts only).
 - No arbitrary user-supplied JS code execution inside JSON specs (strictly declarative catalog + built-in safe reactive kernels).
-- No `wasm32` browser playground in v1 (planned v1.5 once schema stabilizes).
+- **v0.8.0 Status:** Ships 49 primitives (50 entries, 91 aliases) including `graph_network` & `vector_field`, live DIL JSX stream repair, unified `<iui>` embedding (`<Tabs>` + `<Block>`), pure-Blood `iui setup`, standalone `docs/install.sh` (`curl | sh`), and zero-account GitHub Release Wasm `npx` runner (`docs/iui.wasm`, 0 imports).

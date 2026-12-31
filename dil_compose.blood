@@ -461,20 +461,269 @@ pub fn repair_partial_json(raw: str) -> str {
 priv fn dil_starts_with_root_tag(s: str) -> bool {
     s.starts_with("<iui") || s.starts_with("<Card") || s.starts_with("<Box") ||
     s.starts_with("<Row") || s.starts_with("<Grid") || s.starts_with("<Stat") ||
-    s.starts_with("<Slider") || s.starts_with("<Button") || s.starts_with("<Stack")
+    s.starts_with("<Slider") || s.starts_with("<Button") || s.starts_with("<Stack") ||
+    s.starts_with("<Tabs") || s.starts_with("<Block") || s.starts_with("<FunctionPlot") ||
+    s.starts_with("<Plot3D") || s.starts_with("<StateMachine") || s.starts_with("<GraphNetwork") ||
+    s.starts_with("<VectorField")
 }
 
 priv fn dil_has_jsx_tag(s: str) -> bool {
     s.contains("<Card") || s.contains("<Box") || s.contains("<Row") ||
-    s.contains("<Stat") || s.contains("<Slider") || s.contains("<Button")
+    s.contains("<Stat") || s.contains("<Slider") || s.contains("<Button") ||
+    s.contains("<Tabs") || s.contains("<Block") || s.contains("<FunctionPlot") ||
+    s.contains("<Plot3D") || s.contains("<StateMachine") || s.contains("<GraphNetwork") ||
+    s.contains("<VectorField") || s.contains("<iui")
 }
 
 pub fn looks_like_dil(raw: str) -> bool {
     let t = dc_trim_start(raw)
     if t.is_empty() { return false }
     if dil_starts_with_root_tag(t) { return true }
-    if t.contains("useState(") && dil_has_jsx_tag(t) { return true }
+    if t.contains("useState(") && (dil_has_jsx_tag(t) || t.contains("<") || t.starts_with("const [") || t.starts_with("let [")) { return true }
     false
+}
+
+priv fn dil_strip_trailing_partial_usestate(raw: str) -> str {
+    let n = raw.len()
+    let last_nl: u64 = 0
+    let found_nl = false
+    for i in 0..n {
+        if raw.byte(i) == 10 {
+            last_nl = i
+            found_nl = true
+        }
+    }
+    let tail_start = if found_nl { last_nl + 1 } else { 0 }
+    let tail = dc_slice(raw, tail_start, n).trim()
+    if (tail.starts_with("const ") || tail.starts_with("let ")) && !tail.contains(")") && !tail.contains("<") {
+        return dc_slice(raw, 0, tail_start)
+    }
+    raw.clone()
+}
+
+priv fn dil_has_complete_open_tag(s: str) -> bool {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        if s.byte(i) == 60 {
+            let j = i + 1
+            if j < n && is_ident_start(s.byte(j)) {
+                return true
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn dil_close_unclosed_comment(raw: str) -> str {
+    let n = raw.len()
+    if dc_find_str(raw, "{/*") is .Some(open_idx) {
+        let rest = dc_slice(raw, open_idx + 3, n)
+        if dc_find_str(rest, "*/}") is .None {
+            return dc_slice(raw, 0, open_idx)
+        }
+    }
+    if dc_find_str(raw, "<!--") is .Some(c_idx) {
+        let rest2 = dc_slice(raw, c_idx + 4, n)
+        if dc_find_str(rest2, "-->") is .None {
+            return dc_slice(raw, 0, c_idx)
+        }
+    }
+    raw.clone()
+}
+
+priv struct DilRepState {
+    out: Vec<u8>
+    stack: Vec<str>
+    in_tag: bool
+    is_close: bool
+    tag_name: Vec<u8>
+    tag_name_done: bool
+    quote: u8
+    esc: bool
+    brace_depth: u64
+    tag_start: u64
+}
+
+priv fn dil_rep_step_text(mut st: DilRepState, ch: u8) {
+    if ch == 60 {
+        st.in_tag = true
+        st.is_close = false
+        st.tag_name = Vec.new<u8>()
+        st.tag_name_done = false
+        st.quote = 0
+        st.esc = false
+        st.brace_depth = 0
+        st.tag_start = st.out.len()
+    }
+    st.out.push(ch)
+}
+
+priv fn dil_rep_pop_matching(mut st: DilRepState, low: str) {
+    let idx = st.stack.len()
+    while idx > 0 {
+        idx -= 1
+        if st.stack[idx] == low {
+            while st.stack.len() > idx {
+                let _ = st.stack.pop() catch { std.NotFound { .. } => break }
+            }
+            return
+        }
+    }
+}
+
+priv fn dil_rep_finish_tag(mut st: DilRepState, self_close: bool) {
+    let raw_name = dc_vec_to_str(st.tag_name)
+    let low = dil_camel_to_snake(raw_name)
+    if st.is_close {
+        if !low.is_empty() {
+            dil_rep_pop_matching(mut st, low)
+        }
+    } else if !low.is_empty() && !self_close && !dil_is_void_tag(low) {
+        st.stack.push(low)
+    }
+    st.in_tag = false
+    st.is_close = false
+    st.tag_name = Vec.new<u8>()
+    st.tag_name_done = false
+    st.quote = 0
+    st.esc = false
+    st.brace_depth = 0
+}
+
+priv fn dil_rep_step_tag(mut st: DilRepState, ch: u8, prev: u8) {
+    st.out.push(ch)
+    if st.quote != 0 {
+        if st.esc { st.esc = false; return }
+        if ch == 92 { st.esc = true; return }
+        if ch == st.quote { st.quote = 0 }
+        return
+    }
+    if st.brace_depth > 0 {
+        if ch == 123 { st.brace_depth += 1 }
+        if ch == 125 { st.brace_depth -= 1 }
+        return
+    }
+    if ch == 34 || ch == 39 { st.quote = ch; return }
+    if ch == 123 { st.brace_depth = 1; return }
+    if !st.tag_name_done {
+        if ch == 47 && st.tag_name.len() == 0 {
+            st.is_close = true
+            return
+        }
+        if dc_is_ident_char(ch) {
+            st.tag_name.push(ch)
+            return
+        }
+        st.tag_name_done = true
+    }
+    if ch == 62 {
+        let self_close = !st.is_close && prev == 47
+        dil_rep_finish_tag(mut st, self_close)
+    }
+}
+
+priv fn dil_rep_close_eof_tag(mut st: DilRepState) {
+    let raw_name = dc_vec_to_str(st.tag_name)
+    if raw_name.is_empty() || st.is_close {
+        dc_vec_truncate(mut st.out, st.tag_start)
+        st.in_tag = false
+        return
+    }
+    if st.quote != 0 {
+        st.out.push(st.quote)
+        st.quote = 0
+    }
+    while st.brace_depth > 0 {
+        st.out.push(125)
+        st.brace_depth -= 1
+    }
+    dc_trim_tail_ws(mut st.out)
+    if st.out.len() > 0 && st.out[st.out.len() - 1] == 61 {
+        st.out.push(34)
+        st.out.push(34)
+    }
+    let low = dil_camel_to_snake(raw_name)
+    if dil_is_void_tag(low) {
+        if st.out.len() > 0 && st.out[st.out.len() - 1] == 47 {
+            st.out.push(62)
+        } else {
+            dc_vec_push_str(mut st.out, " />")
+        }
+        st.in_tag = false
+        return
+    }
+    if st.out.len() > 0 && st.out[st.out.len() - 1] == 47 {
+        st.out.push(62)
+    } else {
+        st.out.push(62)
+        st.stack.push(low)
+    }
+    st.in_tag = false
+}
+
+priv fn dil_parse_use_states(raw: str) -> (DilScan, Vec<DilStateVar>) {
+    let sc = DilScan { src: raw.clone(), pos: 0 }
+    let vars = Vec.new<DilStateVar>()
+    loop () {
+        dil_skip_ws_and_comments(mut sc)
+        if !dil_parse_one_use_state(mut sc, mut vars) { break }
+    }
+    (sc, vars)
+}
+
+priv fn dil_fallback_preview(raw: str) -> str {
+    let (_, vars) = dil_parse_use_states(raw)
+    if vars.len() == 0 { return raw.clone() }
+    let b = std.bytes.Bytes.with_capacity(raw.len() + 128)
+    b.push_str(raw.trim())
+    b.push_str("\n<iui><Card>")
+    for i in 0..vars.len() {
+        let k = vars[i].key.clone()
+        b.push_str("<Stat label=\"${k}\" expr=\"${k}\" />")
+    }
+    b.push_str("</Card></iui>")
+    bytes_to_str(b)
+}
+
+pub fn repair_partial_dil(raw: str) -> str {
+    let base = dil_close_unclosed_comment(dil_strip_trailing_partial_usestate(raw))
+    if !dil_has_complete_open_tag(base) {
+        return dil_fallback_preview(base)
+    }
+    let st = DilRepState {
+        out: Vec.new<u8>(),
+        stack: Vec.new<str>(),
+        in_tag: false,
+        is_close: false,
+        tag_name: Vec.new<u8>(),
+        tag_name_done: false,
+        quote: 0,
+        esc: false,
+        brace_depth: 0,
+        tag_start: 0,
+    }
+    let prev: u8 = 0
+    for i in 0..base.len() {
+        let ch = base.byte(i)
+        if st.in_tag {
+            dil_rep_step_tag(mut st, ch, prev)
+        } else {
+            dil_rep_step_text(mut st, ch)
+        }
+        prev = ch
+    }
+    if st.in_tag {
+        dil_rep_close_eof_tag(mut st)
+    }
+    while st.stack.len() > 0 {
+        let tag = st.stack.pop() catch { std.NotFound { .. } => break }
+        dc_vec_push_str(mut st.out, "</")
+        dc_vec_push_str(mut st.out, tag)
+        st.out.push(62)
+    }
+    dc_vec_to_str(st.out)
 }
 
 priv fn dil_skip_ws(mut sc: DilScan) {
@@ -574,15 +823,25 @@ priv fn dil_read_brace_attr(mut sc: DilScan) -> str {
     let start = sc.pos
     let depth: u64 = 1
     let n = sc.src.len()
+    let quote: u8 = 0
+    let esc = false
     while sc.pos < n && depth > 0 {
         let ch = sc.src.byte(sc.pos)
+        if quote != 0 {
+            if esc { esc = false }
+            else if ch == 92 { esc = true }
+            else if ch == quote { quote = 0 }
+            sc.pos += 1
+            continue()
+        }
+        if ch == 34 || ch == 39 { quote = ch; sc.pos += 1; continue() }
         if ch == 123 { depth += 1 }
         if ch == 125 { depth -= 1 }
         if depth > 0 { sc.pos += 1 }
     }
     let raw = dc_slice(sc.src, start, sc.pos).trim()
     if sc.pos < n && sc.src.byte(sc.pos) == 125 { sc.pos += 1 }
-    if raw.len() >= 2 && (raw.byte(0) == 34 || raw.byte(0) == 39) {
+    if raw.len() >= 2 && (raw.byte(0) == 34 || raw.byte(0) == 39) && raw.byte(raw.len() - 1) == raw.byte(0) {
         return dc_slice(raw, 1, raw.len() - 1)
     }
     raw
@@ -634,64 +893,106 @@ priv fn dil_attr_get(attrs: Vec<DilAttr>, key: str) -> Option<str> {
     .None
 }
 
+priv fn dil_is_upper(ch: u8) -> bool {
+    ch >= 65 && ch <= 90
+}
+
+priv fn dil_is_lower(ch: u8) -> bool {
+    ch >= 97 && ch <= 122
+}
+
+priv fn dil_camel_to_snake(tag: str) -> str {
+    let n = tag.len()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.with_capacity(n + 6)
+    for i in 0..n {
+        let ch = tag.byte(i)
+        if i > 0 && dil_is_upper(ch) {
+            let prev = tag.byte(i - 1)
+            if dil_is_lower(prev) || dc_is_digit(prev) {
+                b.push_byte(95)
+            }
+        } else if i > 0 && dc_is_digit(ch) {
+            let prev = tag.byte(i - 1)
+            if dil_is_lower(prev) {
+                b.push_byte(95)
+            }
+        }
+        if dil_is_upper(ch) {
+            b.push_byte(ch + 32)
+        } else {
+            b.push_byte(ch)
+        }
+    }
+    let s = bytes_to_str(b)
+    if s == "plot3d" { return "plot_3d" }
+    if s == "diagram2d" { return "diagram_2d" }
+    if s == "numberinput" { return "number_input" }
+    s
+}
+
+priv fn dil_is_embed_void_tag(low: str) -> bool {
+    low == "block" || low == "function_plot" || low == "plot_3d" || low == "state_machine" ||
+    low == "graph_network" || low == "vector_field" || low == "line_chart" || low == "bar_compare" ||
+    low == "kpi_grid" || low == "data_table" || low == "donut" || low == "scatter" ||
+    low == "heatmap" || low == "topology" || low == "math_eq" || low == "diagram_2d" ||
+    low == "geo_map" || low == "code_diff" || low == "probability_sim" || low == "sync_timer" ||
+    low == "flashcards" || low == "distribution" || low == "waterfall" || low == "flamegraph" ||
+    low == "sequence" || low == "storage_treemap" || low == "efficiency_bar" || low == "radial_gauges" ||
+    low == "slider_calc" || low == "scenario_table" || low == "code_walkthrough"
+}
+
 priv fn dil_is_void_tag(low: str) -> bool {
     low == "divider" || low == "stat" || low == "metric" || low == "progress" ||
     low == "slider" || low == "toggle" || low == "select" || low == "numberinput" ||
-    low == "number_input" || low == "bars"
+    low == "number_input" || low == "bars" || dil_is_embed_void_tag(low)
 }
 
-priv fn dil_tag_to_type(low: str) -> str {
-    if low == "numberinput" { return "number_input" }
+priv fn dil_tag_to_type(raw_tag: str) -> str {
+    let low = dil_camel_to_snake(raw_tag)
     if low == "when" { return "if" }
     if low == "metric" { return "stat" }
-    low.clone()
+    low
 }
 
-priv fn dil_push_str_attr(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, key: str, json_key: str) {
-    if dil_attr_get(attrs, key) is .Some(v) {
-        out.push_byte(44)
-        json_escape_push(mut out, json_key)
-        out.push_byte(58)
-        json_escape_push(mut out, v)
-    }
+priv fn dil_is_text_attr(key: str) -> bool {
+    key == "title" || key == "subtitle" || key == "eyebrow" || key == "footnote" ||
+    key == "label" || key == "text" || key == "body" || key == "id" ||
+    key == "expr" || key == "dx" || key == "dy" || key == "unit" ||
+    key == "prefix" || key == "bind" || key == "set" || key == "cond" ||
+    key == "options" || key == "value" || key == "tone" || key == "color" ||
+    key == "preset" || key == "initial"
 }
 
-priv fn dil_push_num_attr(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, key: str, json_key: str) {
-    if dil_attr_get(attrs, key) is .Some(v) {
-        let tv = v.trim()
-        if dc_is_strict_num(tv) {
-            out.push_byte(44)
-            json_escape_push(mut out, json_key)
-            out.push_byte(58)
-            out.push_str(tv)
-        }
-    }
+priv fn dil_is_bool_attr(key: str) -> bool {
+    key == "positive" || key == "directed" || key == "dashed" || key == "log_y" ||
+    key == "auto_y" || key == "inline" || key == "compact"
 }
 
 priv fn dil_emit_node_attrs(mut out: std.bytes.Bytes, attrs: Vec<DilAttr>, low: str) {
-    dil_push_str_attr(mut out, attrs, "title", "title")
-    dil_push_str_attr(mut out, attrs, "text", "text")
-    dil_push_str_attr(mut out, attrs, "label", "label")
-    dil_push_str_attr(mut out, attrs, "expr", "expr")
-    dil_push_str_attr(mut out, attrs, "unit", "unit")
-    dil_push_str_attr(mut out, attrs, "prefix", "prefix")
-    dil_push_str_attr(mut out, attrs, "tone", "tone")
-    dil_push_str_attr(mut out, attrs, "color", "color")
-    dil_push_str_attr(mut out, attrs, "id", "id")
-    dil_push_str_attr(mut out, attrs, "bind", "bind")
-    dil_push_str_attr(mut out, attrs, "set", "set")
-    dil_push_str_attr(mut out, attrs, "cond", "cond")
-    dil_push_str_attr(mut out, attrs, "options", "options")
-    dil_push_str_attr(mut out, attrs, "items", "items")
-    dil_push_str_attr(mut out, attrs, "value", "value")
-    dil_push_num_attr(mut out, attrs, "cols", "cols")
-    dil_push_num_attr(mut out, attrs, "min", "min")
-    dil_push_num_attr(mut out, attrs, "max", "max")
-    dil_push_num_attr(mut out, attrs, "step", "step")
-    if low == "stat" && dil_attr_get(attrs, "positive") is .Some(pv) {
-        let bval = if pv == "true" || pv == "1" { "true" } else { "false" }
-        out.push_str(",\"positive\":")
-        out.push_str(bval)
+    let emitted = Vec.new<str>()
+    for i in 0..attrs.len() {
+        let key = attrs[i].key.clone()
+        if key == "type" { continue() }
+        let dup = for j in 0..emitted.len() {
+            if emitted[j] == key { break true }
+        } else { false }
+        if dup { continue() }
+        emitted.push(key.clone())
+        let val = attrs[i].val.clone()
+        let tv = val.trim()
+        out.push_byte(44)
+        json_escape_push(mut out, key)
+        out.push_byte(58)
+        if tv.len() >= 2 && (tv.byte(0) == 91 || tv.byte(0) == 123) && rpj_is_valid_json(tv) {
+            out.push_str(tv)
+        } else if (dil_is_bool_attr(key) || (low == "stat" && key == "positive")) && (tv == "true" || tv == "false" || tv == "1" || tv == "0") {
+            out.push_str(if tv == "true" || tv == "1" { "true" } else { "false" })
+        } else if !dil_is_text_attr(key) && dc_is_strict_num(tv) {
+            out.push_str(tv)
+        } else {
+            json_escape_push(mut out, val)
+        }
     }
 }
 
@@ -743,9 +1044,9 @@ priv fn dil_parse_node(mut sc: DilScan, depth: u64, mut out: std.bytes.Bytes) ->
     sc.pos += 1
     let tag = dil_read_ident(mut sc)
     if tag.is_empty() { return false }
-    let low = std.text.ascii_lower_str(tag)
+    let low = dil_camel_to_snake(tag)
     let (attrs, self_close) = dil_parse_attrs(mut sc)
-    let ntype = dil_tag_to_type(low)
+    let ntype = dil_tag_to_type(tag)
     out.push_str("{\"type\":")
     json_escape_push(mut out, ntype)
     dil_emit_node_attrs(mut out, attrs, low)
@@ -848,12 +1149,7 @@ priv fn dil_emit_prose_block(mut blocks: std.bytes.Bytes, mut block_count: u64, 
 
 pub fn transpile_dil_to_json(raw: str) -> Option<str> {
     if !looks_like_dil(raw) { return .None }
-    let sc = DilScan { src: raw.clone(), pos: 0 }
-    let vars = Vec.new<DilStateVar>()
-    loop () {
-        dil_skip_ws_and_comments(mut sc)
-        if !dil_parse_one_use_state(mut sc, mut vars) { break }
-    }
+    let (sc, vars) = dil_parse_use_states(raw)
     dil_strip_iui_wrapper(mut sc)
     let blocks = std.bytes.Bytes.with_capacity(raw.len() + 128)
     let block_count: u64 = 0
@@ -1331,6 +1627,10 @@ priv fn cmp_render_container(node: std.json.Cursor, kind: str, depth: u64, mut c
         out.push_str("</div>")
         return
     }
+    if kind == "tabs" {
+        cmp_render_tabs(node, depth, mut ctx, mut cctx, mut out)
+        return
+    }
     let cond = cur_str(node, "cond", "")
     let show = cmp_eval_cond(cond, cctx)
     out.push_str("<div class=\"iui-cmp-if\"")
@@ -1341,11 +1641,60 @@ priv fn cmp_render_container(node: std.json.Cursor, kind: str, depth: u64, mut c
     out.push_str("</div>")
 }
 
+priv fn cmp_render_tabs(node: std.json.Cursor, depth: u64, mut ctx: RenderCtx, mut cctx: ComposeCtx, mut out: std.bytes.Bytes) {
+    let .Some(cc) = cmp_children_cursor(node) else { return }
+    let labels = Vec.new<str>()
+    let scan = cc
+    loop () {
+        let nxt = scan.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(child) = nxt else { break }
+        let lbl = cur_str(child, "label", cur_str(child, "title", "Tab ${labels.len() + 1}"))
+        labels.push(lbl)
+    }
+    if labels.len() == 0 { return }
+    out.push_str("<div class=\"iui-cmp-tabs\" data-cmp-tabs><div class=\"iui-cmp-tablist\" role=\"tablist\">")
+    for i in 0..labels.len() {
+        let act = if i == 0 { "true" } else { "false" }
+        out.push_str("<button type=\"button\" class=\"iui-cmp-tab\" role=\"tab\" data-cmp-tab=\"${i}\" aria-selected=\"${act}\">")
+        html_escape_push(mut out, labels[i])
+        out.push_str("</button>")
+    }
+    out.push_str("</div>")
+    let arr = cc
+    let idx: u64 = 0
+    loop () {
+        if cctx.node_count >= CMP_MAX_NODES { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(child) = nxt else { break }
+        out.push_str("<div class=\"iui-cmp-tabpanel\" role=\"tabpanel\" data-cmp-panel=\"${idx}\"")
+        if idx > 0 { out.push_str(" hidden") }
+        out.push_byte(62)
+        cmp_render_children(child, depth + 1, mut ctx, mut cctx, mut out)
+        out.push_str("</div>")
+        idx += 1
+    }
+    out.push_str("</div>")
+}
+
+priv fn cmp_render_embedded(node: std.json.Cursor, kind: str, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    let target = if kind == "block" {
+        if cur_opt_field(node, "spec") is .Some(sc) { sc } else { node }
+    } else {
+        node
+    }
+    let tmp = std.bytes.Bytes.with_capacity(512)
+    if render_embedded_block(target, mut ctx, mut tmp) {
+        out.push_str("<div class=\"iui-cmp-embed\">")
+        out.push_str(bytes_to_str(tmp))
+        out.push_str("</div>")
+    }
+}
+
 priv fn cmp_render_node(node: std.json.Cursor, depth: u64, mut ctx: RenderCtx, mut cctx: ComposeCtx, mut out: std.bytes.Bytes) {
     if depth >= CMP_MAX_DEPTH || cctx.node_count >= CMP_MAX_NODES { return }
     cctx.node_count += 1
     let kind = std.text.ascii_lower_str(cur_str(node, "type", ""))
-    if kind == "box" || kind == "card" || kind == "row" || kind == "stack" || kind == "grid" || kind == "if" || kind == "when" {
+    if kind == "box" || kind == "card" || kind == "row" || kind == "stack" || kind == "grid" || kind == "if" || kind == "when" || kind == "tabs" {
         cmp_render_container(node, kind, depth, mut ctx, mut cctx, mut out)
         return
     }
@@ -1360,6 +1709,10 @@ priv fn cmp_render_node(node: std.json.Cursor, depth: u64, mut ctx: RenderCtx, m
     if kind == "select" { cmp_render_select(node, mut ctx, cctx, mut out); return }
     if kind == "number_input" { cmp_render_number_input(node, mut ctx, cctx, mut out); return }
     if kind == "bars" { cmp_render_bars(node, cctx, mut out); return }
+    let (norm, _) = normalize_block_kind(kind)
+    if norm != "compose" && norm != "tab" && !kind.is_empty() {
+        cmp_render_embedded(node, kind, mut ctx, mut out)
+    }
 }
 
 pub fn render_compose(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
@@ -1430,7 +1783,15 @@ pub fn push_compose_css(mut b: std.bytes.Bytes) {
     b.push_str(".iui-cmp-bar-track{height:8px;border-radius:999px;background:var(--iui-track);overflow:hidden}\n")
     b.push_str(".iui-cmp-bar-fill{height:100%;border-radius:999px;transition:width .18s var(--iui-ease)}\n")
     b.push_str(".iui-cmp-bar-val{font-variant-numeric:tabular-nums;font-weight:600;color:var(--iui-ink)}\n")
-    b.push_str("body.iui-inline.iui-compact .iui-cmp-card{padding:10px 12px;gap:6px}body.iui-inline.iui-compact .iui-cmp-stat{padding:6px 10px}body.iui-inline.iui-compact .iui-cmp-stat-val{font-size:17px}body.iui-inline.iui-compact .iui-cmp-btn{padding:5px 10px;font-size:12px}\n")
+    b.push_str(".iui-cmp-tabs{display:grid;gap:8px;min-width:0}\n")
+    b.push_str(".iui-cmp-tablist{display:flex;flex-wrap:wrap;gap:4px;background:var(--iui-track);padding:3px;border-radius:10px}\n")
+    b.push_str(".iui-cmp-tab{appearance:none;border:0;background:transparent;color:var(--iui-dim);font:600 12px/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:5px 10px;border-radius:8px;cursor:pointer}\n")
+    b.push_str(".iui-cmp-tab[aria-selected=\"true\"]{background:var(--iui-card);color:var(--iui-ink);box-shadow:0 1px 2px rgba(0,0,0,.18)}\n")
+    b.push_str(".iui-cmp-tabpanel{display:grid;gap:8px;min-width:0}\n")
+    b.push_str(".iui-cmp-tabpanel[hidden]{display:none}\n")
+    b.push_str(".iui-cmp-embed{min-width:0}\n")
+    b.push_str(".iui-cmp-embed>.iui-surface{padding:10px;border-radius:12px}\n")
+    b.push_str("body.iui-inline.iui-compact .iui-cmp-card{padding:10px 12px;gap:6px}body.iui-inline.iui-compact .iui-cmp-stat{padding:6px 10px}body.iui-inline.iui-compact .iui-cmp-stat-val{font-size:17px}body.iui-inline.iui-compact .iui-cmp-btn{padding:5px 10px;font-size:12px}body.iui-inline.iui-compact .iui-cmp-embed .iui-stem-params{display:none}body.iui-inline.iui-compact .iui-cmp-embed .iui-fp-svg{max-height:132px}\n")
 }
 
 pub fn push_compose_js(mut b: std.bytes.Bytes) {
@@ -1480,7 +1841,22 @@ pub fn push_compose_js(mut b: std.bytes.Bytes) {
     b.push_str("      if(inp.type==='checkbox')inp.checked=Boolean(st[k]);\n")
     b.push_str("      else if(document.activeElement!==inp)inp.value=String(st[k]);\n")
     b.push_str("    });\n")
+    b.push_str("    root.querySelectorAll('input[data-fp-param],input[data-p3d-param],input[data-vf-param]').forEach(function(inp){\n")
+    b.push_str("      var pk=inp.getAttribute('data-fp-param')||inp.getAttribute('data-p3d-param')||inp.getAttribute('data-vf-param');\n")
+    b.push_str("      if(pk&&pk in st&&typeof st[pk]==='number'&&isFinite(st[pk])&&parseFloat(inp.value)!==st[pk]){\n")
+    b.push_str("        inp.value=String(st[pk]);inp.dispatchEvent(new Event('input',{bubbles:true}));\n")
+    b.push_str("      }\n")
+    b.push_str("    });\n")
     b.push_str("  }\n")
+    b.push_str("  root.querySelectorAll('[data-cmp-tabs]').forEach(function(tg){\n")
+    b.push_str("    var tabs=tg.querySelectorAll(':scope>.iui-cmp-tablist>[data-cmp-tab]');\n")
+    b.push_str("    var panels=tg.querySelectorAll(':scope>[data-cmp-panel]');\n")
+    b.push_str("    tabs.forEach(function(t){t.addEventListener('click',function(){\n")
+    b.push_str("      var idx=t.getAttribute('data-cmp-tab');\n")
+    b.push_str("      tabs.forEach(function(x){x.setAttribute('aria-selected',String(x===t));});\n")
+    b.push_str("      panels.forEach(function(p){p.hidden=(p.getAttribute('data-cmp-panel')!==idx);});\n")
+    b.push_str("    });});\n")
+    b.push_str("  });\n")
     b.push_str("  root.querySelectorAll('[data-cmp-bind]').forEach(function(inp){\n")
     b.push_str("    var ev=(inp.type==='checkbox'||inp.tagName==='SELECT')?'change':'input';\n")
     b.push_str("    inp.addEventListener(ev,function(){\n")

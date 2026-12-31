@@ -53,7 +53,18 @@ priv fn render_block_ext(blk: std.json.Cursor, kind: str, preset_hint: str, mut 
     if kind == "function_plot" { render_function_plot(blk, mut ctx, mut out); return true }
     if kind == "plot_3d" { render_plot_3d(blk, mut ctx, mut out); return true }
     if kind == "state_machine" { render_state_machine(blk, mut ctx, mut out); return true }
+    if kind == "graph_network" { render_graph_network(blk, mut ctx, mut out); return true }
+    if kind == "vector_field" { render_vector_field(blk, mut ctx, mut out); return true }
     false
+}
+
+pub fn render_embedded_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
+    let raw_kind = cur_str(blk, "type", "")
+    let (kind, _) = normalize_block_kind(raw_kind)
+    if kind == "compose" {
+        return false
+    }
+    render_block(blk, mut ctx, mut out)
 }
 
 priv fn render_block(blk: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) -> bool {
@@ -177,13 +188,23 @@ pub fn compile_json_styled(src: str, theme_override: str, layout: LayoutMode, st
 
 priv fn preprocess_spec_src(trimmed: str, repair_stream: bool) -> (str, bool, Option<str>) {
     if looks_like_dil(trimmed) {
-        if transpile_dil_to_json(trimmed) is .Some(j) {
-            return (j, false, .None)
+        if !repair_stream {
+            if transpile_dil_to_json(trimmed) is .Some(j) {
+                return (j, false, .None)
+            }
+            return (trimmed.clone(), false, .Some("failed to transpile DIL input"))
         }
-        if repair_stream {
-            return (trimmed.clone(), false, .Some("partial DIL input could not be transpiled yet"))
+        let fixed = repair_partial_dil(trimmed)
+        let changed = fixed != trimmed
+        if !changed {
+            if transpile_dil_to_json(trimmed) is .Some(j) {
+                return (j, false, .None)
+            }
         }
-        return (trimmed.clone(), false, .Some("failed to transpile DIL input"))
+        if transpile_dil_to_json(fixed) is .Some(j2) {
+            return (j2, changed, .None)
+        }
+        return (trimmed.clone(), false, .Some("partial DIL input could not be transpiled yet"))
     }
     if repair_stream {
         let repaired = repair_partial_json(trimmed)
@@ -240,7 +261,7 @@ pub fn compile_json_full(
 
     let ctx = ctx_new()
     if was_repaired {
-        ctx.warnings.push("stream JSON auto-repaired for partial preview")
+        ctx.warnings.push("stream input auto-repaired for partial preview")
     }
     let body = std.bytes.Bytes.with_capacity(8192)
     let block_count: u64 = 0
@@ -324,7 +345,7 @@ pub fn compile_json_full(
 
 pub fn catalog_json() -> str {
     let b = std.bytes.Bytes.with_capacity(7168)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.7.0\",\"canonical_count\":47,\"total_entries\":48,\"alias_count\":77,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"density(simple|balanced|compact)\",\"compact(bool)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.8.0\",\"canonical_count\":49,\"total_entries\":50,\"alias_count\":91,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"density(simple|balanced|compact)\",\"compact(bool)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
     b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag scrubbing, legend toggle, annotations, and optional log scale\"},")
@@ -372,7 +393,9 @@ pub fn catalog_json() -> str {
     b.push_str("{\"type\":\"flashcards\",\"use\":\"3D-flip study flashcard deck with Got it/Needs review mastery tracking, shuffle, and keyboard navigation\"},")
     b.push_str("{\"type\":\"function_plot\",\"use\":\"Continuous f(x) calculus plotter with discontinuity splitting, definite integral area shading, derivative tangent scrubber, and live parameter sliders\"},")
     b.push_str("{\"type\":\"plot_3d\",\"use\":\"Orthographic isometric 3D surface mesh z=f(x,y) with back-to-front painter depth sorting, drag-to-orbit yaw/pitch, and parameter sliders\"},")
-    b.push_str("{\"type\":\"state_machine\",\"use\":\"Interactive finite state machine SVG with curved bidirectional arcs, self-loops, clickable event pills, preset sequence stepping, and trace status\"}")
-    b.push_str("],\"aliases_note\":\"77+ shorthand LLM aliases normalized automatically (e.g. table->data_table, bar_chart->bar_compare, pie->donut, calc_formula/formula->slider_calc[formula], dil/custom_ui/micro_app/jsx->compose, monty_hall/monte_carlo/clt/dice->probability_sim, recipe_timer/workout_timer/timer->sync_timer, study_deck/cards/deck->flashcards, math_plot/curve_plot/calculus/f_of_x->function_plot, surface_3d/surface_plot/isometric_3d/math_3d->plot_3d, fsm/automaton/petri/workflow_sim->state_machine).\"}")
+    b.push_str("{\"type\":\"state_machine\",\"use\":\"Interactive finite state machine SVG with curved bidirectional arcs, self-loops, clickable event pills, preset sequence stepping, and trace status\"},")
+    b.push_str("{\"type\":\"graph_network\",\"use\":\"Force-directed draggable node/edge graph with cluster coloring, 1-hop neighbor spotlight, and click-two-nodes shortest-path highlighting\"},")
+    b.push_str("{\"type\":\"vector_field\",\"use\":\"2D dx/dt, dy/dt phase-portrait and RK4 streamline plotter with parameter sliders, built-in presets, and tap-to-seed trajectories\"}")
+    b.push_str("],\"aliases_note\":\"91 shorthand LLM aliases normalized automatically (including force_graph/network_graph/call_graph/dep_graph/knowledge_graph/ast_graph->graph_network, phase_portrait/flow_field/slope_field/ode_phase/streamlines/direction_field->vector_field, plot3d->plot_3d, diagram2d->diagram_2d, math_plot/calculus->function_plot, fsm/automaton->state_machine, dil/jsx->compose, monty_hall/clt->probability_sim, recipe_timer/timer->sync_timer, cards/deck->flashcards).\"}")
     bytes_to_str(b)
 }

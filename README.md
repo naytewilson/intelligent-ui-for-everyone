@@ -1,4 +1,4 @@
-# Intelligent UI for Everyone (`iui` v0.7.0)
+# Intelligent UI for Everyone (`iui` v0.8.0)
 
 **ChatGPT-6-grade interactive visual explanations for every AI assistant—compiled in sub-millisecond pure Blood (`0.0.28`) into zero-dependency, offline, mobile-first HTML.**
 
@@ -6,8 +6,8 @@ When LLMs write raw HTML/CSS from scratch, mobile viewports truncate labels, col
 
 ## Why `iui`?
 
-- **One tiny native binary (~1.6 MiB Linux x86_64, ~1.3 MiB macOS arm64, zero runtime deps, zero FFI):** Runs via CLI (`iui render` / `iui ingest`), native stdio MCP server (`iui mcp`), or zero-dep `npx` Wasm runner (`npm/bin/iui-wasm.mjs` — **full 11-tool + SEP-1865 MCP App parity**).
-- **47 composable visual primitives (48 type entries, 77+ shorthand LLM aliases including `flamegraph`):** Executive KPI grids with area sparklines, interactive comparison explorers, pointer-scrubbable line charts (legend toggle, annotations, log scale), round-cap radial gauges, SVG donuts (auto-rolling >6 slices into `Other`), crosshair scatter plots, heatmaps, algorithmic area-proportional squarified treemaps, clickable dot-grid topology v2/v3 graphs, live slider calculators (`compound`, `projectile`, `transfer`, `color_studio`, safe recursive-descent `formula`), sortable/searchable `data_table` (with dynamic arbitrary-key column inference), `waterfall`/`flamegraph`, `sequence`, `distribution`, `code_diff`, `prose` callouts with `[[var_id|Label]]` tokens, TeX-lite `math_eq`, analytical `diagram_2d` optics/vector diagrams, editable `scenario_table`, `code_walkthrough`, offline `geo_map`, **DIL/JSX `useState` `compose` micro-apps**, **`probability_sim` (Monty Hall / CLT)**, **finish-together `sync_timer`**, **3D-flip `flashcards`**, **continuous calculus `function_plot`** (discontinuity splitting, definite integral shading, live derivative tangent), **orthographic drag-to-orbit `plot_3d`**, and **interactive `state_machine` FSMs**.
+- **One tiny native binary (~1.6 MiB Linux x86_64, ~1.3 MiB macOS arm64, zero runtime deps, zero FFI):** Runs via CLI (`iui render` / `iui ingest` / `iui setup`), native stdio MCP server (`iui mcp`), or zero-account GitHub Release Wasm `npx` runner (`npm/bin/iui-wasm.mjs` — **full 11-tool + SEP-1865 MCP App parity**, zero npm login needed).
+- **49 composable visual primitives (50 type entries, 91 shorthand LLM aliases including `flamegraph`, `force_graph`, `phase_portrait`):** Executive KPI grids with area sparklines, interactive comparison explorers, pointer-scrubbable line charts (legend toggle, annotations, log scale), round-cap radial gauges, SVG donuts (auto-rolling >6 slices into `Other`), crosshair scatter plots, heatmaps, algorithmic area-proportional squarified treemaps, clickable dot-grid topology v2/v3 graphs, live slider calculators (`compound`, `projectile`, `transfer`, `color_studio`, safe recursive-descent `formula`), sortable/searchable `data_table` (with dynamic arbitrary-key column inference), `waterfall`/`flamegraph`, `sequence`, `distribution`, `code_diff`, `prose` callouts with `[[var_id|Label]]` tokens, TeX-lite `math_eq`, analytical `diagram_2d` optics/vector diagrams, editable `scenario_table`, `code_walkthrough`, offline `geo_map`, **unified DIL/JSX `useState` `compose` micro-apps** (`<Tabs>`, `<Block>`, and embedded STEM/chart primitives + token-by-token partial DIL JSX stream repair), **`probability_sim` (Monty Hall / CLT)**, **finish-together `sync_timer`**, **3D-flip `flashcards`**, **continuous calculus `function_plot`**, **orthographic drag-to-orbit `plot_3d`**, **interactive `state_machine` FSMs**, **force-directed `graph_network`** (draggable nodes, 1-hop spotlight, Dijkstra shortest path), and **2D `vector_field`** (RK4 phase-portrait streamlines, parameter sliders, tap-to-seed).
 - **Zero-token tabular ingest (`iui ingest` / MCP `iui_from_data`):** Point `iui` directly at a local `.csv`, `.tsv`, `.jsonl`, or `.json` file so the LLM never burns context copying rows — auto-profiling columns (`min`, `mean`, `p50`, `p95`, `max`) and emitting KPIs, histograms/trends/scatter plots, and a sortable `data_table`.
 - **4-tier depth hierarchy + 5 scoped style presets + 3 density modes:** `default`, `minimal`, `editorial`, `blueprint`, and `high_contrast` scoped strictly to `.iui-root[data-style="..."]` (zero `:root` overrides), persisted `density` (`simple|balanced|compact`), `@media print`, and flush headerless auto-compact inline embeds.
 - **Static-SSR first + tree-shaken local JS + zero `eval()`:** Every visual renders cleanly with JS disabled; 1-block `kpi_grid` inline stays `< 8,000 B`.
@@ -20,10 +20,22 @@ When LLMs write raw HTML/CSS from scratch, mobile viewports truncate labels, col
 
 ## Quick Start
 
-### Install prebuilt binary (or Wasm fallback)
+### One-line install (zero npm account required)
 
 ```sh
-sh scripts/install.sh --binary --tag v0.7.0
+curl -fsSL https://naytewilson.github.io/intelligent-ui-for-everyone/install.sh | sh && ~/.local/bin/iui setup
+```
+
+Or run the zero-dependency Wasm bundle directly from GitHub Releases with `npx` (no npmjs.org publish needed):
+
+```sh
+npx --yes https://github.com/naytewilson/intelligent-ui-for-everyone/releases/latest/download/intelligent-ui-for-everyone.tgz mcp
+```
+
+Or install a pinned release from inside a checkout:
+
+```sh
+sh scripts/install.sh --binary --tag v0.8.0 --setup
 ```
 
 ### Build from source (Blood `0.0.28+`)
@@ -50,7 +62,11 @@ node npm/bin/iui-wasm.mjs mcp
 
 ### Connect as an MCP Server (Antigravity, Claude Code, Codex, Hermes, Cursor)
 
-Point any MCP client at `iui mcp` (native) or `npx intelligent-ui-for-everyone mcp` (Wasm):
+Point any MCP client at `iui mcp` (native) or run `iui setup` to auto-wire Antigravity, Claude Code, Codex, and Cursor non-destructively — or use the zero-account GitHub Release Wasm URL:
+
+```sh
+npx --yes https://github.com/naytewilson/intelligent-ui-for-everyone/releases/latest/download/intelligent-ui-for-everyone.tgz mcp
+```
 
 ```json
 {
@@ -70,7 +86,7 @@ Tools exposed (**11 tools**, `MCP 2025-11-25` & `2026-07-28`):
 - `iui_open_file` — opens `.iui.json` files in the Antigravity custom file viewer.
 - `iui_validate` — validates a spec; pass `strict: true` for visual critic checks (`critic_warnings`).
 - `iui_export` — exports `svg`, `tsv`, `csv`, or `md`.
-- `iui_catalog` — returns the compact 47-primitive catalog (48 type entries, 77+ aliases).
+- `iui_catalog` — returns the compact 49-primitive catalog (50 type entries, 91 aliases).
 - `iui_state_save` / `iui_state_load` / `iui_state_read` — atomic `0600` persistent widget state (app-only save/load, model-visible read).
 - `iui_preferences` — persists user `density` (`simple|balanced|compact`), `style`, and `theme` (`0600` `_prefs.json`).
 - Resource `ui://intelligent-ui/viewer.html` — bundled `@modelcontextprotocol/ext-apps` SDK with live theme sync, `ontoolinputpartial` streaming, anchored steering popover, persistent state, `2× PNG` / `Present` / `Share` (`#spec=`) triad, and one-click **"Open in Side Panel"**.
@@ -98,7 +114,8 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Roadmap
 
-- **v0.7.0 (current):** 47 canonical primitives (48 entries, 77+ aliases), zero-token tabular ingest (`iui ingest` + MCP `iui_from_data`), continuous calculus `function_plot`, orthographic drag-to-orbit `plot_3d`, interactive `state_machine` FSMs, **full 11-tool + SEP-1865 MCP App parity in `wasm/` + `npm/bin/iui-wasm.mjs`**, prebuilt native + Wasm GitHub Releases, Monty Hall round-count fix, `0` `blood lint` advice, and updated GitHub Pages presets.
+- **v0.8.0 (current):** 49 canonical primitives (50 entries, 91 aliases), force-directed `graph_network` (draggable, neighbor spotlight, Dijkstra shortest path), 2D `vector_field` (RK4 streamlines, presets, tap-to-seed), live token-by-token DIL JSX stream repair (`repair_partial_dil`), unified `<iui>` embedding (`<Tabs>`, `<Block>`, and all 49 primitives driven by `useState`), pure-Blood `iui setup` non-destructive MCP auto-wiring, standalone `docs/install.sh` (`curl | sh`), and versionless GitHub Release `.tgz` for zero-npm `npx`.
+- **v0.7.0:** 47 canonical primitives (48 entries, 77+ aliases), zero-token tabular ingest (`iui ingest` + MCP `iui_from_data`), continuous calculus `function_plot`, orthographic drag-to-orbit `plot_3d`, interactive `state_machine` FSMs, **full 11-tool + SEP-1865 MCP App parity in `wasm/` + `npm/bin/iui-wasm.mjs`**.
 - **v0.6.0:** 44 canonical primitives (65+ aliases), DIL/JSX `compose` transpiler, partial-stream JSON repair, `probability_sim`, `sync_timer`, `flashcards`, arbitrary-key `table` inference, flush headerless auto-compact inline embeds, `density` preferences, `@Visualize` export triad.
 - **v0.5.0:** 40 canonical primitives (51+ aliases), `prose`, `math_eq`, `diagram_2d`, `scenario_table`, `code_walkthrough`, `geo_map`, streaming MCP App viewer, persistent widget state.
 

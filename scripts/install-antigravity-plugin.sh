@@ -14,8 +14,8 @@ mkdir -p "$PLUGIN_DIR/skills/intelligent-ui" "$PLUGIN_DIR/rules"
 cat > "$PLUGIN_DIR/plugin.json" <<'EOF'
 {
   "name": "intelligent-ui",
-  "version": "0.7.0",
-  "description": "Zero-dependency pure Blood visual explanation compiler (iui) with 47 primitives, 77+ aliases, zero-token CSV/TSV/JSONL ingest (iui_from_data), function_plot, plot_3d, state_machine, DIL compose transpiler, stream repair, GPT-6 micro-apps, density preferences, streaming MCP App inline views, and 11 stdio MCP tools."
+  "version": "0.8.0",
+  "description": "Zero-dependency pure Blood visual explanation compiler (iui) with 49 primitives, 91 aliases, live DIL JSX stream repair, unified <iui> embedding, graph_network, vector_field, zero-token CSV/TSV/JSONL ingest (iui_from_data), density preferences, streaming MCP App inline views, and 11 stdio MCP tools."
 }
 EOF
 
@@ -35,8 +35,8 @@ cat > "$PLUGIN_DIR/rules/AGENTS.md" <<'EOF'
 
 When the user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, calculus/3D plot, state machine, timeline, or decision matrix, prefer compiling a compact JSON or DIL spec (or calling `iui_from_data` on local CSV/TSV/JSONL files) through the `intelligent-ui` MCP server (`iui_render`, `iui_from_data`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`, `iui_preferences`) instead of improvising raw HTML/CSS by hand.
 
-- Call `iui_catalog` when checking all 47 canonical primitives and 77+ accepted shorthand aliases (including `compose`, `probability_sim`, `sync_timer`, `flashcards`, `function_plot`, `plot_3d`, and `state_machine`).
-- Pass `inline: true` for flush headerless inline conversation rendering (auto-compacts single-block embeds; supports `repair_stream: true` and persistent widget state via `iui_state_save`/`iui_state_load`/`iui_state_read`).
+- Call `iui_catalog` when checking all 49 canonical primitives and 91 accepted shorthand aliases (including `compose`, `function_plot`, `plot_3d`, `state_machine`, `graph_network`, and `vector_field`).
+- Pass `inline: true` for flush headerless inline conversation rendering (auto-compacts single-block embeds; supports `repair_stream: true` for both partial JSON and partial `<iui>` DIL JSX, unified `<Tabs>`/`<Block>` embedding, and persistent widget state via `iui_state_save`/`iui_state_load`/`iui_state_read`).
 - Use `iui_preferences` (`action: "get"|"set"`) to persist user `density` (`simple|balanced|compact`), `style`, and `theme`.
 - Use `iui_open_file` to view saved `.iui.json` specs in the Side Panel.
 - Never invent numbers; mark illustrative data explicitly in `subtitle` or `footnote`.

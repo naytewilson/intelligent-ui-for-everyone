@@ -1,0 +1,354 @@
+namespace iui
+
+// Pure-Blood zero-npm MCP & skill installer (`iui setup`).
+// Non-destructively merges `intelligent-ui` into Antigravity, Claude Code,
+// Codex, and Cursor configs while preserving every existing key and server.
+// Only called from CLI main.blood (never from wasm/wasm.blood).
+
+priv struct SetupOpts {
+    pub home_dir: str
+    pub bin_path: str
+    pub do_agy: bool
+    pub do_claude: bool
+    pub do_codex: bool
+    pub do_cursor: bool
+    pub dry_run: bool
+}
+
+priv fn embedded_skill_md() -> str {
+    "---\nname: intelligent-ui\ndescription: Generate ChatGPT-6-grade interactive, mobile-first visual explanations from conversation context using the `iui` Blood compiler (MCP or CLI). Use whenever a user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, calculus/3D plot, graph network, vector field, timeline, or decision matrix instead of writing raw HTML/CSS by hand.\n---\n\n# Intelligent UI for Everyone (`iui` v0.8.0)\n\nCall `iui_render` (`spec` object or `spec_json` string, or raw `<iui>` / `useState` DIL JSX with `<Tabs>`, `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<Block>` embedding, optional `repair_stream: true`, `inline: true`, `theme`: `auto|dark|light`, `style`, `density`) instead of improvising raw HTML/CSS.\n\nUse `iui_from_data` for zero-token CSV/TSV/JSONL/JSON ingest, `iui_catalog` for all 49 canonical primitives (50 entries, 91 aliases), `iui_validate` (`strict: true`) to audit specs, `iui_export` (`svg|tsv|csv|md`), and `iui_preferences` (`simple|balanced|compact`).\n"
+}
+
+priv fn parse_setup_opts(args: Vec<str>) -> SetupOpts needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let bin_path = std.path.join(home, ".local/bin/iui")
+    let opts = SetupOpts {
+        home_dir: home,
+        bin_path: bin_path,
+        do_agy: false,
+        do_claude: false,
+        do_codex: false,
+        do_cursor: false,
+        dry_run: false,
+    }
+    let any_target = false
+    let i: u64 = 1
+    loop () {
+        if i >= args.len() { break }
+        if flag_opt_val(args, i, "--bin", "--bin") is .Some(v) {
+            opts.bin_path = v
+            i += 2
+            continue()
+        }
+        if flag_opt_val(args, i, "--home", "--home") is .Some(v) {
+            opts.home_dir = v.clone()
+            if opts.bin_path.ends_with("/.local/bin/iui") {
+                opts.bin_path = std.path.join(v, ".local/bin/iui")
+            }
+            i += 2
+            continue()
+        }
+        let a = args[i].clone()
+        if a == "--antigravity" || a == "--agy" { opts.do_agy = true; any_target = true }
+        else if a == "--claude" { opts.do_claude = true; any_target = true }
+        else if a == "--codex" { opts.do_codex = true; any_target = true }
+        else if a == "--cursor" { opts.do_cursor = true; any_target = true }
+        else if a == "--all" {
+            opts.do_agy = true; opts.do_claude = true; opts.do_codex = true; opts.do_cursor = true
+            any_target = true
+        } else if a == "--dry-run" {
+            opts.dry_run = true
+        }
+        i += 1
+        continue()
+    }
+    if !any_target {
+        opts.do_agy = true
+        opts.do_claude = true
+        opts.do_codex = true
+        opts.do_cursor = true
+    }
+    opts
+}
+
+priv fn mcp_server_entry_json(bin_path: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(160)
+    b.push_str("{\"command\":")
+    json_escape_push(mut b, bin_path)
+    b.push_str(",\"args\":[\"mcp\"]}")
+    bytes_to_str(b)
+}
+
+priv fn copy_raw_json_value(mut b: std.bytes.Bytes, val: std.json.Cursor) -> bool {
+    let raw_res = try val.raw()
+    let .Ok(raw) = raw_res else { return false }
+    let s_res = try std.text.from_utf8_slice(raw)
+    match s_res {
+        .Ok(rs) => { b.push_str(rs); true }
+        .Err(std.Malformed) => false
+    }
+}
+
+priv fn read_json_field_key(mut c: std.json.Cursor) -> Option<(str, std.json.Cursor)> {
+    let nxt = c.next_field() catch { std.json.Bad { .. } => return .None }
+    let .Some(f) = nxt else { return .None }
+    let key = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed => return .None }
+    .Some((key, f.value))
+}
+
+priv fn merge_mcp_servers_obj(existing_raw: str, bin_path: str) -> Option<str> {
+    let entry = mcp_server_entry_json(bin_path)
+    let trimmed = existing_raw.trim()
+    if trimmed.is_empty() {
+        return .Some("{\"mcpServers\":{\"intelligent-ui\":${entry}}}\n")
+    }
+    if validate_full_json(std.bytes.of_str(trimmed)) is .Some(_) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(std.bytes.of_str(trimmed))
+    let rk = cur.kind() catch { std.json.Bad { .. } => return .None }
+    if rk != std.json.Kind.Object { return .None }
+    let b = std.bytes.Bytes.with_capacity(trimmed.len() + 192)
+    b.push_byte(123)
+    let count: u64 = 0
+    let found_servers = false
+    loop () {
+        let .Some((key, val)) = read_json_field_key(mut cur) else { break }
+        if count > 0 { b.push_byte(44) }
+        json_escape_push(mut b, key)
+        b.push_byte(58)
+        if key == "mcpServers" {
+            found_servers = true
+            let sk = val.kind() catch { std.json.Bad { .. } => return .None }
+            if sk != std.json.Kind.Object { return .None }
+            let merged = merge_server_map(mut val, entry)
+            let .Some(ms) = merged else { return .None }
+            b.push_str(ms)
+        } else {
+            if !copy_raw_json_value(mut b, val) { return .None }
+        }
+        count += 1
+    }
+    if !found_servers {
+        if count > 0 { b.push_byte(44) }
+        b.push_str("\"mcpServers\":{\"intelligent-ui\":${entry}}")
+    }
+    b.push_str("}\n")
+    .Some(bytes_to_str(b))
+}
+
+priv fn merge_server_map(mut sc: std.json.Cursor, entry_json: str) -> Option<str> {
+    let b = std.bytes.Bytes.with_capacity(256)
+    b.push_byte(123)
+    let count: u64 = 0
+    let replaced = false
+    loop () {
+        let .Some((key, val)) = read_json_field_key(mut sc) else { break }
+        if count > 0 { b.push_byte(44) }
+        json_escape_push(mut b, key)
+        b.push_byte(58)
+        if key == "intelligent-ui" {
+            b.push_str(entry_json)
+            replaced = true
+        } else {
+            if !copy_raw_json_value(mut b, val) { return .None }
+        }
+        count += 1
+    }
+    if !replaced {
+        if count > 0 { b.push_byte(44) }
+        b.push_str("\"intelligent-ui\":${entry_json}")
+    }
+    b.push_byte(125)
+    .Some(bytes_to_str(b))
+}
+
+priv fn toml_escape_str(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 4)
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch == 92 || ch == 34 { b.push_byte(92) }
+        b.push_byte(ch)
+    }
+    bytes_to_str(b)
+}
+
+priv fn upsert_codex_toml(existing: str, bin_path: str) -> str {
+    let section = "[mcp_servers.intelligent-ui]\ncommand = \"${toml_escape_str(bin_path)}\"\nargs = [\"mcp\"]\n"
+    let out = std.bytes.Bytes.with_capacity(existing.len() + section.len() + 16)
+    let skip = false
+    let replaced = false
+    let start: u64 = 0
+    let n = existing.len()
+    for i in 0..(n + 1) {
+        let at_end = i == n
+        let is_nl = !at_end && existing.byte(i) == 10
+        if !at_end && !is_nl { continue() }
+        let line = dc_slice(existing, start, i)
+        let trim = line.trim()
+        if trim.starts_with("[") && trim.ends_with("]") {
+            if trim == "[mcp_servers.intelligent-ui]" {
+                if !replaced {
+                    out.push_str(section)
+                    replaced = true
+                }
+                skip = true
+            } else {
+                skip = false
+                out.push_str(line)
+                if !at_end { out.push_byte(10) }
+            }
+        } else if !skip {
+            out.push_str(line)
+            if !at_end { out.push_byte(10) }
+        }
+        start = i + 1
+    }
+    if !replaced {
+        let cur_s = bytes_to_str(out)
+        let b2 = std.bytes.Bytes.with_capacity(cur_s.len() + section.len() + 4)
+        b2.push_str(cur_s)
+        if !cur_s.is_empty() && !cur_s.ends_with("\n") { b2.push_byte(10) }
+        if !cur_s.is_empty() { b2.push_byte(10) }
+        b2.push_str(section)
+        return bytes_to_str(b2)
+    }
+    bytes_to_str(out)
+}
+
+priv fn setup_write_file(path: str, content: str, mode: u32, dry_run: bool) -> bool needs { std.sys.Fs } {
+    if dry_run { return true }
+    let parent = match std.path.parent_view(path) {
+        .Some(pv) => "${pv}"
+        .None => ""
+    }
+    if !parent.is_empty() {
+        let mk = try std.sys.Fs.make_dir_all(parent)
+        if mk is .Err(std.sys.IoError { .. }) { return false }
+    }
+    let wr = try write_text_mode(path, content, mode)
+    match wr {
+        .Ok(_) => true
+        .Err(std.sys.IoError { .. }) => false
+    }
+}
+
+priv fn setup_read_existing(path: str) -> (bool, str) needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return (false, "") }
+    if !exists { return (true, "") }
+    let txt = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return (false, "")
+        std.Malformed => return (false, "")
+    }
+    (true, txt)
+}
+
+priv fn setup_json_target(path: str, bin_path: str, dry_run: bool) -> (bool, str) needs { std.sys.Fs } {
+    let (rok, existing) = setup_read_existing(path)
+    if !rok { return (false, "could not read existing config") }
+    let .Some(merged) = merge_mcp_servers_obj(existing, bin_path) else {
+        return (false, "existing JSON is malformed or mcpServers is not an object")
+    }
+    if !setup_write_file(path, merged, 0o600, dry_run) {
+        return (false, "failed writing config")
+    }
+    (true, if existing.is_empty() { "created" } else { "updated" })
+}
+
+priv fn setup_antigravity_target(home: str, bin_path: str, dry_run: bool) -> (bool, str) needs { std.sys.Fs } {
+    let pdir = std.path.join(home, ".gemini/config/plugins/intelligent-ui")
+    let plugin_json = "{\n  \"name\": \"intelligent-ui\",\n  \"version\": \"0.8.0\",\n  \"description\": \"Zero-dependency pure Blood visual explanation compiler (iui) with 49 primitives, 91 aliases, live DIL JSX stream repair, unified <iui> primitive embedding, graph_network, vector_field, zero-token CSV/TSV/JSONL ingest (iui_from_data), and 11 stdio MCP tools.\"\n}\n"
+    let mcp_json = "{\n  \"mcpServers\": {\n    \"intelligent-ui\": {\n      \"command\": ${json_escape(bin_path)},\n      \"args\": [\"mcp\", \"--data-dir=$$PLUGIN_DATA\"]\n    }\n  }\n}\n"
+    let rules_md = "# Intelligent UI (`iui` v0.8.0) Plugin Rules\n\nPrefer `iui_render`, `iui_from_data`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`, and `iui_preferences` over hand-written raw HTML/CSS. Supports 49 canonical primitives (50 entries, 91 aliases), live DIL JSX stream repair (`repair_stream: true`), unified `<iui>` embedding (`<Tabs>`, `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<Block>`), and flush headerless compact inline embeds (`inline: true`).\n"
+    let ok1 = setup_write_file(std.path.join(pdir, "plugin.json"), plugin_json, 0o644, dry_run)
+    let ok2 = setup_write_file(std.path.join(pdir, "mcp_config.json"), mcp_json, 0o600, dry_run)
+    let ok3 = setup_write_file(std.path.join(pdir, "rules/AGENTS.md"), rules_md, 0o644, dry_run)
+    let ok4 = setup_write_file(std.path.join(pdir, "skills/intelligent-ui/SKILL.md"), embedded_skill_md(), 0o644, dry_run)
+    if ok1 && ok2 && ok3 && ok4 { (true, "updated") } else { (false, "failed writing plugin files") }
+}
+
+priv fn push_target_json(mut out: std.bytes.Bytes, mut count: u64, name: str, path: str, ok: bool, status: str) {
+    if count > 0 { out.push_byte(44) }
+    out.push_str("{\"target\":")
+    json_escape_push(mut out, name)
+    out.push_str(",\"path\":")
+    json_escape_push(mut out, path)
+    out.push_str(",\"ok\":")
+    out.push_str(if ok { "true" } else { "false" })
+    out.push_str(",\"status\":")
+    json_escape_push(mut out, status)
+    out.push_byte(125)
+    count += 1
+}
+
+priv fn setup_preflight_json(path: str, label: str) -> Option<str> needs { std.sys.Fs } {
+    let (rok, existing) = setup_read_existing(path)
+    if !rok { return .Some("${label}: could not read existing config") }
+    if existing.trim().is_empty() { return .None }
+    if merge_mcp_servers_obj(existing, "iui") is .None {
+        return .Some("${label}: existing JSON is malformed or mcpServers is not an object")
+    }
+    .None
+}
+
+pub fn run_setup_opts(args: Vec<str>) -> (bool, str) needs { std.sys.Fs, std.sys.Env } {
+    let opts = parse_setup_opts(args)
+    if opts.do_claude {
+        if setup_preflight_json(std.path.join(opts.home_dir, ".claude.json"), "claude") is .Some(err) {
+            return (false, "{\"ok\":false,\"version\":\"0.8.0\",\"error\":${json_escape(err)}}")
+        }
+    }
+    if opts.do_cursor {
+        if setup_preflight_json(std.path.join(opts.home_dir, ".cursor/mcp.json"), "cursor") is .Some(err) {
+            return (false, "{\"ok\":false,\"version\":\"0.8.0\",\"error\":${json_escape(err)}}")
+        }
+    }
+    let skill_path = std.path.join(opts.home_dir, ".agents/skills/intelligent-ui/SKILL.md")
+    let out = std.bytes.Bytes.with_capacity(512)
+    let count: u64 = 0
+    let all_ok = true
+    out.push_str("{\"ok\":")
+    let targets = std.bytes.Bytes.with_capacity(512)
+    let sk_ok = setup_write_file(skill_path, embedded_skill_md(), 0o644, opts.dry_run)
+    if !sk_ok { all_ok = false }
+    push_target_json(mut targets, mut count, "skill", skill_path, sk_ok, if sk_ok { "updated" } else { "write failed" })
+    if opts.do_agy {
+        let (ok, st) = setup_antigravity_target(opts.home_dir, opts.bin_path, opts.dry_run)
+        if !ok { all_ok = false }
+        push_target_json(mut targets, mut count, "antigravity", std.path.join(opts.home_dir, ".gemini/config/plugins/intelligent-ui"), ok, st)
+    }
+    if opts.do_claude {
+        let p = std.path.join(opts.home_dir, ".claude.json")
+        let (ok, st) = setup_json_target(p, opts.bin_path, opts.dry_run)
+        if !ok { all_ok = false }
+        push_target_json(mut targets, mut count, "claude", p, ok, st)
+    }
+    if opts.do_cursor {
+        let p = std.path.join(opts.home_dir, ".cursor/mcp.json")
+        let (ok, st) = setup_json_target(p, opts.bin_path, opts.dry_run)
+        if !ok { all_ok = false }
+        push_target_json(mut targets, mut count, "cursor", p, ok, st)
+    }
+    if opts.do_codex {
+        let p = std.path.join(opts.home_dir, ".codex/config.toml")
+        let (rok, existing) = setup_read_existing(p)
+        let ok = rok && setup_write_file(p, upsert_codex_toml(existing, opts.bin_path), 0o600, opts.dry_run)
+        if !ok { all_ok = false }
+        push_target_json(mut targets, mut count, "codex", p, ok, if !rok { "read failed" } else if ok { "updated" } else { "write failed" })
+    }
+    out.push_str(if all_ok { "true" } else { "false" })
+    out.push_str(",\"version\":\"0.8.0\",\"dry_run\":")
+    out.push_str(if opts.dry_run { "true" } else { "false" })
+    out.push_str(",\"bin\":")
+    json_escape_push(mut out, opts.bin_path)
+    out.push_str(",\"targets\":[")
+    out.push_str(bytes_to_str(targets))
+    out.push_str("]}")
+    (all_ok, bytes_to_str(out))
+}
+
+pub fn cmd_setup(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let (ok, receipt) = run_setup_opts(args)
+    print_out("${receipt}\n")
+    if ok { 0 } else { 1 }
+}

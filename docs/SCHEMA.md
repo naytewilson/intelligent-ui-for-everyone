@@ -27,7 +27,7 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 
 ---
 
-## Block Reference (47 Primitives · 48 Type Entries · 77+ Aliases)
+## Block Reference (49 Primitives · 50 Type Entries · 91 Aliases)
 
 | `type` | Key Fields |
 |---|---|
@@ -83,6 +83,8 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 | `function_plot` | `expr?` or `functions: [{ expr, label?, color?, dashed? }]`, `x_range?`, `y_range?`, `samples?`, `params?`, `integral?`, `tangent_at?` |
 | `plot_3d` | `expr`, `x_range?`, `y_range?`, `grid?` (`6..22`), `yaw?`, `pitch?`, `params?` |
 | `state_machine` | `initial?`, `states: [{ id, label?, kind?, x?, y?, detail? }]`, `transitions: [{ from, to, event, guard?, action?, color? }]`, `sequence?` |
+| `graph_network` | `title?`, `directed?`, `highlight_path?: [from, to]`, `nodes: [{ id, label?, group?, weight?, detail?, x?, y? }]`, `edges: [{ source\|from, target\|to, label?, weight?, dashed? }]` |
+| `vector_field` | `title?`, `preset?` (`"pendulum"`\|`"van_der_pol"`\|`"lotka_volterra"`\|`"saddle"`), `dx?`, `dy?`, `x_range?`, `y_range?`, `grid?` (`8..20`), `params?`, `seeds?: [[x, y]]` |
 
 ## Style Presets (`"style"` or `--style`)
 `default` (standard 4-tier depth), `minimal`, `editorial`, `blueprint`, `high_contrast`. Scoped strictly to `.iui-root[data-style="..."]` (zero `:root` overrides).

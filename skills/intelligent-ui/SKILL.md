@@ -38,7 +38,9 @@ Choose the smallest set of primitives that makes the user's answer obvious in 2 
 | Interactive budget / what-if planner | `scenario_table` (editable cells, toggle rows, `SUM`/`COUNT`) |
 | Code execution walkthrough | `code_walkthrough` (highlighted lines, memory cells, var badges) |
 | Spatial / network geo maps | `geo_map` (`world`, `us_regions`, `custom`, Bezier route arcs) |
-| Custom declarative micro-apps (DIL / JSX) | `compose` (or raw `<iui>`/`useState` DIL syntax: `Card`, `Row`, `Stack`, `Grid`, `If`, `Slider`, `Button`, `Toggle`, `Select`, `Stat`, `Progress`, `Bars`, `{{expr}}`) |
+| Custom declarative micro-apps (DIL / JSX) | `compose` (or raw `<iui>`/`useState` DIL syntax with `<Tabs>`, `<Block>`, and embedded `<FunctionPlot>`, `<Plot3D>`, `<GraphNetwork>`, `<VectorField>`, `<LineChart>`, `<DataTable>` + live `repair_stream`) |
+| Force-directed graphs & call/dep networks | `graph_network` (draggable nodes, cluster coloring, 1-hop spotlight, Dijkstra shortest path) |
+| 2D ODE phase portraits & flow fields | `vector_field` (presets `pendulum`, `van_der_pol`, `lotka_volterra`, `saddle`, RK4 streamlines, tap-to-seed) |
 | Probability & Monte Carlo simulators | `probability_sim` (`monty_hall`, `clt`, `dice`, `custom`) |
 | Synchronized multi-track timers | `sync_timer` (`finish_together`, `sequential`, speed multiplier, scalable checklist) |
 | Interactive study flashcards | `flashcards` (3D flip, `Got it`/`Needs review`, shuffle, keyboard nav) |
@@ -51,7 +53,7 @@ Choose the smallest set of primitives that makes the user's answer obvious in 2 
 ## Execution Workflow
 
 1. **Extract exact context:** Never invent numbers. Mark illustrative data explicitly in `subtitle` or `footnote`. If comparing across measurement methodologies (e.g., macOS `vmmap` vs. Linux `PSS + Swap`), state it in `footnote`.
-2. **Call `iui_catalog`** if you need a quick refresher on all 47 canonical primitives (48 type entries, 77+ shorthand aliases), style presets (`default|minimal|editorial|blueprint|high_contrast`), density modes (`simple|balanced|compact`), and fields.
+2. **Call `iui_catalog`** if you need a quick refresher on all 49 canonical primitives (50 type entries, 91 shorthand aliases), style presets (`default|minimal|editorial|blueprint|high_contrast`), density modes (`simple|balanced|compact`), and fields.
 3. **Validate complex specs with `iui_validate({ spec, strict: true })`** (or `iui validate --strict`) to catch math drift, donut >6 slices, long KPI labels, inline height >450px, and transfer efficiency `<= 0`.
 4. **Choose the inline, Side Panel, or export path:**
    - **Native Inline MCP App (default in Antigravity / MCP Apps hosts):** Call `iui_render({ spec: { title, subtitle, style?, density?, sections: [...] }, inline: true })` (or omit `title`/`eyebrow`/`subtitle` for a flush headerless, auto-compacted inline embed; pass `repair_stream: true` for partial streaming JSON previews). `include_html` defaults to `false` when `inline: true` to save context tokens. The viewer supports two-way steering (`Attach context`, `Ask agent`, `Simple` density toggle persisted via `iui_preferences`, 2× `PNG` export, `Present` slide bar, `Share` `#spec=` URL, SVG/HTML downloads, `Copy MD`) and enforces CSP that blocks remote `https://` images inline — use inline SVG or `data:` URIs inline.

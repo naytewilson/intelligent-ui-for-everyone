@@ -1,0 +1,55 @@
+{
+  "eyebrow": "iui v0.8.0 · Zero-npm · Unified DIL + STEM",
+  "title": "Intelligent UI v0.8.0 Showcase",
+  "subtitle": "Unified <iui> DIL embedding, live stream repair, force-directed graph_network, and RK4 vector_field.",
+  "footnote": "Compiled deterministically by pure Blood 0.0.28 with zero external deps and zero eval().",
+  "sections": [
+    {
+      "title": "Force-Directed Architecture Graph",
+      "subtitle": "Drag nodes, spotlight 1-hop neighbors, or switch to Path mode for Dijkstra shortest path.",
+      "blocks": [
+        {
+          "type": "graph_network",
+          "title": "iui Blood Module Dependency Graph",
+          "directed": true,
+          "highlight_path": ["main", "wasm"],
+          "nodes": [
+            {"id": "main", "label": "main.blood", "group": "cli", "weight": 1.6, "detail": "CLI & subcommand router"},
+            {"id": "setup", "label": "setup.blood", "group": "cli", "detail": "Zero-npm MCP auto-wiring"},
+            {"id": "mcp", "label": "mcp.blood", "group": "mcp", "weight": 1.4, "detail": "11-tool SEP-1865 stdio server"},
+            {"id": "comp", "label": "compiler", "group": "core", "weight": 2.1, "detail": "Validator, dispatcher & CSP"},
+            {"id": "dil", "label": "dil_compose", "group": "core", "weight": 1.5, "detail": "JSX transpiler & stream repair"},
+            {"id": "stem", "label": "render_stem", "group": "render", "detail": "Calculus, 3D mesh & FSM"},
+            {"id": "fg", "label": "field_graph", "group": "render", "detail": "graph_network & vector_field"},
+            {"id": "wasm", "label": "iui.wasm", "group": "edge", "weight": 1.8, "detail": "Zero-import browser/npx module"}
+          ],
+          "edges": [
+            {"source": "main", "target": "setup", "label": "setup"},
+            {"source": "main", "target": "mcp", "label": "mcp"},
+            {"source": "main", "target": "comp", "label": "render"},
+            {"source": "mcp", "target": "comp"},
+            {"source": "comp", "target": "dil", "label": "transpile"},
+            {"source": "comp", "target": "stem"},
+            {"source": "comp", "target": "fg"},
+            {"source": "comp", "target": "wasm", "label": "export"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "2D ODE Phase Portrait",
+      "subtitle": "Damped pendulum dx/dt = y, dy/dt = -sin(x) - mu*y with live RK4 streamlines.",
+      "blocks": [
+        {
+          "type": "vector_field",
+          "title": "Damped Pendulum Phase Portrait",
+          "preset": "pendulum",
+          "x_range": [-4.5, 4.5],
+          "y_range": [-3.0, 3.0],
+          "grid": 14,
+          "seeds": [[-3.2, 1.8], [2.4, -1.6], [-0.8, 1.4]]
+        }
+      ]
+    }
+  ]
+}

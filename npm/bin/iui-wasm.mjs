@@ -9,7 +9,7 @@ import readline from 'node:readline';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const MAX_STATE_BYTES = 65536;
 const MAX_STATE_FILES = 128;
 const VALID_DENSITIES = new Set(['simple', 'balanced', 'compact']);
@@ -274,6 +274,14 @@ function parseFlags(args) {
     if (a === '--repair-stream') { opts.repairStream = true; continue; }
     if (a === '--strict') { opts.strict = true; continue; }
     if (a === '--spec-only') { opts.specOnly = true; continue; }
+    if (a === '--all') { opts.all = true; continue; }
+    if (a === '--antigravity' || a === '--agy') { opts.antigravity = true; continue; }
+    if (a === '--claude') { opts.claude = true; continue; }
+    if (a === '--codex') { opts.codex = true; continue; }
+    if (a === '--cursor') { opts.cursor = true; continue; }
+    if (a === '--dry-run') { opts.dryRun = true; continue; }
+    if (a === '--bin') { opts.bin = args[++i]; continue; }
+    if (a === '--home') { opts.home = args[++i]; continue; }
     opts.pos.push(a);
   }
   return opts;
@@ -289,6 +297,7 @@ function usageText() {
     '  iui validate [spec.json|-] [--strict]',
     '  iui export [spec.json|-] --format svg|tsv|csv|md [-o out]',
     '  iui bench [spec.json|-] [--iters N] [--theme auto|dark|light] [--layout standalone|inline] [--style default|minimal|editorial|blueprint|high_contrast]',
+    '  iui setup [--all|--antigravity|--claude|--codex|--cursor] [--bin <path>] [--home <dir>] [--dry-run]',
     '  iui catalog',
     '  iui mcp [--data-dir <dir>]',
     '  iui version',
@@ -679,6 +688,86 @@ function handleMcpMessage(exports, msg, dataDir) {
   return mcpErr(id, -32601, `method not found: ${method}`);
 }
 
+function writeFileAtomic(filePath, content, mode) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  writeAtomic(filePath, content, mode);
+}
+
+function cmdSetup(args) {
+  const f = parseFlags(args);
+  const homeDir = f.home || os.homedir();
+  const launcherBin = f.bin || path.join(homeDir, '.local', 'bin', 'iui');
+  const anyTarget = Boolean(f.antigravity || f.claude || f.codex || f.cursor || f.all);
+  const doAgy = f.all || f.antigravity || !anyTarget;
+  const doClaude = f.all || f.claude || !anyTarget;
+  const doCodex = f.all || f.codex || !anyTarget;
+  const doCursor = f.all || f.cursor || !anyTarget;
+  const dryRun = Boolean(f.dryRun);
+  const isWasmCmd = launcherBin.endsWith('.mjs');
+  const entry = isWasmCmd
+    ? { command: 'node', args: [launcherBin, 'mcp'] }
+    : { command: launcherBin, args: ['mcp'] };
+  const skillMd = '---\nname: intelligent-ui\ndescription: Generate ChatGPT-6-grade interactive, mobile-first visual explanations using iui (MCP or CLI).\n---\n\n# Intelligent UI for Everyone (iui v0.8.0)\n\nCall `iui_render`, `iui_from_data`, `iui_catalog`, `iui_validate`, `iui_export`, and `iui_preferences` instead of raw HTML/CSS.\n';
+  const targets = [];
+  let allOk = true;
+  const skillPath = path.join(homeDir, '.agents', 'skills', 'intelligent-ui', 'SKILL.md');
+  try {
+    if (!dryRun) writeFileAtomic(skillPath, skillMd, 0o644);
+    targets.push({ target: 'skill', path: skillPath, ok: true, status: 'updated' });
+  } catch (err) {
+    allOk = false;
+    targets.push({ target: 'skill', path: skillPath, ok: false, status: err.message });
+  }
+  const upsertJson = (target, fp) => {
+    try {
+      const existed = fs.existsSync(fp);
+      const parsed = existed ? JSON.parse(fs.readFileSync(fp, 'utf8') || '{}') : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON root must be an object');
+      const prev = parsed.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+      parsed.mcpServers = { ...prev, 'intelligent-ui': entry };
+      if (!dryRun) writeFileAtomic(fp, JSON.stringify(parsed, null, 2) + '\n', 0o600);
+      targets.push({ target, path: fp, ok: true, status: existed ? 'updated' : 'created' });
+    } catch (err) {
+      allOk = false;
+      targets.push({ target, path: fp, ok: false, status: err.message });
+    }
+  };
+  if (doAgy) {
+    const pdir = path.join(homeDir, '.gemini', 'config', 'plugins', 'intelligent-ui');
+    try {
+      if (!dryRun) {
+        writeFileAtomic(path.join(pdir, 'plugin.json'), JSON.stringify({ name: 'intelligent-ui', version: VERSION, description: 'iui v0.8.0 MCP plugin (49 primitives, 91 aliases, 11 tools).' }, null, 2) + '\n', 0o644);
+        writeFileAtomic(path.join(pdir, 'mcp_config.json'), JSON.stringify({ mcpServers: { 'intelligent-ui': { command: entry.command, args: [...entry.args, '--data-dir=${PLUGIN_DATA}'] } } }, null, 2) + '\n', 0o600);
+        writeFileAtomic(path.join(pdir, 'rules', 'AGENTS.md'), '# Intelligent UI (iui v0.8.0)\n\nPrefer `iui_render` and `iui_from_data` over hand-written raw HTML/CSS.\n', 0o644);
+        writeFileAtomic(path.join(pdir, 'skills', 'intelligent-ui', 'SKILL.md'), skillMd, 0o644);
+      }
+      targets.push({ target: 'antigravity', path: pdir, ok: true, status: 'updated' });
+    } catch (err) {
+      allOk = false;
+      targets.push({ target: 'antigravity', path: pdir, ok: false, status: err.message });
+    }
+  }
+  if (doClaude) upsertJson('claude', path.join(homeDir, '.claude.json'));
+  if (doCursor) upsertJson('cursor', path.join(homeDir, '.cursor', 'mcp.json'));
+  if (doCodex) {
+    const cp = path.join(homeDir, '.codex', 'config.toml');
+    try {
+      const prev = fs.existsSync(cp) ? fs.readFileSync(cp, 'utf8') : '';
+      const esc = (s) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const sec = `[mcp_servers.intelligent-ui]\ncommand = "${esc(entry.command)}"\nargs = [${entry.args.map((x) => `"${esc(x)}"`).join(', ')}]\n`;
+      const cleaned = prev.replace(/\[mcp_servers\.intelligent-ui\][\s\S]*?(?=\n\[|$)/g, '').trimEnd();
+      const next = cleaned ? `${cleaned}\n\n${sec}` : sec;
+      if (!dryRun) writeFileAtomic(cp, next, 0o600);
+      targets.push({ target: 'codex', path: cp, ok: true, status: 'updated' });
+    } catch (err) {
+      allOk = false;
+      targets.push({ target: 'codex', path: cp, ok: false, status: err.message });
+    }
+  }
+  process.stdout.write(JSON.stringify({ ok: allOk, version: VERSION, dry_run: dryRun, bin: launcherBin, targets }) + '\n');
+  return allOk ? 0 : 1;
+}
+
 function cmdMcp(exports, args) {
   const f = parseFlags(args);
   const dataDir = resolveDataDir(f.dataDir);
@@ -728,6 +817,7 @@ async function main() {
   if (cmd === 'validate') { process.exitCode = cmdValidate(wasm.exports, args); return; }
   if (cmd === 'export') { process.exitCode = cmdExport(wasm.exports, args); return; }
   if (cmd === 'bench') { process.exitCode = cmdBench(wasm.exports, args); return; }
+  if (cmd === 'setup') { process.exitCode = cmdSetup(args); return; }
   if (cmd === 'mcp') { cmdMcp(wasm.exports, args); return; }
 
   process.stderr.write(`iui: unknown subcommand '${cmd}'\n`);

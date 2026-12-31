@@ -11,7 +11,7 @@ priv fn print_out(s: str) needs { std.sys.Stdio } {
 }
 
 priv fn usage_text() -> str {
-    "iui 0.7.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json|app.dil] [-o out.html] [--theme auto|dark|light] [--style default|minimal|editorial|blueprint|high_contrast] [--density simple|balanced|compact] [--inline] [--repair-stream]\n  iui ingest [data.csv|tsv|jsonl|json|-] [-o out.html] [--spec-only] [--format auto|csv|tsv|jsonl|json] [--title \"...\"] [--max-rows N] [--theme auto|dark|light] [--style ...] [--density ...] [--inline]\n  iui validate [spec.json] [--strict]\n  iui export [spec.json] --format svg|tsv|csv|md [-o out]\n  iui bench [spec.json|-] [--iters N] [--theme auto|dark|light] [--layout standalone|inline] [--style default|minimal|editorial|blueprint|high_contrast]\n  iui catalog\n  iui mcp [--data-dir <dir>]\n  iui version\n"
+    "iui 0.8.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json|app.dil] [-o out.html] [--theme auto|dark|light] [--style default|minimal|editorial|blueprint|high_contrast] [--density simple|balanced|compact] [--inline] [--repair-stream]\n  iui ingest [data.csv|tsv|jsonl|json|-] [-o out.html] [--spec-only] [--format auto|csv|tsv|jsonl|json] [--title \"...\"] [--max-rows N] [--theme auto|dark|light] [--style ...] [--density ...] [--inline]\n  iui validate [spec.json] [--strict]\n  iui export [spec.json] --format svg|tsv|csv|md [-o out]\n  iui bench [spec.json|-] [--iters N] [--theme auto|dark|light] [--layout standalone|inline] [--style default|minimal|editorial|blueprint|high_contrast]\n  iui setup [--all|--antigravity|--claude|--codex|--cursor] [--bin <path>] [--home <dir>] [--dry-run]\n  iui catalog\n  iui mcp [--data-dir <dir>]\n  iui version\n"
 }
 
 priv fn read_input_source(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -453,6 +453,9 @@ pub fn main() -> u8 {
         if cmd == "bench" {
             return cmd_bench(args)
         }
+        if cmd == "setup" {
+            return cmd_setup(args)
+        }
         if cmd == "catalog" {
             print_out("${catalog_json()}\n")
             return 0
@@ -461,7 +464,7 @@ pub fn main() -> u8 {
             return cmd_mcp(args)
         }
         if cmd == "version" || cmd == "--version" || cmd == "-V" {
-            print_out("iui 0.7.0\n")
+            print_out("iui 0.8.0\n")
             return 0
         }
         if cmd == "help" || cmd == "--help" || cmd == "-h" {

@@ -1,0 +1,690 @@
+namespace iui
+
+// Force-directed graph_network & 2D vector_field (RK4 phase-portrait) primitives.
+// Pure Blood 0.0.28, zero eval()/new Function(), deterministic SSR, unique id/name
+// on every form control, compact 390x844 and <agent-embed> inline geometry.
+
+pub const CSS_GRAPH_NETWORK: u64 = 4294967296
+pub const CSS_VECTOR_FIELD: u64 = 8589934592
+pub const FEAT_GRAPH_NETWORK: u64 = 68719476736
+pub const FEAT_VECTOR_FIELD: u64 = 137438953472
+
+priv struct GnNode {
+    pub id: str
+    pub label: str
+    pub group: str
+    pub detail: str
+    pub weight: f64
+    pub x: f64
+    pub y: f64
+    pub fixed: bool
+    pub color: str
+}
+
+priv struct GnEdge {
+    pub from: str
+    pub to: str
+    pub from_idx: i64
+    pub to_idx: i64
+    pub label: str
+    pub weight: f64
+    pub dashed: bool
+}
+
+@derive(Copy)
+priv struct VfSeed {
+    pub x: f64
+    pub y: f64
+}
+
+priv fn gn_find_node(nodes: Vec<GnNode>, id: str) -> i64 {
+    for i in 0..nodes.len() {
+        if nodes[i].id == id {
+            return i.to_i64()
+        }
+    }
+    -1
+}
+
+priv fn gn_group_color(groups: Vec<str>, grp: str) -> str {
+    let idx: u64 = 0
+    for i in 0..groups.len() {
+        if groups[i] == grp {
+            idx = i
+            break
+        }
+    }
+    palette_hex(idx)
+}
+
+priv fn gn_parse_nodes(c: std.json.Cursor, mut groups: Vec<str>) -> Vec<GnNode> {
+    let out = Vec.new<GnNode>()
+    let .Some(cur) = cur_opt_field(c, "nodes") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 36 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "n${i}")
+        let label = cur_str(el, "label", id)
+        let grp = cur_str(el, "group", "core")
+        let dup = for gi in 0..groups.len() {
+            if groups[gi] == grp { break true }
+        } else { false }
+        if !dup { groups.push(grp.clone()) }
+        let has_x = cur_opt_field(el, "x") is .Some(_)
+        let has_y = cur_opt_field(el, "y") is .Some(_)
+        let fixed = has_x && has_y
+        let w = cur_f64(el, "weight", 1.0)
+        out.push(GnNode {
+            id: id,
+            label: label,
+            group: grp.clone(),
+            detail: cur_str(el, "detail", ""),
+            weight: if w > 0.2 { w } else { 1.0 },
+            x: cur_f64(el, "x", 300.0),
+            y: cur_f64(el, "y", 140.0),
+            fixed: fixed,
+            color: gn_group_color(groups, grp),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn gn_parse_edges(c: std.json.Cursor, nodes: Vec<GnNode>) -> Vec<GnEdge> {
+    let out = Vec.new<GnEdge>()
+    let .Some(cur) = cur_opt_field(c, "edges") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 80 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let from_id = cur_str(el, "source", cur_str(el, "from", ""))
+        let to_id = cur_str(el, "target", cur_str(el, "to", ""))
+        let fi = gn_find_node(nodes, from_id)
+        let ti = gn_find_node(nodes, to_id)
+        if fi < 0 || ti < 0 || fi == ti {
+            i += 1
+            continue()
+        }
+        let w = cur_f64(el, "weight", 1.0)
+        out.push(GnEdge {
+            from: from_id,
+            to: to_id,
+            from_idx: fi,
+            to_idx: ti,
+            label: cur_str(el, "label", ""),
+            weight: if w > 0.01 { w } else { 1.0 },
+            dashed: cur_bool(el, "dashed", false),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn gn_seed_positions(mut nodes: Vec<GnNode>) {
+    let n = nodes.len()
+    if n == 0 { return }
+    let tau = 6.283185307179586
+    for i in 0..n {
+        if nodes[i].fixed { continue() }
+        let ang = tau * i.to_f64() / n.to_f64() - 1.5707963
+        nodes[i].x = 300.0 + std.f64.cos(ang) * 168.0
+        nodes[i].y = 140.0 + std.f64.sin(ang) * 86.0
+    }
+}
+
+priv fn gn_clamp_node(mut node: GnNode) {
+    if node.x < 54.0 { node.x = 54.0 }
+    if node.x > 546.0 { node.x = 546.0 }
+    if node.y < 32.0 { node.y = 32.0 }
+    if node.y > 248.0 { node.y = 248.0 }
+}
+
+priv fn gn_layout_step(mut nodes: Vec<GnNode>, edges: Vec<GnEdge>, k: f64, temp: f64) {
+    let n = nodes.len()
+    let dx_acc = Vec.new<f64>()
+    let dy_acc = Vec.new<f64>()
+    for _ in 0..n { dx_acc.push(0.0); dy_acc.push(0.0) }
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let dx = nodes[i].x - nodes[j].x
+            let dy = nodes[i].y - nodes[j].y
+            let d = std.f64.max(1.0, std.f64.sqrt(dx * dx + dy * dy))
+            let rep = (k * k) / d
+            let fx = (dx / d) * rep
+            let fy = (dy / d) * rep
+            dx_acc[i] = dx_acc[i] + fx
+            dy_acc[i] = dy_acc[i] + fy
+            dx_acc[j] = dx_acc[j] - fx
+            dy_acc[j] = dy_acc[j] - fy
+        }
+    }
+    for ei in 0..edges.len() {
+        let u = edges[ei].from_idx.to_u64()
+        let v = edges[ei].to_idx.to_u64()
+        let dx = nodes[u].x - nodes[v].x
+        let dy = nodes[u].y - nodes[v].y
+        let d = std.f64.max(1.0, std.f64.sqrt(dx * dx + dy * dy))
+        let att = (d * d) / k
+        let fx = (dx / d) * att * 0.55
+        let fy = (dy / d) * att * 0.55
+        dx_acc[u] = dx_acc[u] - fx
+        dy_acc[u] = dy_acc[u] - fy
+        dx_acc[v] = dx_acc[v] + fx
+        dy_acc[v] = dy_acc[v] + fy
+    }
+    for i in 0..n {
+        if nodes[i].fixed { continue() }
+        let gx = (300.0 - nodes[i].x) * 0.06
+        let gy = (140.0 - nodes[i].y) * 0.09
+        let vx = dx_acc[i] + gx
+        let vy = dy_acc[i] + gy
+        let mag = std.f64.max(0.001, std.f64.sqrt(vx * vx + vy * vy))
+        let step = if mag < temp { mag } else { temp }
+        nodes[i].x = nodes[i].x + (vx / mag) * step
+        nodes[i].y = nodes[i].y + (vy / mag) * step
+        gn_clamp_node(mut nodes[i])
+    }
+}
+
+priv fn gn_layout(mut nodes: Vec<GnNode>, edges: Vec<GnEdge>) {
+    let n = nodes.len()
+    if n <= 1 { return }
+    gn_seed_positions(mut nodes)
+    let k = std.f64.sqrt((460.0 * 200.0) / n.to_f64()) * 0.92
+    for it in 0..48 {
+        let temp = 28.0 * (1.0 - it.to_f64() / 48.0) + 1.5
+        gn_layout_step(mut nodes, edges, k, temp)
+    }
+}
+
+priv fn gn_shortest_path(nodes: Vec<GnNode>, edges: Vec<GnEdge>, start_id: str, end_id: str, directed: bool) -> Vec<u64> {
+    let path = Vec.new<u64>()
+    let s = gn_find_node(nodes, start_id)
+    let t = gn_find_node(nodes, end_id)
+    let n = nodes.len()
+    if s < 0 || t < 0 || n == 0 { return path }
+    let dist = Vec.new<f64>()
+    let prev = Vec.new<i64>()
+    let used = Vec.new<bool>()
+    for _ in 0..n { dist.push(1e12); prev.push(-1); used.push(false) }
+    dist[s.to_u64()] = 0.0
+    for _ in 0..n {
+        let best: i64 = -1
+        let best_d: f64 = 1e11
+        for i in 0..n {
+            if !used[i] && dist[i] < best_d {
+                best_d = dist[i]
+                best = i.to_i64()
+            }
+        }
+        if best < 0 || best == t { break }
+        let u = best.to_u64()
+        used[u] = true
+        for ei in 0..edges.len() {
+            let e = edges[ei]
+            let a = e.from_idx.to_u64()
+            let b = e.to_idx.to_u64()
+            if a == u && dist[u] + e.weight < dist[b] {
+                dist[b] = dist[u] + e.weight
+                prev[b] = best
+            }
+            if !directed && b == u && dist[u] + e.weight < dist[a] {
+                dist[a] = dist[u] + e.weight
+                prev[a] = best
+            }
+        }
+    }
+    if dist[t.to_u64()] >= 1e11 { return path }
+    let rev = Vec.new<u64>()
+    let cur = t
+    while cur >= 0 && rev.len() <= n {
+        rev.push(cur.to_u64())
+        cur = prev[cur.to_u64()]
+    }
+    let idx = rev.len()
+    while idx > 0 {
+        idx -= 1
+        path.push(rev[idx])
+    }
+    path
+}
+
+priv fn gn_edge_in_path(path: Vec<u64>, u: u64, v: u64, directed: bool) -> bool {
+    if path.len() < 2 { return false }
+    for i in 0..(path.len() - 1) {
+        let a = path[i]
+        let b = path[i + 1]
+        if a == u && b == v { return true }
+        if !directed && a == v && b == u { return true }
+    }
+    false
+}
+
+priv fn gn_node_in_path(path: Vec<u64>, idx: u64) -> bool {
+    for i in 0..path.len() {
+        if path[i] == idx { return true }
+    }
+    false
+}
+
+priv fn gn_cfg_json(nodes: Vec<GnNode>, edges: Vec<GnEdge>, directed: bool, path: Vec<u64>) -> str {
+    let b = std.bytes.Bytes.with_capacity(512)
+    b.push_str("{\"directed\":")
+    b.push_str(if directed { "true" } else { "false" })
+    b.push_str(",\"nodes\":[")
+    for i in 0..nodes.len() {
+        if i > 0 { b.push_byte(44) }
+        b.push_str("{\"id\":")
+        json_escape_push(mut b, nodes[i].id)
+        b.push_str(",\"label\":")
+        json_escape_push(mut b, nodes[i].label)
+        b.push_str(",\"group\":")
+        json_escape_push(mut b, nodes[i].group)
+        b.push_str(",\"detail\":")
+        json_escape_push(mut b, nodes[i].detail)
+        b.push_str(",\"x\":${fmt_f1(nodes[i].x)},\"y\":${fmt_f1(nodes[i].y)}}")
+    }
+    b.push_str("],\"edges\":[")
+    for i in 0..edges.len() {
+        if i > 0 { b.push_byte(44) }
+        b.push_str("{\"u\":${edges[i].from_idx},\"v\":${edges[i].to_idx},\"w\":${fmt_clean(edges[i].weight)},\"label\":")
+        json_escape_push(mut b, edges[i].label)
+        b.push_byte(125)
+    }
+    b.push_str("],\"init_path\":[")
+    for i in 0..path.len() {
+        if i > 0 { b.push_byte(44) }
+        b.push_u64(path[i])
+    }
+    b.push_str("]}")
+    bytes_to_str(b)
+}
+
+priv fn gn_next_pair_str(mut a: std.json.Cursor) -> Option<str> {
+    let nxt = try a.next_elem()
+    let .Ok(.Some(el)) = nxt else { return .None }
+    let sv = try el.as_str()
+    match sv {
+        .Ok(val) => .Some(val)
+        .Err(std.json.Bad { .. }) => .None
+    }
+}
+
+priv fn gn_parse_highlight_pair(c: std.json.Cursor) -> (str, str) {
+    let .Some(ac) = cur_opt_field(c, "highlight_path") else { return ("", "") }
+    let a = ac
+    let .Some(s) = gn_next_pair_str(mut a) else { return ("", "") }
+    let .Some(t) = gn_next_pair_str(mut a) else { return ("", "") }
+    (s, t)
+}
+
+priv fn gn_render_edge_svg(e: GnEdge, ei: u64, nodes: Vec<GnNode>, base: str, directed: bool, in_path: bool, dim_any: bool, mut out: std.bytes.Bytes) {
+    let u = e.from_idx.to_u64()
+    let v = e.to_idx.to_u64()
+    let x1 = nodes[u].x
+    let y1 = nodes[u].y
+    let x2 = nodes[v].x
+    let y2 = nodes[v].y
+    let stroke = if in_path { "var(--iui-green)" } else { "var(--iui-dim)" }
+    let sw = if in_path { "2.4" } else { "1.3" }
+    let op = if dim_any && !in_path { "0.18" } else if in_path { "1" } else { "0.6" }
+    let dash = if e.dashed { " stroke-dasharray=\"4 3\"" } else { "" }
+    let mk = if directed { " marker-end=\"url(#${base}-arr)\"" } else { "" }
+    let mx = (x1 + x2) * 0.5
+    let my = (y1 + y2) * 0.5 - 5.0
+    out.push_str("<g class=\"iui-gn-edge\" data-gn-edge=\"${ei}\" data-u=\"${u}\" data-v=\"${v}\" data-path=\"${if in_path { "1" } else { "0" }}\" opacity=\"${op}\">")
+    out.push_str("<line x1=\"${fmt_f1(x1)}\" y1=\"${fmt_f1(y1)}\" x2=\"${fmt_f1(x2)}\" y2=\"${fmt_f1(y2)}\" stroke=\"${stroke}\" stroke-width=\"${sw}\"${dash}${mk}/>")
+    if !e.label.is_empty() {
+        out.push_str("<text x=\"${fmt_f1(mx)}\" y=\"${fmt_f1(my)}\" text-anchor=\"middle\" font-size=\"8.5\" fill=\"var(--iui-dim)\">${html_escape(e.label)}</text>")
+    }
+    out.push_str("</g>")
+}
+
+priv fn gn_render_node_svg(nd: GnNode, ni: u64, in_path: bool, dim_any: bool, mut out: std.bytes.Bytes) {
+    let r = if nd.weight >= 2.0 { 16.0 } else if nd.weight >= 1.4 { 14.0 } else { 12.0 }
+    let op = if dim_any && !in_path { "0.28" } else { "1" }
+    let ring = if in_path { " stroke=\"var(--iui-green)\" stroke-width=\"2.6\"" } else { " stroke=\"var(--iui-paper)\" stroke-width=\"1.6\"" }
+    out.push_str("<g class=\"iui-gn-node\" data-gn-node=\"${ni}\" data-gn-id=\"${html_escape(nd.id)}\" data-path=\"${if in_path { "1" } else { "0" }}\" transform=\"translate(${fmt_f1(nd.x)},${fmt_f1(nd.y)})\" opacity=\"${op}\">")
+    out.push_str("<circle r=\"${fmt_f1(r)}\" fill=\"${nd.color}\"${ring}/>")
+    out.push_str("<text y=\"${fmt_f1(r + 11.0)}\" text-anchor=\"middle\" font-size=\"9.5\" font-weight=\"600\" fill=\"var(--iui-ink)\">${html_escape(nd.label)}</text></g>")
+}
+
+pub fn render_graph_network(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_GRAPH_NETWORK | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_GRAPH_NETWORK)
+    let title = cur_str(c, "title", "Network Graph")
+    let directed = cur_bool(c, "directed", true)
+    let groups = Vec.new<str>()
+    let nodes = gn_parse_nodes(c, mut groups)
+    let edges = gn_parse_edges(c, nodes)
+    gn_layout(mut nodes, edges)
+    let (hp_s, hp_t) = gn_parse_highlight_pair(c)
+    let init_path = if !hp_s.is_empty() && !hp_t.is_empty() {
+        gn_shortest_path(nodes, edges, hp_s, hp_t, directed)
+    } else {
+        Vec.new<u64>()
+    }
+    let dim_any = init_path.len() >= 2
+    let base = ctx_next_id(mut ctx, "gn")
+    let cfg = gn_cfg_json(nodes, edges, directed, init_path)
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-fg-card\" data-iui-graph=\"${html_escape(cfg)}\">")
+    out.push_str("<div class=\"iui-between iui-fg-head\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<div class=\"iui-gn-tools\"><button type=\"button\" class=\"iui-gn-btn\" data-gn-mode=\"spot\" aria-pressed=\"true\">Spotlight</button><button type=\"button\" class=\"iui-gn-btn\" data-gn-mode=\"path\" aria-pressed=\"false\">Path</button><button type=\"button\" class=\"iui-gn-btn iui-gn-ghost\" data-gn-reset>Reset</button></div></div>")
+    out.push_str("<svg class=\"iui-fg-svg iui-gn-svg\" data-gn-svg viewBox=\"0 0 600 280\" role=\"img\" aria-label=\"${html_escape(title)}\">")
+    out.push_str("<defs><marker id=\"${base}-arr\" viewBox=\"0 0 8 8\" refX=\"18\" refY=\"4\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L7,4 L0,7 Z\" fill=\"var(--iui-dim)\"/></marker></defs>")
+    for ei in 0..edges.len() {
+        let e = edges[ei]
+        let in_p = gn_edge_in_path(init_path, e.from_idx.to_u64(), e.to_idx.to_u64(), directed)
+        gn_render_edge_svg(e, ei, nodes, base, directed, in_p, dim_any, mut out)
+    }
+    for ni in 0..nodes.len() {
+        gn_render_node_svg(nodes[ni], ni, gn_node_in_path(init_path, ni), dim_any, mut out)
+    }
+    out.push_str("</svg>")
+    out.push_str("<div class=\"iui-between iui-fg-foot\"><div class=\"iui-fg-leg\">")
+    for gi in 0..groups.len() {
+        out.push_str("<span class=\"iui-xs\"><i class=\"iui-fg-dot\" style=\"background:${palette_hex(gi)}\"></i>${html_escape(groups[gi])}</span>")
+    }
+    let status = if dim_any {
+        "Path: ${hp_s} -> ${hp_t} (${init_path.len() - 1} hops)"
+    } else {
+        "Drag nodes · tap to inspect or find shortest path"
+    }
+    out.push_str("</div><span class=\"iui-xs iui-fg-status\" data-gn-status>${html_escape(status)}</span></div></article>")
+}
+
+// --- vector_field (2D ODE phase-portrait & RK4 streamlines) ---
+
+priv fn vf_preset_eqs(preset: str) -> (str, str) {
+    let low = std.text.ascii_lower_str(preset.trim())
+    if low == "van_der_pol" { return ("y", "mu*(1 - x*x)*y - x") }
+    if low == "lotka_volterra" { return ("alpha*x - beta*x*y", "delta*x*y - gamma*y") }
+    if low == "saddle" { return ("x", "-y") }
+    ("y", "-sin(x) - mu*y")
+}
+
+priv fn vf_default_params(preset: str) -> Vec<StemParam> {
+    let low = std.text.ascii_lower_str(preset.trim())
+    let out = Vec.new<StemParam>()
+    if low == "van_der_pol" {
+        out.push(StemParam { id: "mu", label: "Nonlinearity mu", min: 0.1, max: 3.0, step: 0.1, value: 1.2 })
+    } else if low == "lotka_volterra" {
+        out.push(StemParam { id: "alpha", label: "alpha", min: 0.2, max: 2.0, step: 0.1, value: 1.0 })
+        out.push(StemParam { id: "beta", label: "beta", min: 0.1, max: 1.5, step: 0.1, value: 0.5 })
+        out.push(StemParam { id: "delta", label: "delta", min: 0.1, max: 1.5, step: 0.1, value: 0.3 })
+        out.push(StemParam { id: "gamma", label: "gamma", min: 0.2, max: 2.0, step: 0.1, value: 0.8 })
+    } else if low == "pendulum" || low.is_empty() {
+        out.push(StemParam { id: "mu", label: "Damping mu", min: 0.0, max: 1.5, step: 0.05, value: 0.25 })
+    }
+    out
+}
+
+priv fn vf_parse_seeds(c: std.json.Cursor, xr: (f64, f64), yr: (f64, f64)) -> Vec<VfSeed> {
+    let out = Vec.new<VfSeed>()
+    if cur_opt_field(c, "seeds") is .Some(ac) {
+        let a = ac
+        let i: u64 = 0
+        loop () {
+            if i >= 12 { break }
+            let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(el) = nxt else { break }
+            let p = el
+            let sx = match p.next_elem() catch { std.json.Bad { .. } => continue() } {
+                .Some(e0) => e0.as_f64() catch { std.json.Bad { .. } => continue() }
+                .None => continue()
+            }
+            let sy = match p.next_elem() catch { std.json.Bad { .. } => continue() } {
+                .Some(e1) => e1.as_f64() catch { std.json.Bad { .. } => continue() }
+                .None => continue()
+            }
+            out.push(VfSeed { x: sx, y: sy })
+            i += 1
+        }
+    }
+    if out.len() == 0 {
+        let cx = (xr.0 + xr.1) * 0.5
+        let cy = (yr.0 + yr.1) * 0.5
+        let rx = (xr.1 - xr.0) * 0.28
+        let ry = (yr.1 - yr.0) * 0.28
+        out.push(VfSeed { x: cx - rx, y: cy + ry })
+        out.push(VfSeed { x: cx + rx * 0.7, y: cy - ry * 0.7 })
+        out.push(VfSeed { x: cx - rx * 0.2, y: cy + ry * 0.45 })
+    }
+    out
+}
+
+priv fn vf_eval_pair(dx_expr: str, dy_expr: str, x: f64, y: f64, params: Vec<StemParam>) -> (f64, f64) {
+    let vars = Vec.new<FormulaVar>()
+    vars.push(FormulaVar { name: "x", val: x })
+    vars.push(FormulaVar { name: "y", val: y })
+    for i in 0..params.len() {
+        vars.push(FormulaVar { name: params[i].id.clone(), val: params[i].value })
+    }
+    let vx = eval_formula_public(dx_expr, vars) ?? 0.0
+    let vy = eval_formula_public(dy_expr, vars) ?? 0.0
+    (if std.f64.is_finite(vx) { vx } else { 0.0 }, if std.f64.is_finite(vy) { vy } else { 0.0 })
+}
+
+priv fn vf_mag_color(mag: f64, max_mag: f64) -> str {
+    let t = if max_mag > 1e-6 { mag / max_mag } else { 0.0 }
+    if t < 0.3 { "#3b82f6" } else if t < 0.65 { "#29ab80" } else if t < 0.85 { "#e2a93b" } else { "#eb7f35" }
+}
+
+priv fn vf_rk4_path(dx_expr: str, dy_expr: str, seed: VfSeed, params: Vec<StemParam>, xr: (f64, f64), yr: (f64, f64)) -> str {
+    let x = seed.x
+    let y = seed.y
+    let dt = 0.075
+    let d = std.bytes.Bytes.with_capacity(256)
+    let sx = 28.0 + 318.0 * (x - xr.0) / (xr.1 - xr.0)
+    let sy = 172.0 - 152.0 * (y - yr.0) / (yr.1 - yr.0)
+    d.push_str("M${fmt_f1(sx)},${fmt_f1(sy)}")
+    for _ in 0..72 {
+        let (k1x, k1y) = vf_eval_pair(dx_expr, dy_expr, x, y, params)
+        let (k2x, k2y) = vf_eval_pair(dx_expr, dy_expr, x + 0.5 * dt * k1x, y + 0.5 * dt * k1y, params)
+        let (k3x, k3y) = vf_eval_pair(dx_expr, dy_expr, x + 0.5 * dt * k2x, y + 0.5 * dt * k2y, params)
+        let (k4x, k4y) = vf_eval_pair(dx_expr, dy_expr, x + dt * k3x, y + dt * k3y, params)
+        let nx = x + (dt / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x)
+        let ny = y + (dt / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y)
+        if !std.f64.is_finite(nx) || !std.f64.is_finite(ny) { break }
+        if nx < xr.0 - 0.5 || nx > xr.1 + 0.5 || ny < yr.0 - 0.5 || ny > yr.1 + 0.5 { break }
+        x = nx
+        y = ny
+        let px = 28.0 + 318.0 * (x - xr.0) / (xr.1 - xr.0)
+        let py = 172.0 - 152.0 * (y - yr.0) / (yr.1 - yr.0)
+        d.push_str(" L${fmt_f1(px)},${fmt_f1(py)}")
+    }
+    bytes_to_str(d)
+}
+
+priv fn vf_cfg_json(dx_expr: str, dy_expr: str, xr: (f64, f64), yr: (f64, f64), grid: u64, params: Vec<StemParam>, seeds: Vec<VfSeed>) -> str {
+    let b = std.bytes.Bytes.with_capacity(384)
+    b.push_str("{\"dx\":")
+    json_escape_push(mut b, dx_expr)
+    b.push_str(",\"dy\":")
+    json_escape_push(mut b, dy_expr)
+    b.push_str(",\"xr\":[${fmt_clean(xr.0)},${fmt_clean(xr.1)}],\"yr\":[${fmt_clean(yr.0)},${fmt_clean(yr.1)}],\"grid\":${grid},\"params\":[")
+    for i in 0..params.len() {
+        if i > 0 { b.push_byte(44) }
+        b.push_str("{\"id\":")
+        json_escape_push(mut b, params[i].id)
+        b.push_str(",\"value\":${fmt_clean(params[i].value)}}")
+    }
+    b.push_str("],\"seeds\":[")
+    for i in 0..seeds.len() {
+        if i > 0 { b.push_byte(44) }
+        b.push_str("[${fmt_clean(seeds[i].x)},${fmt_clean(seeds[i].y)}]")
+    }
+    b.push_str("]}")
+    bytes_to_str(b)
+}
+
+priv fn vf_render_arrows_svg(dx_expr: str, dy_expr: str, xr: (f64, f64), yr: (f64, f64), grid: u64, params: Vec<StemParam>, mut out: std.bytes.Bytes) {
+    let xs = Vec.new<f64>()
+    let ys = Vec.new<f64>()
+    let vxs = Vec.new<f64>()
+    let vys = Vec.new<f64>()
+    let mags = Vec.new<f64>()
+    let max_m: f64 = 0.001
+    let g_f = grid.to_f64()
+    for iy in 0..grid {
+        let py = yr.0 + (yr.1 - yr.0) * (iy.to_f64() + 0.5) / g_f
+        for ix in 0..grid {
+            let px = xr.0 + (xr.1 - xr.0) * (ix.to_f64() + 0.5) / g_f
+            let (vx, vy) = vf_eval_pair(dx_expr, dy_expr, px, py, params)
+            let m = std.f64.sqrt(vx * vx + vy * vy)
+            if m > max_m { max_m = m }
+            xs.push(px); ys.push(py); vxs.push(vx); vys.push(vy); mags.push(m)
+        }
+    }
+    let alen = std.f64.min(18.0, 260.0 / g_f)
+    for k in 0..xs.len() {
+        let sx = 28.0 + 318.0 * (xs[k] - xr.0) / (xr.1 - xr.0)
+        let sy = 172.0 - 152.0 * (ys[k] - yr.0) / (yr.1 - yr.0)
+        let m = mags[k]
+        if m < 1e-6 { continue() }
+        let ux = vxs[k] / m
+        let uy = -(vys[k] / m)
+        let x1 = sx - ux * alen * 0.45
+        let y1 = sy - uy * alen * 0.45
+        let x2 = sx + ux * alen * 0.55
+        let y2 = sy + uy * alen * 0.55
+        let col = vf_mag_color(m, max_m)
+        out.push_str("<line x1=\"${fmt_f1(x1)}\" y1=\"${fmt_f1(y1)}\" x2=\"${fmt_f1(x2)}\" y2=\"${fmt_f1(y2)}\" stroke=\"${col}\" stroke-width=\"1.2\" stroke-opacity=\"0.78\" stroke-linecap=\"round\"/>")
+        out.push_str("<circle cx=\"${fmt_f1(x2)}\" cy=\"${fmt_f1(y2)}\" r=\"1.3\" fill=\"${col}\" fill-opacity=\"0.9\"/>")
+    }
+}
+
+pub fn render_vector_field(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_VECTOR_FIELD | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_VECTOR_FIELD | FEAT_FORMULA)
+    let preset = cur_str(c, "preset", "pendulum")
+    let (def_dx, def_dy) = vf_preset_eqs(preset)
+    let dx_expr = cur_str(c, "dx", def_dx)
+    let dy_expr = cur_str(c, "dy", def_dy)
+    let title = cur_str(c, "title", "Vector Field")
+    let xr = parse_range2(c, "x_range", -4.0, 4.0)
+    let yr = parse_range2(c, "y_range", -3.0, 3.0)
+    let raw_g = cur_u64(c, "grid", 14)
+    let grid = if raw_g < 8 { 8 } else if raw_g > 20 { 20 } else { raw_g }
+    let params = parse_stem_params(c)
+    if params.len() == 0 {
+        params = vf_default_params(preset)
+    }
+    let seeds = vf_parse_seeds(c, xr, yr)
+    let base = ctx_next_id(mut ctx, "vf")
+    let cfg = vf_cfg_json(dx_expr, dy_expr, xr, yr, grid, params, seeds)
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-fg-card\" data-iui-vfield=\"${html_escape(cfg)}\">")
+    out.push_str("<div class=\"iui-between iui-fg-head\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<span class=\"iui-xs iui-fg-pill\">dx=${html_escape(dx_expr)} · dy=${html_escape(dy_expr)}</span></div>")
+    out.push_str("<svg class=\"iui-fg-svg iui-vf-svg\" data-vf-svg viewBox=\"0 0 360 192\" role=\"img\" aria-label=\"${html_escape(title)}\">")
+    let x0 = 28.0 + 318.0 * (0.0 - xr.0) / (xr.1 - xr.0)
+    let y0 = 172.0 - 152.0 * (0.0 - yr.0) / (yr.1 - yr.0)
+    if x0 >= 28.0 && x0 <= 346.0 {
+        out.push_str("<line x1=\"${fmt_f1(x0)}\" y1=\"20\" x2=\"${fmt_f1(x0)}\" y2=\"172\" stroke=\"var(--iui-line)\" stroke-width=\"1\"/>")
+    }
+    if y0 >= 20.0 && y0 <= 172.0 {
+        out.push_str("<line x1=\"28\" y1=\"${fmt_f1(y0)}\" x2=\"346\" y2=\"${fmt_f1(y0)}\" stroke=\"var(--iui-line)\" stroke-width=\"1\"/>")
+    }
+    out.push_str("<g data-vf-arrows>")
+    vf_render_arrows_svg(dx_expr, dy_expr, xr, yr, grid, params, mut out)
+    out.push_str("</g><g data-vf-streams>")
+    for si in 0..seeds.len() {
+        let pth = vf_rk4_path(dx_expr, dy_expr, seeds[si], params, xr, yr)
+        let sx = 28.0 + 318.0 * (seeds[si].x - xr.0) / (xr.1 - xr.0)
+        let sy = 172.0 - 152.0 * (seeds[si].y - yr.0) / (yr.1 - yr.0)
+        let scol = palette_hex(si)
+        out.push_str("<path class=\"iui-vf-stream\" d=\"${pth}\" fill=\"none\" stroke=\"${scol}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
+        out.push_str("<circle cx=\"${fmt_f1(sx)}\" cy=\"${fmt_f1(sy)}\" r=\"3.2\" fill=\"${scol}\" stroke=\"var(--iui-paper)\" stroke-width=\"1\"/>")
+    }
+    out.push_str("</g></svg>")
+    if params.len() > 0 {
+        out.push_str("<div class=\"iui-fg-params\">")
+        for pi in 0..params.len() {
+            let p = params[pi]
+            let pid = "${base}-p${pi}"
+            out.push_str("<label class=\"iui-fg-sl\" for=\"${pid}\"><span class=\"iui-between iui-xs\"><span>${html_escape(p.label)}</span><strong data-vf-pval=\"${html_escape(p.id)}\">${fmt_clean(p.value)}</strong></span>")
+            out.push_str("<input id=\"${pid}\" name=\"${pid}\" type=\"range\" class=\"iui-range\" data-vf-param=\"${html_escape(p.id)}\" min=\"${fmt_clean(p.min)}\" max=\"${fmt_clean(p.max)}\" step=\"${fmt_clean(p.step)}\" value=\"${fmt_clean(p.value)}\"></label>")
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("<div class=\"iui-between iui-fg-foot\"><span class=\"iui-xs iui-fg-status\" data-vf-status>Tap canvas to seed an RK4 trajectory</span><button type=\"button\" class=\"iui-gn-btn iui-gn-ghost\" data-vf-clear>Clear</button></div></article>")
+}
+
+pub fn push_field_graph_css(mut b: std.bytes.Bytes, css_mask: u64) {
+    if (css_mask & (CSS_GRAPH_NETWORK | CSS_VECTOR_FIELD)) == 0 { return }
+    b.push_str(".iui-fg-card{display:flex;flex-direction:column;gap:8px}\n")
+    b.push_str(".iui-fg-head{gap:8px;flex-wrap:wrap}\n")
+    b.push_str(".iui-fg-svg{width:100%;height:auto;display:block;border-radius:10px;background:var(--iui-soft);touch-action:none}\n")
+    b.push_str(".iui-fg-foot{gap:8px;flex-wrap:wrap}\n")
+    b.push_str(".iui-fg-leg{display:flex;gap:8px;flex-wrap:wrap}\n")
+    b.push_str(".iui-fg-dot{display:inline-block;width:7px;height:7px;border-radius:999px;margin-right:4px;vertical-align:middle}\n")
+    b.push_str(".iui-fg-pill{padding:2px 7px;border-radius:999px;background:var(--iui-track);color:var(--iui-ink);font-variant-numeric:tabular-nums}\n")
+    b.push_str(".iui-fg-status{color:var(--iui-dim);font-variant-numeric:tabular-nums}\n")
+    b.push_str(".iui-fg-params{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px 10px}\n")
+    b.push_str(".iui-fg-sl{display:flex;flex-direction:column;gap:3px}\n")
+    b.push_str(".iui-gn-tools{display:flex;gap:4px;flex-wrap:wrap}\n")
+    b.push_str(".iui-gn-btn{font:inherit;font-size:11px;font-weight:600;padding:3px 8px;border-radius:8px;border:1px solid var(--iui-line);background:var(--iui-soft);color:var(--iui-ink);cursor:pointer}\n")
+    b.push_str(".iui-gn-btn[aria-pressed=\"true\"]{background:var(--iui-blue);border-color:var(--iui-blue);color:#fff}\n")
+    b.push_str(".iui-gn-ghost{background:transparent}\n")
+    if (css_mask & CSS_GRAPH_NETWORK) != 0 {
+        b.push_str(".iui-gn-node{cursor:grab}.iui-gn-node:active{cursor:grabbing}\n")
+        b.push_str("body.iui-inline.iui-compact .iui-gn-svg{max-height:215px}\n")
+    }
+    if (css_mask & CSS_VECTOR_FIELD) != 0 {
+        b.push_str(".iui-vf-svg{cursor:crosshair}\n")
+        b.push_str("body.iui-inline.iui-compact .iui-vf-svg{max-height:155px}\n")
+    }
+}
+
+priv fn push_graph_network_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-graph]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-graph')||'{}');\n")
+    b.push_str("  var svg=root.querySelector('[data-gn-svg]'),stEl=root.querySelector('[data-gn-status]');\n")
+    b.push_str("  var nodes=cfg.nodes||[],edges=cfg.edges||[],directed=cfg.directed!==false,mode='spot',pick=[];\n")
+    b.push_str("  function pos(){edges.forEach(function(e,ei){var g=root.querySelector('[data-gn-edge=\"'+ei+'\"]');if(!g)return;var a=nodes[e.u],b2=nodes[e.v],l=g.querySelector('line'),t=g.querySelector('text');if(l){l.setAttribute('x1',a.x.toFixed(1));l.setAttribute('y1',a.y.toFixed(1));l.setAttribute('x2',b2.x.toFixed(1));l.setAttribute('y2',b2.y.toFixed(1));}if(t){t.setAttribute('x',((a.x+b2.x)/2).toFixed(1));t.setAttribute('y',((a.y+b2.y)/2-5).toFixed(1));}});nodes.forEach(function(n,ni){var g=root.querySelector('[data-gn-node=\"'+ni+'\"]');if(g)g.setAttribute('transform','translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')');});}\n")
+    b.push_str("  function shortest(s,t){var n=nodes.length,d=Array(n).fill(1e12),p=Array(n).fill(-1),vis=Array(n).fill(false);d[s]=0;for(var k=0;k<n;k++){var u=-1,bd=1e11;for(var i=0;i<n;i++)if(!vis[i]&&d[i]<bd){bd=d[i];u=i;}if(u<0||u===t)break;vis[u]=true;edges.forEach(function(e){if(e.u===u&&d[u]+(e.w||1)<d[e.v]){d[e.v]=d[u]+(e.w||1);p[e.v]=u;}if(!directed&&e.v===u&&d[u]+(e.w||1)<d[e.u]){d[e.u]=d[u]+(e.w||1);p[e.u]=u;}});}if(d[t]>=1e11)return[];var r=[],c=t;while(c>=0){r.push(c);c=p[c];}return r.reverse();}\n")
+    b.push_str("  function highlight(nodeSet,edgeSet,msg){root.querySelectorAll('[data-gn-node]').forEach(function(g){var i=+g.getAttribute('data-gn-node'),on=!nodeSet||nodeSet.has(i);g.setAttribute('opacity',on?'1':'0.2');});root.querySelectorAll('[data-gn-edge]').forEach(function(g){var i=+g.getAttribute('data-gn-edge'),on=!edgeSet||edgeSet.has(i),l=g.querySelector('line');g.setAttribute('opacity',on?'1':'0.14');if(l)l.setAttribute('stroke',edgeSet&&on?'var(--iui-green)':'var(--iui-dim)');});if(stEl)stEl.textContent=msg;}\n")
+    b.push_str("  function onTap(ni,g){if(mode==='path'){pick.push(ni);if(pick.length===1){var s=new Set([ni]);highlight(s,null,'Path start: '+nodes[ni].label+' (pick target)');return;}var p=shortest(pick[0],pick[1]),ns=new Set(p),es=new Set();for(var k=0;k<p.length-1;k++){edges.forEach(function(e,ei){if((e.u===p[k]&&e.v===p[k+1])||(!directed&&e.v===p[k]&&e.u===p[k+1]))es.add(ei);});}var lbl=p.length?p.map(function(i){return nodes[i].label;}).join(' \\u2192 ')+' ('+(p.length-1)+' hops)':'No path';highlight(p.length?ns:null,p.length?es:null,lbl);pick=[];if(typeof iuiSelect==='function')iuiSelect('graph_network',lbl,lbl,g);return;}var ns=new Set([ni]),es=new Set(),deg=0;edges.forEach(function(e,ei){if(e.u===ni||e.v===ni){es.add(ei);ns.add(e.u);ns.add(e.v);deg++;}});var d=nodes[ni].detail?(' \\u00b7 '+nodes[ni].detail):'';highlight(ns,es,nodes[ni].label+' (deg '+deg+')'+d);if(typeof iuiSelect==='function')iuiSelect('graph_network',nodes[ni].label,'deg '+deg+d,g);}\n")
+    b.push_str("  root.querySelectorAll('[data-gn-mode]').forEach(function(b){b.addEventListener('click',function(){mode=b.getAttribute('data-gn-mode');pick=[];root.querySelectorAll('[data-gn-mode]').forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});highlight(null,null,mode==='path'?'Pick start and target nodes':'Drag nodes \\u00b7 tap to spotlight neighbors');});});\n")
+    b.push_str("  var rst=root.querySelector('[data-gn-reset]');if(rst)rst.addEventListener('click',function(){pick=[];highlight(null,null,'Drag nodes \\u00b7 tap to inspect or find shortest path');});\n")
+    b.push_str("  root.querySelectorAll('[data-gn-node]').forEach(function(g){var ni=+g.getAttribute('data-gn-node'),drag=null;g.addEventListener('pointerdown',function(ev){ev.stopPropagation();drag={x:ev.clientX,y:ev.clientY,ox:nodes[ni].x,oy:nodes[ni].y,moved:false};if(g.setPointerCapture)g.setPointerCapture(ev.pointerId);});g.addEventListener('pointermove',function(ev){if(!drag||!svg)return;var r=svg.getBoundingClientRect();if(!r.width)return;var dx=(ev.clientX-drag.x)/r.width*600,dy=(ev.clientY-drag.y)/r.height*280;if(Math.abs(dx)>2||Math.abs(dy)>2)drag.moved=true;nodes[ni].x=Math.max(40,Math.min(560,drag.ox+dx));nodes[ni].y=Math.max(24,Math.min(256,drag.oy+dy));pos();});g.addEventListener('pointerup',function(){if(drag&&!drag.moved)onTap(ni,g);drag=null;});});\n")
+    b.push_str("});\n")
+}
+
+priv fn push_vector_field_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-vfield]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-vfield')||'{}');\n")
+    b.push_str("  var svg=root.querySelector('[data-vf-svg]'),aG=root.querySelector('[data-vf-arrows]'),sG=root.querySelector('[data-vf-streams]'),stEl=root.querySelector('[data-vf-status]');\n")
+    b.push_str("  var xr=cfg.xr||[-4,4],yr=cfg.yr||[-3,3],g=cfg.grid||14,vars={},seeds=(cfg.seeds||[]).slice();\n")
+    b.push_str("  (cfg.params||[]).forEach(function(p){vars[p.id]=+p.value||0;});\n")
+    b.push_str("  var pal=['#3b82f6','#29ab80','#e2a93b','#9370ce','#db6262','#588bd9'];\n")
+    b.push_str("  function ev(x,y){var v=Object.assign({},vars);v.x=x;v.y=y;var vx=window.iuiEvalExpr?window.iuiEvalExpr(cfg.dx,v):0,vy=window.iuiEvalExpr?window.iuiEvalExpr(cfg.dy,v):0;return [isFinite(vx)?vx:0,isFinite(vy)?vy:0];}\n")
+    b.push_str("  function mx(x){return 28+318*(x-xr[0])/(xr[1]-xr[0]);}function my(y){return 172-152*(y-yr[0])/(yr[1]-yr[0]);}\n")
+    b.push_str("  function col(t){return t<0.3?'#3b82f6':(t<0.65?'#29ab80':(t<0.85?'#e2a93b':'#eb7f35'));}\n")
+    b.push_str("  function rk4(s){var x=s[0],y=s[1],dt=0.075,d='M'+mx(x).toFixed(1)+','+my(y).toFixed(1);for(var k=0;k<72;k++){var k1=ev(x,y),k2=ev(x+0.5*dt*k1[0],y+0.5*dt*k1[1]),k3=ev(x+0.5*dt*k2[0],y+0.5*dt*k2[1]),k4=ev(x+dt*k3[0],y+dt*k3[1]);var nx=x+dt/6*(k1[0]+2*k2[0]+2*k3[0]+k4[0]),ny=y+dt/6*(k1[1]+2*k2[1]+2*k3[1]+k4[1]);if(!isFinite(nx)||!isFinite(ny)||nx<xr[0]-0.5||nx>xr[1]+0.5||ny<yr[0]-0.5||ny>yr[1]+0.5)break;x=nx;y=ny;d+=' L'+mx(x).toFixed(1)+','+my(y).toFixed(1);}return d;}\n")
+    b.push_str("  function paint(){var pts=[],maxM=0.001;for(var iy=0;iy<g;iy++){var y=yr[0]+(yr[1]-yr[0])*(iy+0.5)/g;for(var ix=0;ix<g;ix++){var x=xr[0]+(xr[1]-xr[0])*(ix+0.5)/g,v=ev(x,y),m=Math.hypot(v[0],v[1]);if(m>maxM)maxM=m;pts.push([x,y,v[0],v[1],m]);}}var al=Math.min(18,260/g);\n")
+    b.push_str("    if(aG)aG.innerHTML=pts.map(function(p){if(p[4]<1e-6)return '';var sx=mx(p[0]),sy=my(p[1]),ux=p[2]/p[4],uy=-p[3]/p[4],x1=sx-ux*al*0.45,y1=sy-uy*al*0.45,x2=sx+ux*al*0.55,y2=sy+uy*al*0.55,c=col(p[4]/maxM);return '<line x1=\"'+x1.toFixed(1)+'\" y1=\"'+y1.toFixed(1)+'\" x2=\"'+x2.toFixed(1)+'\" y2=\"'+y2.toFixed(1)+'\" stroke=\"'+c+'\" stroke-width=\"1.2\" stroke-opacity=\"0.78\" stroke-linecap=\"round\"/><circle cx=\"'+x2.toFixed(1)+'\" cy=\"'+y2.toFixed(1)+'\" r=\"1.3\" fill=\"'+c+'\"/>';}).join('');\n")
+    b.push_str("    if(sG)sG.innerHTML=seeds.map(function(s,i){var c=pal[i%pal.length];return '<path class=\"iui-vf-stream\" d=\"'+rk4(s)+'\" fill=\"none\" stroke=\"'+c+'\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"'+mx(s[0]).toFixed(1)+'\" cy=\"'+my(s[1]).toFixed(1)+'\" r=\"3.2\" fill=\"'+c+'\" stroke=\"var(--iui-paper)\" stroke-width=\"1\"/>';}).join('');}\n")
+    b.push_str("  root.querySelectorAll('[data-vf-param]').forEach(function(inp){inp.addEventListener('input',function(){var id=inp.getAttribute('data-vf-param');vars[id]=+inp.value;var lbl=root.querySelector('[data-vf-pval=\"'+id+'\"]');if(lbl)lbl.textContent=inp.value;paint();});});\n")
+    b.push_str("  var clr=root.querySelector('[data-vf-clear]');if(clr)clr.addEventListener('click',function(){seeds=[];paint();if(stEl)stEl.textContent='Cleared · tap canvas to drop a seed';});\n")
+    b.push_str("  if(svg)svg.addEventListener('click',function(ev2){var r=svg.getBoundingClientRect();if(!r.width)return;var u=((ev2.clientX-r.left)/r.width*360-28)/318,v=(172-(ev2.clientY-r.top)/r.height*192)/152;var sx=xr[0]+Math.min(1,Math.max(0,u))*(xr[1]-xr[0]),sy=yr[0]+Math.min(1,Math.max(0,v))*(yr[1]-yr[0]);seeds.push([sx,sy]);if(seeds.length>12)seeds.shift();var vv=ev(sx,sy);paint();if(stEl)stEl.textContent='Seed ('+sx.toFixed(2)+', '+sy.toFixed(2)+') · |v|='+Math.hypot(vv[0],vv[1]).toFixed(2);if(typeof iuiSelect==='function')iuiSelect('vector_field','seed ('+sx.toFixed(2)+','+sy.toFixed(2)+')','RK4 trajectory added',svg);});\n")
+    b.push_str("});\n")
+}
+
+pub fn push_field_graph_js(mut b: std.bytes.Bytes, features: u64) {
+    if (features & FEAT_GRAPH_NETWORK) != 0 {
+        push_graph_network_js(mut b)
+    }
+    if (features & FEAT_VECTOR_FIELD) != 0 {
+        push_vector_field_js(mut b)
+    }
+}

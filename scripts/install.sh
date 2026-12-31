@@ -1,23 +1,42 @@
 #!/bin/sh
-# Installer for Intelligent UI for Everyone (iui) on Linux and macOS.
-# Builds pure Blood release binary (--opt z --lto full) or downloads a release tarball with --binary.
+# Zero-npm installer for Intelligent UI for Everyone (iui) on Linux and macOS.
+# Works identically from a local checkout or piped standalone:
+#   curl -fsSL https://naytewilson.github.io/intelligent-ui-for-everyone/install.sh | sh
 set -eu
 
 REPO_SLUG="naytewilson/intelligent-ui-for-everyone"
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 BIN_DIR="$HOME/.local/bin"
 SKILL_DEST="$HOME/.agents/skills/intelligent-ui"
-MODE="source"
+MODE="auto"
 RELEASE_TAG="latest"
+RUN_SETUP=0
+
+# Detect checkout root only when executed as a real file (not piped via sh -s / curl | sh).
+REPO_ROOT=""
+case "$0" in
+  sh|-sh|dash|-dash|bash|-bash|/bin/sh|/bin/dash|/bin/bash)
+    REPO_ROOT=""
+    ;;
+  *)
+    if [ -f "$0" ]; then
+      SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+      CAND_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+      if [ -f "$CAND_ROOT/package.blood" ]; then
+        REPO_ROOT="$CAND_ROOT"
+      fi
+    fi
+    ;;
+esac
 
 usage() {
   cat <<'EOF'
-Usage: scripts/install.sh [--binary] [--tag <vX.Y.Z>]
+Usage: install.sh [--binary|--source] [--tag <vX.Y.Z>] [--setup]
 
 Options:
-  --binary       Download prebuilt release tarball instead of building from source.
+  --binary       Download prebuilt release tarball (default when piped / outside checkout).
+  --source       Build from local Blood source checkout.
   --tag <tag>    Release tag to download when using --binary (default: latest).
+  --setup        Run `iui setup` after installing to wire Antigravity/Claude/Codex/Cursor.
   -h, --help     Show this help message.
 EOF
 }
@@ -26,6 +45,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --binary)
       MODE="binary"
+      shift
+      ;;
+    --source)
+      MODE="source"
+      shift
+      ;;
+    --setup)
+      RUN_SETUP=1
       shift
       ;;
     --tag)
@@ -52,6 +79,14 @@ done
 PATH="/usr/bin:/bin:$PATH"
 export PATH
 
+if [ "$MODE" = "auto" ]; then
+  if [ -n "$REPO_ROOT" ] && command -v blood >/dev/null 2>&1; then
+    MODE="source"
+  else
+    MODE="binary"
+  fi
+fi
+
 OS_RAW=$(uname -s)
 ARCH_RAW=$(uname -m)
 case "$OS_RAW" in
@@ -73,8 +108,26 @@ case "$ARCH_RAW" in
 esac
 
 mkdir -p "$BIN_DIR"
+SKILL_INSTALLED=0
+
+install_skill_from() {
+  src="$1"
+  if [ -n "$src" ] && [ -f "$src" ]; then
+    mkdir -p "$SKILL_DEST"
+    cp "$src" "$SKILL_DEST/SKILL.md"
+    mkdir -p "$HOME/.claude/skills" "$HOME/.codex/skills"
+    ln -sfn "$SKILL_DEST" "$HOME/.claude/skills/intelligent-ui"
+    ln -sfn "$SKILL_DEST" "$HOME/.codex/skills/intelligent-ui"
+    printf 'Installed skill: %s/SKILL.md\n' "$SKILL_DEST"
+    SKILL_INSTALLED=1
+  fi
+}
 
 install_from_source() {
+  if [ -z "$REPO_ROOT" ] || [ ! -f "$REPO_ROOT/package.blood" ]; then
+    printf 'install.sh: --source requires running from inside the repository checkout.\n' >&2
+    exit 1
+  fi
   if ! command -v blood >/dev/null 2>&1; then
     printf 'install.sh: blood compiler not found in PATH.\n' >&2
     printf 'Install Blood or rerun with --binary to download a release tarball.\n' >&2
@@ -89,6 +142,7 @@ install_from_source() {
   chmod +x "$BUILD_OUT"
   mv "$BUILD_OUT" "$BIN_DIR/iui"
   printf 'Installed binary: %s\n' "$BIN_DIR/iui"
+  install_skill_from "$REPO_ROOT/skills/intelligent-ui/SKILL.md"
 }
 
 install_from_binary() {
@@ -112,10 +166,12 @@ install_from_binary() {
   if curl -fsSL "$URL" -o "$ARCHIVE"; then
     tar -C "$TMP_DIR" -xzf "$ARCHIVE"
     FOUND_BIN=$(find "$TMP_DIR" -type f -name iui | head -n 1 || true)
+    FOUND_SKILL=$(find "$TMP_DIR" -type f -name SKILL.md | head -n 1 || true)
     if [ -n "$FOUND_BIN" ]; then
       chmod +x "$FOUND_BIN"
       mv "$FOUND_BIN" "$BIN_DIR/iui"
       printf 'Installed binary: %s\n' "$BIN_DIR/iui"
+      install_skill_from "$FOUND_SKILL"
       return 0
     fi
   fi
@@ -137,13 +193,14 @@ exec node "$WASM_DEST/npm/bin/iui-wasm.mjs" "\$@"
 EOF
         chmod +x "$BIN_DIR/iui"
         printf 'Installed Wasm CLI launcher: %s\n' "$BIN_DIR/iui"
+        install_skill_from "$WASM_DEST/skills/intelligent-ui/SKILL.md"
         return 0
       fi
     fi
   fi
 
   printf 'install.sh: failed to download %s (and Wasm fallback unavailable).\n' "$URL" >&2
-  printf 'Try building from source without --binary or check available release assets.\n' >&2
+  printf 'Try building from source or check available release assets.\n' >&2
   exit 1
 }
 
@@ -153,18 +210,15 @@ else
   install_from_binary
 fi
 
-SRC_SKILL="$REPO_ROOT/skills/intelligent-ui/SKILL.md"
-if [ -f "$SRC_SKILL" ]; then
-  mkdir -p "$SKILL_DEST"
-  cp "$SRC_SKILL" "$SKILL_DEST/SKILL.md"
-  mkdir -p "$HOME/.claude/skills" "$HOME/.codex/skills"
-  ln -sfn "$SKILL_DEST" "$HOME/.claude/skills/intelligent-ui"
-  ln -sfn "$SKILL_DEST" "$HOME/.codex/skills/intelligent-ui"
-  printf 'Installed skill: %s/SKILL.md\n' "$SKILL_DEST"
-  printf 'Symlinked: %s/.claude/skills/intelligent-ui -> %s\n' "$HOME" "$SKILL_DEST"
-  printf 'Symlinked: %s/.codex/skills/intelligent-ui -> %s\n' "$HOME" "$SKILL_DEST"
-else
-  printf 'install.sh: warning: %s not found; skipped skill installation.\n' "$SRC_SKILL" >&2
+if [ "$SKILL_INSTALLED" -eq 0 ] && [ -n "$REPO_ROOT" ]; then
+  install_skill_from "$REPO_ROOT/skills/intelligent-ui/SKILL.md"
+fi
+
+if [ "$RUN_SETUP" -eq 1 ]; then
+  "$BIN_DIR/iui" setup
 fi
 
 printf 'Done. Verify with: %s version\n' "$BIN_DIR/iui"
+if [ "$RUN_SETUP" -eq 0 ]; then
+  printf 'Wire MCP clients automatically with: %s setup\n' "$BIN_DIR/iui"
+fi

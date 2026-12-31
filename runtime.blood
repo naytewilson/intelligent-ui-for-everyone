@@ -27,7 +27,7 @@ pub const FEAT_SEQUENCE: u64 = 1048576
 pub const FEAT_TOPOLOGY: u64 = 2097152
 pub const FEAT_CHART_LEGEND: u64 = 4194304
 pub const FEAT_STATE_SYNC: u64 = 268435456
-pub const FEAT_ALL: u64 = 68719476735
+pub const FEAT_ALL: u64 = 274877906943
 
 pub struct RenderCtx {
     pub seq: u64
@@ -522,6 +522,9 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     }
     if (features & (FEAT_FUNC_PLOT | FEAT_PLOT_3D | FEAT_STATE_MACHINE)) != 0 {
         push_stem_js(mut b, features)
+    }
+    if (features & (FEAT_GRAPH_NETWORK | FEAT_VECTOR_FIELD)) != 0 {
+        push_field_graph_js(mut b, features)
     }
     b.push_str("}\nwindow.iuiHydrate=iuiHydrate;\n")
     bytes_to_str(b)

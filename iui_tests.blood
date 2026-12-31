@@ -144,7 +144,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.7.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.8.0\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -230,7 +230,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.7.0\"") && cat.contains("\"canonical_count\":47") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"") && cat.contains("\"function_plot\"") && cat.contains("\"plot_3d\"") && cat.contains("\"state_machine\"")
+    assert cat.contains("\"version\":\"0.8.0\"") && cat.contains("\"canonical_count\":49") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"") && cat.contains("\"function_plot\"") && cat.contains("\"plot_3d\"") && cat.contains("\"state_machine\"") && cat.contains("\"graph_network\"") && cat.contains("\"vector_field\"")
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
@@ -642,4 +642,69 @@ test "v0.7.0 ingest csv/tsv/jsonl/json, iui_from_data, and STEM primitives" {
     // 1-block kpi_grid stays < 8,000 B (CSS tree-shaking invariant)
     let kpi = compile_json("{\"title\":\"K\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\":\"1\"}]}]}", "")
     assert kpi.ok && kpi.html.len() < 8000
+}
+
+test "v0.8.0 DIL stream repair, unified embedding, graph_network, vector_field, and setup" {
+    // 1. Live token-by-token DIL JSX stream repair
+    let trunc1 = "const [freq, setFreq] = useState(2)\n<iui><Card title=\"Wave"
+    let r1 = compile_json_full(trunc1, "", .Inline, "", "", true)
+    assert r1.ok && r1.block_count >= 1
+    assert r1.warnings.len() >= 1
+
+    let trunc2 = "const [k, setK] = useState(4)\n<iui><Card title=\"Lab\"><Row><Stat label=\"K\" expr=\"k\" /><Slider id=\"k\" label=\"K\" min=\"1\" max="
+    let r2 = compile_json_full(trunc2, "", .Inline, "", "", true)
+    assert r2.ok && r2.block_count >= 1 && r2.html.contains("data-cmp-bind=\"k\"")
+
+    let trunc3 = "const [alpha, setAlpha] = useState(1.5)\n"
+    let r3 = compile_json_full(trunc3, "", .Inline, "", "", true)
+    assert r3.ok && r3.block_count >= 1 && r3.html.contains("alpha")
+
+    // 2. Unified <iui> DIL JSX with <Tabs> and embedded <FunctionPlot>
+    let unified = "const [freq, setFreq] = useState(2)\n<iui><Card title=\"Unified\"><Slider id=\"freq\" label=\"Freq\" min=\"1\" max=\"5\" step=\"0.5\" value=\"2\" /><Tabs><Tab label=\"Wave\"><FunctionPlot title=\"sin(freq*x)\" x_range={[-3.14,3.14]} y_range={[-1.5,1.5]} functions={[{\"expr\":\"sin(freq*x)\",\"label\":\"sin\"}]} params={[{\"id\":\"freq\",\"label\":\"freq\",\"min\":1,\"max\":5,\"step\":0.5,\"value\":2}]} /></Tab><Tab label=\"Readout\"><Stat label=\"2x Freq\" expr=\"freq * 2\" /></Tab></Tabs></Card></iui>"
+    let ru = compile_json_full(unified, "", .Inline, "", "", false)
+    assert ru.ok && ru.html.contains("data-cmp-tabs") && ru.html.contains("data-iui-funcplot")
+    assert ru.html.contains("data-cmp-bind=\"freq\"")
+    assert !ru.html.contains("eval(") && !ru.html.contains("new Function")
+
+    // 3. 14 new aliases (91 total)
+    let v8_aliases = [
+        ("force_graph", "graph_network"), ("network_graph", "graph_network"),
+        ("call_graph", "graph_network"), ("dep_graph", "graph_network"),
+        ("knowledge_graph", "graph_network"), ("ast_graph", "graph_network"),
+        ("phase_portrait", "vector_field"), ("flow_field", "vector_field"),
+        ("slope_field", "vector_field"), ("ode_phase", "vector_field"),
+        ("streamlines", "vector_field"), ("direction_field", "vector_field"),
+        ("plot3d", "plot_3d"), ("diagram2d", "diagram_2d")
+    ]
+    for i in 0..v8_aliases.len() {
+        let (got, _) = normalize_block_kind(v8_aliases[i].0)
+        assert got == v8_aliases[i].1
+    }
+
+    // 4. graph_network: Fruchterman-Reingold SVG + Dijkstra shortest path
+    let gn_spec = "{\"blocks\":[{\"type\":\"graph_network\",\"title\":\"Modules\",\"directed\":true,\"highlight_path\":[\"main\",\"wasm\"],\"nodes\":[{\"id\":\"main\",\"label\":\"main\",\"group\":\"cli\"},{\"id\":\"comp\",\"label\":\"compiler\",\"group\":\"core\"},{\"id\":\"wasm\",\"label\":\"wasm\",\"group\":\"edge\"}],\"edges\":[{\"source\":\"main\",\"target\":\"comp\",\"label\":\"calls\"},{\"source\":\"comp\",\"target\":\"wasm\",\"label\":\"exports\"}]}]}"
+    let gnr = compile_json_layout(gn_spec, "", .Inline)
+    assert gnr.ok && gnr.html.contains("data-iui-graph=") && gnr.html.contains("2 hops")
+    assert !gnr.html.contains("eval(") && !gnr.html.contains("new Function")
+
+    // 5. vector_field: pendulum RK4 streamlines + arrows + tap-to-seed
+    let vf_spec = "{\"blocks\":[{\"type\":\"vector_field\",\"title\":\"Pendulum\",\"preset\":\"pendulum\",\"grid\":10}]}"
+    let vfr = compile_json_layout(vf_spec, "", .Inline)
+    assert vfr.ok && vfr.html.contains("data-iui-vfield=") && vfr.html.contains("iui-vf-stream")
+    assert !vfr.html.contains("eval(") && !vfr.html.contains("new Function")
+
+    // 6. Pure-Blood setup non-destructive JSON/TOML upsert
+    let merged = merge_mcp_servers_obj("{\"existing\":true,\"mcpServers\":{\"other\":{\"command\":\"foo\"}}}", "/opt/iui")
+    assert merged is .Some(m) && m.contains("\"existing\":true") && m.contains("\"other\"") && m.contains("\"intelligent-ui\"")
+    let toml_out = upsert_codex_toml("[model]\nname = \"x\"\n", "/opt/iui")
+    assert toml_out.contains("[model]") && toml_out.contains("[mcp_servers.intelligent-ui]") && toml_out.contains("/opt/iui")
+    let toml_upd = upsert_codex_toml(toml_out, "/usr/local/bin/iui")
+    assert toml_upd.contains("/usr/local/bin/iui") && !toml_upd.contains("/opt/iui")
+
+    // 7. Catalog version & counts
+    let cat = catalog_json()
+    assert cat.contains("\"version\":\"0.8.0\"")
+    assert cat.contains("\"canonical_count\":49")
+    assert cat.contains("\"total_entries\":50")
+    assert cat.contains("\"alias_count\":91")
 }
