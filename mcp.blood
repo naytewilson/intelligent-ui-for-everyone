@@ -62,7 +62,7 @@ priv fn tools_manifest_json() -> str {
     let b = std.bytes.Bytes.with_capacity(4096)
     b.push_str("{\"tools\":[")
     b.push_str("{\"name\":\"iui_render\",\"description\":\"Compile a compact JSON visual explanation spec into an interactive, mobile-first visual rendered directly inline in chat (via SEP-1865 MCP App ui://intelligent-ui/viewer.html) and/or saved as self-contained offline HTML with verified math, WCAG contrast, and tiered CSP. Pass either 'spec' (object) or 'spec_json' (string), optional 'theme' (auto|dark|light), optional 'style' (default|minimal|editorial|blueprint|high_contrast), optional 'density' (simple|balanced|compact), optional 'repair_stream' (bool), optional 'inline' (bool), optional 'output_path', and optional 'include_html'.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"density\":{\"type\":\"string\",\"enum\":[\"simple\",\"balanced\",\"compact\"]},\"repair_stream\":{\"type\":\"boolean\"},\"inline\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"},\"include_html\":{\"type\":\"boolean\"}}},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://intelligent-ui/viewer.html\"},\"ui/resourceUri\":\"ui://intelligent-ui/viewer.html\"}},")
-    b.push_str("{\"name\":\"iui_dashboard\",\"description\":\"Open an interactive Intelligent UI dashboard in the Antigravity Side Panel (aux_pane). Calling with empty {} renders a live overview dashboard of all 34 primitives and capabilities; or pass 'spec'/'spec_json' to render a custom dashboard.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"density\":{\"type\":\"string\",\"enum\":[\"simple\",\"balanced\",\"compact\"]},\"repair_stream\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"}}},\"_meta\":")
+    b.push_str("{\"name\":\"iui_dashboard\",\"description\":\"Open an interactive Intelligent UI dashboard in the Antigravity Side Panel (aux_pane). Calling with empty {} renders a live overview dashboard of all 44 primitives and capabilities; or pass 'spec'/'spec_json' to render a custom dashboard.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"density\":{\"type\":\"string\",\"enum\":[\"simple\",\"balanced\",\"compact\"]},\"repair_stream\":{\"type\":\"boolean\"},\"output_path\":{\"type\":\"string\"}}},\"_meta\":")
     b.push_str(mcp_app_dashboard_meta_json())
     b.push_str("},")
     b.push_str("{\"name\":\"iui_open_file\",\"description\":\"Open a .iui.json visual explanation spec file in the Antigravity custom file viewer. Accepts a host resource 'uri' (antigravity-file://...), local 'path', 'spec'/'spec_json', or Antigravity 'file' descriptor.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"uri\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"theme\":{\"type\":\"string\",\"enum\":[\"auto\",\"dark\",\"light\"]},\"style\":{\"type\":\"string\",\"enum\":[\"default\",\"minimal\",\"editorial\",\"blueprint\",\"high_contrast\"]},\"file\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"resourceUri\":{\"type\":\"string\"}}}}},\"_meta\":")
@@ -70,7 +70,7 @@ priv fn tools_manifest_json() -> str {
     b.push_str("},")
     b.push_str("{\"name\":\"iui_validate\",\"description\":\"Validate a visual explanation JSON spec for schema, bounds, and block types without writing HTML. Pass 'strict': true to run the visual critic (math drift, donut >6 slices, KPI label length, inline height, transfer efficiency) and fail on critic warnings.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"strict\":{\"type\":\"boolean\"}}}},")
     b.push_str("{\"name\":\"iui_export\",\"description\":\"Export a visual explanation JSON spec to primary SVG ('svg'), tabular TSV ('tsv'), RFC 4180 CSV ('csv'), or Markdown ('md'). Optionally pass 'output_path' to write the output file with 0644 permissions.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\"},\"spec_json\":{\"type\":\"string\"},\"format\":{\"type\":\"string\",\"enum\":[\"svg\",\"tsv\",\"csv\",\"md\"]},\"output_path\":{\"type\":\"string\"}},\"required\":[\"format\"]}},")
-    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 34 supported visual primitives (35 type aliases including flamegraph) and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+    b.push_str("{\"name\":\"iui_catalog\",\"description\":\"Return the compact catalog of all 44 supported visual primitives (45 type entries, 65+ aliases including compose, probability_sim, sync_timer, flashcards) and document fields so an AI agent can pick the right components from conversation context.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
     b.push_str("{\"name\":\"iui_state_save\",\"description\":\"Persist interactive widget state JSON atomically under the local state store (mode 0600). App-only visibility.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"state_id\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64},\"state\":{\"oneOf\":[{\"type\":\"object\"},{\"type\":\"string\"}]}},\"required\":[\"state_id\",\"state\"]},\"_meta\":")
     b.push_str(mcp_app_only_meta_json())
     b.push_str("},")
@@ -129,7 +129,7 @@ priv fn push_render_meta_fields(mut b: std.bytes.Bytes, res: CompileResult, csp_
 }
 
 priv fn default_dashboard_spec() -> str {
-    "{\"title\":\"Intelligent UI Dashboard\",\"eyebrow\":\"iui v0.5.0 · Side Panel\",\"subtitle\":\"40 visual primitives compiled by pure Blood with zero runtime dependencies.\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Primitives\",\"value\":\"40\",\"note\":\"51+ shorthand aliases\"},{\"label\":\"Style Presets\",\"value\":\"5\",\"note\":\"default · minimal · editorial · blueprint · high_contrast\"},{\"label\":\"Export Formats\",\"value\":\"4\",\"note\":\"svg · tsv · csv · md\"}]},{\"type\":\"alerts\",\"items\":[{\"kind\":\"info\",\"title\":\"Ready for specs\",\"text\":\"Call iui_render inline in chat or pass a spec to iui_dashboard to inspect interactive visuals here.\"}]}]}"
+    "{\"title\":\"Intelligent UI Dashboard\",\"eyebrow\":\"iui v0.6.0 · Side Panel\",\"subtitle\":\"44 visual primitives compiled by pure Blood with zero runtime dependencies.\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Primitives\",\"value\":\"44\",\"note\":\"65+ shorthand aliases\"},{\"label\":\"Style Presets\",\"value\":\"5\",\"note\":\"default · minimal · editorial · blueprint · high_contrast\"},{\"label\":\"Export Formats\",\"value\":\"4\",\"note\":\"svg · tsv · csv · md\"}]},{\"type\":\"alerts\",\"items\":[{\"kind\":\"info\",\"title\":\"Ready for specs\",\"text\":\"Call iui_render inline in chat or pass a spec to iui_dashboard to inspect interactive visuals here.\"}]}]}"
 }
 
 priv fn resolve_render_state_id(args: std.json.Cursor, spec_str: str, res: CompileResult) -> str {
@@ -210,25 +210,39 @@ priv fn resolve_density_arg(args: std.json.Cursor, data_dir: str) -> str needs {
     pref_density
 }
 
+priv struct McpRenderOpts {
+    theme: str
+    style: str
+    density: str
+    repair_stream: bool
+    out_path: str
+}
+
+priv fn parse_render_opts(args: std.json.Cursor, data_dir: str) -> McpRenderOpts needs { std.sys.Fs } {
+    McpRenderOpts {
+        theme: cur_str(args, "theme", ""),
+        style: cur_str(args, "style", ""),
+        density: resolve_density_arg(args, data_dir),
+        repair_stream: cur_bool(args, "repair_stream", false),
+        out_path: cur_str(args, "output_path", ""),
+    }
+}
+
 priv fn dispatch_render(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
     let .Some(spec_str) = extract_spec_str(args) else {
         return mcp_tool_err(id_raw, "missing required 'spec' object or 'spec_json' string")
     }
-    let theme = cur_str(args, "theme", "")
-    let style = cur_str(args, "style", "")
-    let density = resolve_density_arg(args, data_dir)
-    let repair_stream = cur_bool(args, "repair_stream", false)
-    let out_path = cur_str(args, "output_path", "")
+    let opts = parse_render_opts(args, data_dir)
     let inline_arg = cur_bool(args, "inline", false)
-    let default_inc = out_path.is_empty() && !inline_arg
+    let default_inc = opts.out_path.is_empty() && !inline_arg
     let include_html = cur_bool(args, "include_html", default_inc)
     let layout: LayoutMode = if inline_arg { .Inline } else { .Standalone }
-    let res = compile_json_styled(spec_str, theme, layout, style)
+    let res = compile_json_full(spec_str, opts.theme, layout, opts.style, opts.density, opts.repair_stream)
     if !res.ok {
         return mcp_tool_err(id_raw, "compile failed: ${res.error}")
     }
-    let file_html = if inline_arg && !out_path.is_empty() {
-        let sres = compile_json_styled(spec_str, theme, .Standalone, style)
+    let file_html = if inline_arg && !opts.out_path.is_empty() {
+        let sres = compile_json_full(spec_str, opts.theme, .Standalone, opts.style, opts.density, opts.repair_stream)
         if !sres.ok {
             return mcp_tool_err(id_raw, "compile failed: ${sres.error}")
         }
@@ -237,7 +251,7 @@ priv fn dispatch_render(id_raw: str, args: std.json.Cursor, data_dir: str) -> st
         res.html.clone()
     }
     let state_id = resolve_render_state_id(args, spec_str, res)
-    write_and_reply_render_full(id_raw, res, out_path, file_html, include_html, state_id, density, repair_stream, spec_str)
+    write_and_reply_render_full(id_raw, res, opts.out_path, file_html, include_html, state_id, opts.density, opts.repair_stream, spec_str)
 }
 
 priv fn dispatch_dashboard(id_raw: str, args: std.json.Cursor, data_dir: str) -> str needs { std.sys.Fs } {
@@ -245,16 +259,12 @@ priv fn dispatch_dashboard(id_raw: str, args: std.json.Cursor, data_dir: str) ->
         .Some(s) => s
         .None => default_dashboard_spec()
     }
-    let theme = cur_str(args, "theme", "")
-    let style = cur_str(args, "style", "")
-    let density = resolve_density_arg(args, data_dir)
-    let repair_stream = cur_bool(args, "repair_stream", false)
-    let out_path = cur_str(args, "output_path", "")
-    let res = compile_json_styled(spec_str, theme, .Standalone, style)
+    let opts = parse_render_opts(args, data_dir)
+    let res = compile_json_full(spec_str, opts.theme, .Standalone, opts.style, opts.density, opts.repair_stream)
     if !res.ok {
         return mcp_tool_err(id_raw, "dashboard compile failed: ${res.error}")
     }
-    write_and_reply_render_full(id_raw, res, out_path, res.html, false, "", density, repair_stream, spec_str)
+    write_and_reply_render_full(id_raw, res, opts.out_path, res.html, false, "", opts.density, opts.repair_stream, spec_str)
 }
 
 priv fn dispatch_open_file(id_raw: str, args: std.json.Cursor) -> str needs { std.sys.Fs } {
@@ -518,7 +528,7 @@ pub fn handle_mcp_line_with_dir(line: str, data_dir: str) -> Option<str> needs {
         } else {
             "2025-11-25"
         }
-        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.5.0\"}}"
+        let res = "{\"protocolVersion\":${json_escape(ver)},\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"iui\",\"version\":\"0.6.0\"}}"
         return .Some(mcp_result_envelope(id_raw, res))
     }
     if method == "ping" {

@@ -441,6 +441,12 @@ pub fn stylesheet_css_for(theme_raw: str, css_mask: u64, style_preset: str) -> s
     if has_css(css_mask, CSS_SCENARIO | CSS_WALKTHROUGH | CSS_GEOMAP) {
         push_advanced_css(mut b, css_mask)
     }
+    if has_css(css_mask, CSS_COMPOSE) {
+        push_compose_css(mut b)
+    }
+    if has_css(css_mask, CSS_PROB_SIM | CSS_SYNC_TIMER | CSS_FLASHCARDS) {
+        push_microapps_css(mut b, css_mask)
+    }
     push_responsive_print_css(mut b, css_mask)
     bytes_to_str(b)
 }

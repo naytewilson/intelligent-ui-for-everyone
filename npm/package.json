@@ -1,6 +1,6 @@
 {
   "name": "intelligent-ui-for-everyone",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Zero-dependency WebAssembly CLI and MCP server for Intelligent UI for Everyone (compiled from pure Blood).",
   "type": "module",
   "bin": {

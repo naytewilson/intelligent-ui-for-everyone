@@ -1,4 +1,4 @@
-# Intelligent UI for Everyone (`iui` v0.5.0)
+# Intelligent UI for Everyone (`iui` v0.6.0)
 
 **ChatGPT-6-grade interactive visual explanations for every AI assistant—compiled in sub-millisecond pure Blood (`0.0.28`) into zero-dependency, offline, mobile-first HTML.**
 
@@ -85,7 +85,8 @@ Copy [`skills/intelligent-ui/SKILL.md`](skills/intelligent-ui/SKILL.md) into you
 
 ## Roadmap
 
-- **v0.5.0 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_save`, `iui_state_load`, `iui_state_read`) + 40 canonical primitives (51+ LLM aliases) including `prose`, `math_eq`, `diagram_2d`, `scenario_table`, `code_walkthrough`, `geo_map` + streaming MCP App viewer with anchored popover steering + persistent widget state (`--data-dir`) + micro-motion tweening + `hideFloatingComposer: true`.
+- **v0.6.0 (current):** Pure-Blood `0.0.28` CLI + stdio MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_save`, `iui_state_load`, `iui_state_read`, `iui_preferences`) + 44 canonical primitives (65+ LLM aliases) adding DIL/JSX `compose` transpiler, partial-stream JSON repair (`--repair-stream`), GPT-6 interactive micro-apps (`probability_sim`, `sync_timer`, `flashcards`), arbitrary-key `table` inference, flush headerless auto-compact inline embeds, `density` preferences (`simple|balanced|compact`), and `@Visualize` export triad (2× PNG / Present / Share).
+- **v0.5.0:** Pure-Blood `0.0.28` CLI + stdio MCP server + 40 canonical primitives (51+ LLM aliases) including `prose`, `math_eq`, `diagram_2d`, `scenario_table`, `code_walkthrough`, `geo_map` + streaming MCP App viewer with anchored popover steering + persistent widget state (`--data-dir`) + micro-motion tweening + `hideFloatingComposer: true`.
 
 ## License
 

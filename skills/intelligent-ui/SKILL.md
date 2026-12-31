@@ -38,15 +38,19 @@ Choose the smallest set of primitives that makes the user's answer obvious in 2 
 | Interactive budget / what-if planner | `scenario_table` (editable cells, toggle rows, `SUM`/`COUNT`) |
 | Code execution walkthrough | `code_walkthrough` (highlighted lines, memory cells, var badges) |
 | Spatial / network geo maps | `geo_map` (`world`, `us_regions`, `custom`, Bezier route arcs) |
-| Tables, traces, RPCs, latency, diffs | `data_table`, `waterfall`/`flamegraph`, `sequence`, `distribution`, `code_diff` |
+| Custom declarative micro-apps (DIL / JSX) | `compose` (or raw `<iui>`/`useState` DIL syntax: `Card`, `Row`, `Stack`, `Grid`, `If`, `Slider`, `Button`, `Toggle`, `Select`, `Stat`, `Progress`, `Bars`, `{{expr}}`) |
+| Probability & Monte Carlo simulators | `probability_sim` (`monty_hall`, `clt`, `dice`, `custom`) |
+| Synchronized multi-track timers | `sync_timer` (`finish_together`, `sequential`, speed multiplier, scalable checklist) |
+| Interactive study flashcards | `flashcards` (3D flip, `Got it`/`Needs review`, shuffle, keyboard nav) |
+| Tables, traces, RPCs, latency, diffs | `data_table` (arbitrary-key dynamic columns, right-aligned numbers), `waterfall`/`flamegraph`, `sequence`, `distribution`, `code_diff` |
 
 ## Execution Workflow
 
 1. **Extract exact context:** Never invent numbers. Mark illustrative data explicitly in `subtitle` or `footnote`. If comparing across measurement methodologies (e.g., macOS `vmmap` vs. Linux `PSS + Swap`), state it in `footnote`.
-2. **Call `iui_catalog`** if you need a quick refresher on all 40 canonical primitives (51+ shorthand aliases), style presets (`default|minimal|editorial|blueprint|high_contrast`), and fields.
+2. **Call `iui_catalog`** if you need a quick refresher on all 44 canonical primitives (65+ shorthand aliases), style presets (`default|minimal|editorial|blueprint|high_contrast`), density modes (`simple|balanced|compact`), and fields.
 3. **Validate complex specs with `iui_validate({ spec, strict: true })`** (or `iui validate --strict`) to catch math drift, donut >6 slices, long KPI labels, inline height >450px, and transfer efficiency `<= 0`.
 4. **Choose the inline, Side Panel, or export path:**
-   - **Native Inline MCP App (default in Antigravity / MCP Apps hosts):** Call `iui_render({ spec: { title, subtitle, style?, sections: [...] }, inline: true })`. `include_html` defaults to `false` when `inline: true` to save context tokens. The viewer supports two-way steering (`Attach context`, `Ask agent`, SVG/HTML downloads, `Copy MD`) and enforces CSP that blocks remote `https://` images inline — use inline SVG or `data:` URIs inline.
+   - **Native Inline MCP App (default in Antigravity / MCP Apps hosts):** Call `iui_render({ spec: { title, subtitle, style?, density?, sections: [...] }, inline: true })` (or omit `title`/`eyebrow`/`subtitle` for a flush headerless, auto-compacted inline embed; pass `repair_stream: true` for partial streaming JSON previews). `include_html` defaults to `false` when `inline: true` to save context tokens. The viewer supports two-way steering (`Attach context`, `Ask agent`, `Simple` density toggle persisted via `iui_preferences`, 2× `PNG` export, `Present` slide bar, `Share` `#spec=` URL, SVG/HTML downloads, `Copy MD`) and enforces CSP that blocks remote `https://` images inline — use inline SVG or `data:` URIs inline.
    - **Side Panel Dashboard (`iui_dashboard`):** Opens the `Intelligent UI Dashboard` in Antigravity's `aux_pane` (empty `{}` renders the live capability overview, or pass a custom `spec`).
    - **Inline + One-Click Side-Panel File Viewer (Antigravity v2.43.0+):** Pass `output_path` alongside `inline: true` in `iui_render` — files are written atomically with `0644` permissions and the viewer shows an **"Open in Side Panel"** button.
    - **Export (`iui_export` / `iui export --format svg|tsv|csv|md`):** Extract primary SVG, RFC 4180 CSV, TSV, or Markdown directly from any spec.

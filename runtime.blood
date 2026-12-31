@@ -514,6 +514,12 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     if (features & (FEAT_SCENARIO_TABLE | FEAT_CODE_WALKTHROUGH | FEAT_GEO_MAP)) != 0 {
         push_advanced_js(mut b, features)
     }
+    if (features & FEAT_COMPOSE) != 0 {
+        push_compose_js(mut b)
+    }
+    if (features & (FEAT_PROB_SIM | FEAT_SYNC_TIMER | FEAT_FLASHCARDS)) != 0 {
+        push_microapps_js(mut b, features)
+    }
     b.push_str("}\nwindow.iuiHydrate=iuiHydrate;\n")
     bytes_to_str(b)
 }

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Follow task-by-task with TDD (`blood test --release --engine native`), `blood check`, `blood lint`, `bandage`, and live `390x844` mobile browser verification.
 
-**Goal:** Build `iui`, a pure-Blood `0.0.28` CLI + stdio MCP server + cross-agent skill pack that compiles compact JSON scene specs into zero-dependency, offline, mobile-first, ChatGPT-6-grade interactive HTML artifacts.
+**Goal:** Build `iui` (v0.6.0), a pure-Blood `0.0.28` CLI + stdio MCP server + cross-agent skill pack that compiles compact JSON scene specs or DIL/JSX micro-apps into zero-dependency, offline, mobile-first, ChatGPT-6-grade interactive HTML artifacts (44 primitives, 65+ aliases).
 
 **Architecture:** Modular pure-Blood (`std`-only, zero FFI) pipeline: JSON Cursor parser & validator -> math/WCAG/squarified-treemap geometry engine -> 4-tier depth theme + tiered CSP emitter -> 25+ static-SSR + tree-shaken reactive widget renderers -> CLI & NDJSON stdio MCP server.
 

@@ -34,6 +34,10 @@ priv fn alias_narrative_or_special(low: str) -> (str, str) {
     if low == "what_if" || low == "bill_splitter" || low == "planner" || low == "calculator_table" { return ("scenario_table", "") }
     if low == "walkthrough" || low == "code_stepper" || low == "algorithm" || low == "step_code" { return ("code_walkthrough", "") }
     if low == "map" || low == "spatial" || low == "choropleth" { return ("geo_map", "") }
+    if low == "dil" || low == "custom_ui" || low == "micro_app" || low == "jsx" { return ("compose", "") }
+    if low == "monty_hall" || low == "monte_carlo" || low == "probability" || low == "clt" || low == "dice" { return ("probability_sim", "") }
+    if low == "recipe_timer" || low == "workout_timer" || low == "multi_timer" || low == "timer" { return ("sync_timer", "") }
+    if low == "study_deck" || low == "cards" || low == "deck" { return ("flashcards", "") }
     ("", "")
 }
 
@@ -62,7 +66,7 @@ priv struct VarPillSpec {
     value: str
 }
 
-priv fn slice_str_range(s: str, from: u64, to: u64) -> str {
+pub fn slice_str_range(s: str, from: u64, to: u64) -> str {
     let n = s.len()
     let end = if to < n { to } else { n }
     if from >= end { return "" }
@@ -73,7 +77,7 @@ priv fn slice_str_range(s: str, from: u64, to: u64) -> str {
     bytes_to_str(b)
 }
 
-priv fn push_html_escaped_byte(mut out: std.bytes.Bytes, ch: u8) {
+pub fn push_html_escaped_byte(mut out: std.bytes.Bytes, ch: u8) {
     if ch >= 128 {
         out.push_byte(ch)
         return

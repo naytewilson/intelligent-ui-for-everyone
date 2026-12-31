@@ -17,6 +17,7 @@ OpenAI solves this with a compiler-driven pipeline: the LLM emits a compact stru
 Conversation context
   -> AI agent selects visual primitives & fills compact JSON spec
   -> `iui` (pure Blood 0.0.28 binary: CLI + native stdio MCP server)
+     - supports raw DIL/JSX `compose` transpilation and partial-stream JSON repair (`--repair-stream`)
      - validates schema, resource bounds & arithmetic consistency
      - computes exact percentages, ratios, nice chart axes, squarified treemaps & WCAG AA/AAA ink
      - emits tiered default-deny Content-Security-Policy matching actual page capabilities

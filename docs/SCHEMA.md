@@ -9,6 +9,8 @@ Top-level document object:
   "subtitle": "Concise context line",
   "theme": "auto",
   "style": "default",
+  "density": "balanced",
+  "compact": false,
   "inline": false,
   "footnote": "Provenance, methodology, or accounting disclaimer",
   "sections": [
@@ -25,7 +27,7 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 
 ---
 
-## Block Reference (34 Primitives · 35 Type Aliases)
+## Block Reference (44 Primitives · 45 Type Entries · 65+ Aliases)
 
 | `type` | Key Fields |
 |---|---|
@@ -38,6 +40,10 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 | `heatmap` | `title`, `rows: [str]`, `col_labels?: [str]`, `values: [[f64]]` |
 | `storage_treemap` | `title`, `used_label?`, `capacity_label?`, `unit?`, `items: [{ label, value, color? }]` |
 | `efficiency_bar` | `label`, `before`, `after`, `color?`, `takeaway?` |
+| `compose` | DIL/JSX micro-app: `state?: { k: val }`, `tree: [{ tag, props, children }]` (also accepts raw DIL `<iui>`/`useState` input) |
+| `probability_sim` | `mode?` (`"monty_hall"`\|`"clt"`\|`"dice"`\|`"custom"`), `title?`, `seed?`, `sample_size?`, `outcomes?: [{ label, weight, value, color? }]` |
+| `sync_timer` | `mode?` (`"finish_together"`\|`"sequential"`), `title?`, `tracks: [{ label, duration_sec, detail?, color? }]`, `scales?: [num]`, `items?: [{ label, amount, unit? }]` |
+| `flashcards` | `title?`, `subtitle?`, `cards: [{ front, back, tag?, hint? }]` |
 | `topology` | `title?`, `subtitle?`, `dot_grid?`, `edge_labels?: [str]`, `footer_left?`, `footer_right?`, `layers: [[{ title, subtitle?, value?, delta?, icon?, color?, active?, detail?, metrics?: [{ label, value }], tile_columns?: 2\|3, tiles?: [{ icon?, label, sub? }], specs?: [{ label?, value, sub? }], inset?: { title, sub? } }]]`, `flows?: [[{ direction?: "down"\|"up"\|"both", color?, label, sub? }]]`, `split?: { label, unit?, items: [{ label, value, color? }] }` |
 | `chip_floorplan` | `title`, `footer?`, `note?`, `blocks: [{ name, cores?, color? }]` |
 | `slider_calc` | `preset`: `"compound"` (`start`, `monthly`, `years`, `rate`) \| `"projectile"` (`title?`, `angle`, `speed`) \| `"transfer"` (`gb`, `efficiency`, clamped `1..100%`) \| `"color_studio"` (`hue`, `saturation`, `lightness`) \| `"formula"` (`title?`, `sliders: [{ id, label, min, max, step, value, unit?, prefix? }]`, `outputs: [{ label, expr, unit?, prefix?, positive? }]`, `curve?: { x_var, min, max, expr, label? }`) |

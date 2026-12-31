@@ -533,6 +533,24 @@ priv fn push_md_block(blk: std.json.Cursor, mut out: std.bytes.Bytes) {
     }
     if kind == "code_walkthrough" { push_md_walkthrough(blk, mut out); return }
     if kind == "geo_map" { push_md_geo_map(blk, mut out); return }
+    if kind == "compose" {
+        out.push_str("_Interactive compose micro-app_\n\n")
+        return
+    }
+    if kind == "probability_sim" {
+        let mode = cur_str(blk, "mode", "monty_hall")
+        out.push_str("_Interactive probability simulation (${mode})_\n\n")
+        return
+    }
+    if kind == "sync_timer" {
+        let mode = cur_str(blk, "mode", "finish_together")
+        out.push_str("_Synchronized multi-track timer (${mode})_\n\n")
+        return
+    }
+    if kind == "flashcards" {
+        out.push_str("_Interactive flashcard study deck_\n\n")
+        return
+    }
     out.push_str("_Block: ${kind}_\n\n")
 }
 

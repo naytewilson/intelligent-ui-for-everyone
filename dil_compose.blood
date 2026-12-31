@@ -71,23 +71,12 @@ priv fn dc_is_digit(ch: u8) -> bool {
     ch >= 48 && ch <= 57
 }
 
-priv fn dc_is_ident_start(ch: u8) -> bool {
-    (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
-}
-
 priv fn dc_is_ident_char(ch: u8) -> bool {
-    dc_is_ident_start(ch) || dc_is_digit(ch) || ch == 45
+    is_ident_start(ch) || dc_is_digit(ch) || ch == 45
 }
 
 priv fn dc_slice(s: str, from: u64, to: u64) -> str {
-    let n = s.len()
-    let end = if to < n { to } else { n }
-    if from >= end { return "" }
-    let b = std.bytes.Bytes.with_capacity(end - from)
-    for i in from..end {
-        b.push_byte(s.byte(i))
-    }
-    bytes_to_str(b)
+    slice_str_range(s, from, to)
 }
 
 priv fn dc_trim_start(s: str) -> str {
@@ -987,14 +976,7 @@ priv fn cmp_eval_cond(cond: str, cctx: ComposeCtx) -> bool {
 }
 
 priv fn cmp_fmt_num(val: f64, prefix: str, unit: str) -> str {
-    let num = if prefix == "$" || unit == "$" {
-        fmt_int_commas(std.f64.round(val).to_i64())
-    } else {
-        fmt_clean(val)
-    }
-    if unit.is_empty() { return "${prefix}${num}" }
-    if unit == "%" { return "${prefix}${num}%" }
-    "${prefix}${num} ${unit}"
+    fmt_formula_val(val, prefix, unit)
 }
 
 priv fn cmp_render_template(tpl: str, cctx: ComposeCtx, mut out: std.bytes.Bytes) {
@@ -1017,13 +999,7 @@ priv fn cmp_render_template(tpl: str, cctx: ComposeCtx, mut out: std.bytes.Bytes
                 continue()
             }
         }
-        let ch = tpl.byte(i)
-        if ch == 38 { out.push_str("&amp;") }
-        else if ch == 60 { out.push_str("&lt;") }
-        else if ch == 62 { out.push_str("&gt;") }
-        else if ch == 34 { out.push_str("&quot;") }
-        else if ch == 39 { out.push_str("&#39;") }
-        else { out.push_byte(ch) }
+        push_html_escaped_byte(mut out, tpl.byte(i))
         i += 1
     }
 }

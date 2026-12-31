@@ -44,6 +44,10 @@ priv fn critic_block_height(kind: str) -> u64 {
     if kind == "scenario_table" { return 300 }
     if kind == "code_walkthrough" { return 280 }
     if kind == "geo_map" { return 280 }
+    if kind == "compose" { return 260 }
+    if kind == "probability_sim" { return 300 }
+    if kind == "sync_timer" { return 280 }
+    if kind == "flashcards" { return 240 }
     160
 }
 

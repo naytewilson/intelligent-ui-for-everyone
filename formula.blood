@@ -47,7 +47,7 @@ priv fn is_digit(ch: u8) -> bool {
     ch >= 48 && ch <= 57
 }
 
-priv fn is_ident_start(ch: u8) -> bool {
+pub fn is_ident_start(ch: u8) -> bool {
     (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
 }
 
@@ -211,6 +211,9 @@ priv fn fp_apply_unary(mut p: FormulaParser, name: str, x: f64) -> Option<f64> {
 
 priv fn fp_apply_fn(mut p: FormulaParser, name: str, args: Vec<f64>) -> f64 {
     let n = args.len()
+    if n == 0 && name == "rand" {
+        return 0.5
+    }
     if n == 1 {
         if fp_apply_unary(mut p, name, args[0]) is .Some(v) {
             return v
@@ -219,6 +222,7 @@ priv fn fp_apply_fn(mut p: FormulaParser, name: str, args: Vec<f64>) -> f64 {
     if n == 2 {
         if name == "min" { return std.f64.min(args[0], args[1]) }
         if name == "max" { return std.f64.max(args[0], args[1]) }
+        if name == "randint" { return (args[0] + args[1]) / 2.0 }
         if name == "pow" {
             let r = std.f64.pow(args[0], args[1])
             if !std.f64.is_finite(r) { p.ok = false; return 0.0 }
@@ -228,6 +232,9 @@ priv fn fp_apply_fn(mut p: FormulaParser, name: str, args: Vec<f64>) -> f64 {
     }
     if name == "clamp" && n == 3 {
         return std.f64.min(std.f64.max(args[0], args[1]), args[2])
+    }
+    if name == "if_else" && n == 3 {
+        return if args[0] != 0.0 { args[1] } else { args[2] }
     }
     p.ok = false
     0.0
@@ -348,7 +355,7 @@ priv fn fp_parse_term(mut p: FormulaParser) -> f64 {
     acc
 }
 
-priv fn fp_parse_expr(mut p: FormulaParser) -> f64 {
+priv fn fp_parse_add(mut p: FormulaParser) -> f64 {
     let acc = fp_parse_term(mut p)
     loop () {
         if !p.ok { break }
@@ -369,6 +376,44 @@ priv fn fp_parse_expr(mut p: FormulaParser) -> f64 {
             continue()
         }
         break
+    }
+    acc
+}
+
+priv fn fp_match_cmp_op(mut p: FormulaParser) -> u8 {
+    fp_skip_ws(mut p)
+    let ch = fp_peek(p)
+    let next = if p.pos + 1 < p.src.len() { p.src.byte(p.pos + 1) } else { 0 }
+    if ch == 62 && next == 61 { p.pos += 2; return 1 } // >=
+    if ch == 60 && next == 61 { p.pos += 2; return 2 } // <=
+    if ch == 61 && next == 61 { p.pos += 2; return 3 } // ==
+    if ch == 33 && next == 61 { p.pos += 2; return 4 } // !=
+    if ch == 62 { p.pos += 1; return 5 } // >
+    if ch == 60 { p.pos += 1; return 6 } // <
+    0
+}
+
+priv fn fp_apply_cmp(op: u8, lhs: f64, rhs: f64) -> f64 {
+    let ok = match op {
+        1 => lhs >= rhs
+        2 => lhs <= rhs
+        3 => lhs == rhs
+        4 => lhs != rhs
+        5 => lhs > rhs
+        _ => lhs < rhs
+    }
+    if ok { 1.0 } else { 0.0 }
+}
+
+priv fn fp_parse_expr(mut p: FormulaParser) -> f64 {
+    let acc = fp_parse_add(mut p)
+    loop () {
+        if !p.ok { break }
+        let op = fp_match_cmp_op(mut p)
+        if op == 0 { break }
+        let rhs = fp_parse_add(mut p)
+        acc = fp_apply_cmp(op, acc, rhs)
+        continue()
     }
     acc
 }

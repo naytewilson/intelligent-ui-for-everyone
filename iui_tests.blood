@@ -144,7 +144,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.5.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.6.0\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -230,7 +230,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.5.0\"") && cat.contains("\"canonical_count\":40") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"")
+    assert cat.contains("\"version\":\"0.6.0\"") && cat.contains("\"canonical_count\":44") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"")
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
@@ -445,4 +445,115 @@ test "v0.5.0 scenario_table, code_walkthrough, geo_map, export, and css size bud
     assert full_js.contains("window.iuiTweenText")
     assert !full_js.contains("eval(")
     assert !full_js.contains("new Function")
+}
+
+test "v0.6.0 flush headerless inline, auto-compact, density, and arbitrary-key table" {
+    let bare_spec = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"Speed\",\"value\":\"2x\"}]}]}"
+    let ri = compile_json_layout(bare_spec, "", .Inline)
+    assert ri.ok
+    assert !ri.html.contains("<header")
+    assert !ri.html.contains("<h1")
+    assert !ri.body_html.contains("Visual Explanation")
+    assert ri.html.contains("<body class=\"iui-inline iui-compact\">")
+    assert ri.html.len() < 8000
+
+    let titled_spec = "{\"title\":\"My Report\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\":\"1\"}]}]}"
+    let rt = compile_json_layout(titled_spec, "", .Inline)
+    assert rt.ok
+    assert rt.html.contains("<header class=\"iui-header\">")
+    assert rt.html.contains("My Report")
+    assert rt.html.contains("<body class=\"iui-inline\">")
+
+    let rd = compile_json_full(titled_spec, "", .Inline, "", "simple", false)
+    assert rd.ok
+    assert rd.html.contains("data-density=\"simple\"")
+
+    let rc = compile_json_full(titled_spec, "", .Inline, "", "compact", false)
+    assert rc.ok
+    assert rc.html.contains("data-density=\"compact\"")
+
+    let rb = compile_json_full(titled_spec, "", .Inline, "", "balanced", false)
+    assert rb.ok
+    assert !rb.body_html.contains("data-density=")
+
+    let tbl_spec = "{\"blocks\":[{\"type\":\"table\",\"data\":[{\"planet\":\"Mars\",\"g\":3.71,\"moons\":2},{\"planet\":\"Earth\",\"g\":9.81,\"moons\":1}]}]}"
+    let rtbl = compile_json_layout(tbl_spec, "", .Inline)
+    assert rtbl.ok
+    assert rtbl.html.contains("Planet")
+    assert rtbl.html.contains("style=\"text-align:right\"")
+    assert rtbl.html.contains("Mars")
+    assert rtbl.html.contains("3.71")
+}
+
+test "v0.6.0 formula cmp/if_else/rand SSR parity and stream JSON repair" {
+    let vars = Vec.new<FormulaVar>()
+    vars.push(FormulaVar { name: "x", val: 10.0 })
+    let v_ge = eval_formula_public("x >= 10", vars)
+    assert v_ge is .Some(a) && a == 1.0
+    let v_lt = eval_formula_public("x < 5", vars)
+    assert v_lt is .Some(b) && b == 0.0
+    let v_if = eval_formula_public("if_else(x >= 10, 42, 7)", vars)
+    assert v_if is .Some(c) && c == 42.0
+    let v_rnd = eval_formula_public("rand()", vars)
+    assert v_rnd is .Some(d) && d == 0.5
+    let v_ri = eval_formula_public("randint(2, 6)", vars)
+    assert v_ri is .Some(e) && e == 4.0
+
+    // 5 truncated stream fixtures
+    let s1 = "{\"title\":\"Unclosed"
+    assert compile_json_full(s1, "", .Inline, "", "", true).ok == false // no blocks yet, valid JSON
+    let r1 = repair_partial_json("{\"title\":\"Unclosed")
+    assert r1.contains("\"Unclosed\"")
+
+    let s2 = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\":\"1\","
+    let r2 = repair_partial_json(s2)
+    assert !r2.contains(",}")
+    assert compile_json_full(s2, "", .Inline, "", "", true).ok
+
+    let s3 = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\""
+    let r3 = compile_json_full(s3, "", .Inline, "", "", true)
+    assert r3.ok && r3.block_count == 1
+
+    let s4 = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"B\",\"value\":\"2\",\"positive\":fals"
+    let r4 = compile_json_full(s4, "", .Inline, "", "", true)
+    assert r4.ok && r4.block_count == 1
+    assert repair_partial_json("{\"inline\":tru").contains("true")
+
+    let s5 = "{\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"C\",\"value\":\"3\""
+    let r5 = compile_json_full(s5, "", .Inline, "", "", true)
+    assert r5.ok && r5.block_count == 1
+    assert r5.warnings.len() >= 1
+}
+
+test "v0.6.0 DIL transpilation, compose reactivity, micro-apps, and iui_preferences" {
+    let dil = "const [n, setN] = useState(10)\n<iui><Card title=\"Demo\"><Slider id=\"n\" label=\"N\" min=\"1\" max=\"20\" value=\"10\" /><Stat label=\"Double\" expr=\"n * 2\" /><If cond=\"n >= 10\"><Badge text=\"High\" tone=\"ok\" /></If></Card></iui>"
+    assert looks_like_dil(dil)
+    let rdil = compile_json_full(dil, "", .Standalone, "", "", false)
+    assert rdil.ok
+    assert rdil.block_count >= 1
+    assert rdil.html.contains("data-iui-compose")
+    assert rdil.html.contains("window.iuiEvalExpr")
+    assert !rdil.html.contains("eval(")
+    assert !rdil.html.contains("new Function")
+
+    let micro_spec = "{\"title\":\"Micro\",\"blocks\":[{\"type\":\"monty_hall\",\"title\":\"Doors\",\"seed\":42},{\"type\":\"clt\",\"title\":\"Dice\",\"sample_size\":4},{\"type\":\"recipe_timer\",\"title\":\"Roast\",\"mode\":\"finish_together\",\"tracks\":[{\"label\":\"A\",\"duration_sec\":120},{\"label\":\"B\",\"duration_sec\":60}]},{\"type\":\"study_deck\",\"title\":\"Deck\",\"cards\":[{\"front\":\"Q1\",\"back\":\"A1\"}]}]}"
+    let rm = compile_json(micro_spec, "")
+    assert rm.ok
+    assert rm.block_count == 4
+    assert rm.html.contains("data-ps-trials")
+    assert rm.html.contains("finish_together")
+    assert rm.html.contains("data-fc-progress")
+    assert !rm.html.contains("eval(")
+    assert !rm.html.contains("new Function")
+
+    // iui_preferences MCP save/get roundtrip
+    let dir = "/tmp/iui-v6-prefs-test"
+    provide { std.sys.Host } {
+        let set_line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_preferences\",\"arguments\":{\"action\":\"set\",\"density\":\"compact\",\"style\":\"editorial\",\"theme\":\"dark\"}}}"
+        let rep1 = handle_mcp_line_with_dir(set_line, dir)
+        assert rep1 is .Some(s) && s.contains("\"ok\":true") && s.contains("\"density\":\"compact\"")
+        let get_line = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_preferences\",\"arguments\":{\"action\":\"get\"}}}"
+        let rep2 = handle_mcp_line_with_dir(get_line, dir)
+        assert rep2 is .Some(s) && s.contains("\"density\":\"compact\"") && s.contains("\"style\":\"editorial\"") && s.contains("\"theme\":\"dark\"")
+    }
 }
