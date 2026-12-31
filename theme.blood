@@ -85,7 +85,7 @@ pub const CSS_SEQUENCE: u64 = 65536
 pub const CSS_DISTRIBUTION: u64 = 131072
 pub const CSS_CODE_DIFF: u64 = 262144
 pub const CSS_CONTROLS: u64 = 524288
-pub const CSS_ALL: u64 = 536870911
+pub const CSS_ALL: u64 = 4294967295
 
 priv fn has_css(mask: u64, bit: u64) -> bool {
     (mask & bit) != 0
@@ -446,6 +446,9 @@ pub fn stylesheet_css_for(theme_raw: str, css_mask: u64, style_preset: str) -> s
     }
     if has_css(css_mask, CSS_PROB_SIM | CSS_SYNC_TIMER | CSS_FLASHCARDS) {
         push_microapps_css(mut b, css_mask)
+    }
+    if has_css(css_mask, CSS_FUNC_PLOT | CSS_PLOT_3D | CSS_STATE_MACHINE) {
+        push_stem_css(mut b, css_mask)
     }
     push_responsive_print_css(mut b, css_mask)
     bytes_to_str(b)

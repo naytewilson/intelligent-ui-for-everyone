@@ -11,7 +11,7 @@ priv fn print_out(s: str) needs { std.sys.Stdio } {
 }
 
 priv fn usage_text() -> str {
-    "iui 0.6.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json|app.dil] [-o out.html] [--theme auto|dark|light] [--style default|minimal|editorial|blueprint|high_contrast] [--density simple|balanced|compact] [--inline] [--repair-stream]\n  iui validate [spec.json] [--strict]\n  iui export [spec.json] --format svg|tsv|csv|md [-o out]\n  iui bench [spec.json|-] [--iters N] [--theme auto|dark|light] [--layout standalone|inline] [--style default|minimal|editorial|blueprint|high_contrast]\n  iui catalog\n  iui mcp [--data-dir <dir>]\n  iui version\n"
+    "iui 0.7.0 — Intelligent UI for Everyone\n\nUsage:\n  iui render [spec.json|app.dil] [-o out.html] [--theme auto|dark|light] [--style default|minimal|editorial|blueprint|high_contrast] [--density simple|balanced|compact] [--inline] [--repair-stream]\n  iui ingest [data.csv|tsv|jsonl|json|-] [-o out.html] [--spec-only] [--format auto|csv|tsv|jsonl|json] [--title \"...\"] [--max-rows N] [--theme auto|dark|light] [--style ...] [--density ...] [--inline]\n  iui validate [spec.json] [--strict]\n  iui export [spec.json] --format svg|tsv|csv|md [-o out]\n  iui bench [spec.json|-] [--iters N] [--theme auto|dark|light] [--layout standalone|inline] [--style default|minimal|editorial|blueprint|high_contrast]\n  iui catalog\n  iui mcp [--data-dir <dir>]\n  iui version\n"
 }
 
 priv fn read_input_source(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -346,6 +346,90 @@ priv fn cmd_mcp(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys
     run_mcp_stdio_with_dir(state_dir)
 }
 
+priv struct IngestArgs {
+    pub input_path: str
+    pub output_path: str
+    pub fmt: str
+    pub title: str
+    pub theme: str
+    pub style: str
+    pub density: str
+    pub max_rows: u64
+    pub inline_flag: bool
+    pub spec_only: bool
+}
+
+priv fn parse_ingest_args(args: Vec<str>) -> IngestArgs {
+    let opts = IngestArgs {
+        input_path: "", output_path: "", fmt: "auto", title: "",
+        theme: "", style: "", density: "", max_rows: 50,
+        inline_flag: false, spec_only: false,
+    }
+    let i: u64 = 1
+    loop () {
+        if i >= args.len() { break }
+        if flag_opt_val(args, i, "-o", "--out") is .Some(v) { opts.output_path = v; i += 2; continue() }
+        if flag_opt_val(args, i, "-f", "--format") is .Some(v) { opts.fmt = v; i += 2; continue() }
+        if flag_opt_val(args, i, "-t", "--title") is .Some(v) { opts.title = v; i += 2; continue() }
+        if flag_opt_val(args, i, "--theme", "--theme") is .Some(v) { opts.theme = v; i += 2; continue() }
+        if flag_opt_val(args, i, "--style", "--style") is .Some(v) { opts.style = v; i += 2; continue() }
+        if flag_opt_val(args, i, "--density", "--density") is .Some(v) { opts.density = v; i += 2; continue() }
+        if flag_opt_val(args, i, "--max-rows", "--max-rows") is .Some(v) {
+            let n = parse_cli_i64(v, 50)
+            opts.max_rows = if n <= 0 { 0 } else { n.to_u64() }
+            i += 2
+            continue()
+        }
+        let a = args[i].clone()
+        if a == "--inline" { opts.inline_flag = true; i += 1; continue() }
+        if a == "--spec-only" { opts.spec_only = true; i += 1; continue() }
+        if opts.input_path.is_empty() { opts.input_path = a }
+        i += 1
+        continue()
+    }
+    opts
+}
+
+priv fn cmd_ingest(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let opts = parse_ingest_args(args)
+    let raw = read_input_source(opts.input_path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("iui ingest: read error: ${kind}")
+            return 1
+        }
+        std.Malformed => {
+            std.sys.Stdio.eprintln("iui ingest: input is not valid UTF-8")
+            return 1
+        }
+    }
+    let (ok, spec_or_err) = ingest_data_to_spec_opts(raw, opts.fmt, opts.title, opts.max_rows, opts.inline_flag)
+    if !ok {
+        std.sys.Stdio.eprintln("iui ingest: ${spec_or_err}")
+        return 1
+    }
+    let out_text = if opts.spec_only {
+        "${spec_or_err}\n"
+    } else {
+        let layout: LayoutMode = if opts.inline_flag { .Inline } else { .Standalone }
+        let res = compile_json_full(spec_or_err, opts.theme, layout, opts.style, opts.density, false)
+        if !res.ok {
+            std.sys.Stdio.eprintln("iui ingest: compile error: ${res.error}")
+            return 1
+        }
+        res.html
+    }
+    if !opts.output_path.is_empty() {
+        let wr = try write_text_mode644(opts.output_path, out_text)
+        if wr is .Err(std.sys.IoError { kind, .. }) {
+            std.sys.Stdio.eprintln("iui ingest: write error (${opts.output_path}): ${kind}")
+            return 1
+        }
+        return 0
+    }
+    print_out(out_text)
+    0
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -356,6 +440,9 @@ pub fn main() -> u8 {
         let cmd = args[0].clone()
         if cmd == "render" {
             return cmd_render(args)
+        }
+        if cmd == "ingest" {
+            return cmd_ingest(args)
         }
         if cmd == "validate" {
             return cmd_validate(args)
@@ -374,7 +461,7 @@ pub fn main() -> u8 {
             return cmd_mcp(args)
         }
         if cmd == "version" || cmd == "--version" || cmd == "-V" {
-            print_out("iui 0.6.0\n")
+            print_out("iui 0.7.0\n")
             return 0
         }
         if cmd == "help" || cmd == "--help" || cmd == "-h" {

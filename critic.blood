@@ -48,6 +48,9 @@ priv fn critic_block_height(kind: str) -> u64 {
     if kind == "probability_sim" { return 300 }
     if kind == "sync_timer" { return 280 }
     if kind == "flashcards" { return 240 }
+    if kind == "function_plot" { return 260 }
+    if kind == "plot_3d" { return 270 }
+    if kind == "state_machine" { return 250 }
     160
 }
 

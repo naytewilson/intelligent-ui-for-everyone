@@ -1,0 +1,28 @@
+const [users, setUsers] = useState(250)
+const [price, setPrice] = useState(29)
+const [annual, setAnnual] = useState(0)
+
+<iui>
+  <Card title="SaaS Revenue Micro-App (DIL)">
+    <Row>
+      <Stat label="Monthly MRR" expr="users * price * if_else(annual, 0.85, 1)" prefix="$" positive="true" />
+      <Stat label="Annual ARR" expr="users * price * 12 * if_else(annual, 0.85, 1)" prefix="$" />
+      <Stat label="Active Seats" expr="users" unit="seats" />
+    </Row>
+    <Slider id="users" label="Active Users" min="50" max="2000" step="25" value="250" />
+    <Slider id="price" label="Monthly Price ($)" min="9" max="99" step="1" value="29" />
+    <Row>
+      <Button label="Starter (100)" set="users=100;price=19" />
+      <Button label="Growth (500)" set="users=500;price=39" />
+      <Button label="Enterprise (1500)" set="users=1500;price=79" />
+      <Toggle id="annual" label="Annual 15% discount" />
+    </Row>
+    <Progress label="Progress to $50k MRR target" expr="users * price * if_else(annual, 0.85, 1)" max="50000" color="var(--iui-green)" />
+    <If cond="users * price * if_else(annual, 0.85, 1) >= 25000">
+      <Badge text="Scale Tier Reached" tone="ok" />
+    </If>
+    <If cond="users * price * if_else(annual, 0.85, 1) < 25000">
+      <Badge text="Seed Growth Phase" tone="info" />
+    </If>
+  </Card>
+</iui>

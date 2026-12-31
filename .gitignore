@@ -10,3 +10,4 @@ target/
 scratch/
 app/node_modules/
 app/dist/
+npm/iui.wasm

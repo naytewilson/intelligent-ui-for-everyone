@@ -14,8 +14,8 @@ mkdir -p "$PLUGIN_DIR/skills/intelligent-ui" "$PLUGIN_DIR/rules"
 cat > "$PLUGIN_DIR/plugin.json" <<'EOF'
 {
   "name": "intelligent-ui",
-  "version": "0.6.0",
-  "description": "Zero-dependency pure Blood visual explanation compiler (iui) with 44 primitives, DIL compose transpiler, stream repair, GPT-6 micro-apps, density preferences, streaming MCP App inline views, and stdio MCP tools (iui_render, iui_dashboard, iui_open_file, iui_validate, iui_export, iui_catalog, iui_state_read, iui_preferences)."
+  "version": "0.7.0",
+  "description": "Zero-dependency pure Blood visual explanation compiler (iui) with 47 primitives, 77+ aliases, zero-token CSV/TSV/JSONL ingest (iui_from_data), function_plot, plot_3d, state_machine, DIL compose transpiler, stream repair, GPT-6 micro-apps, density preferences, streaming MCP App inline views, and 11 stdio MCP tools."
 }
 EOF
 
@@ -33,9 +33,9 @@ EOF
 cat > "$PLUGIN_DIR/rules/AGENTS.md" <<'EOF'
 # Intelligent UI (`iui`) Plugin Rules
 
-When the user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, timeline, or decision matrix, prefer compiling a compact JSON or DIL spec through the `intelligent-ui` MCP server (`iui_render`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`, `iui_preferences`) instead of improvising raw HTML/CSS by hand.
+When the user asks for a visual explanation, dashboard, benchmark comparison, architecture diagram, interactive calculator, calculus/3D plot, state machine, timeline, or decision matrix, prefer compiling a compact JSON or DIL spec (or calling `iui_from_data` on local CSV/TSV/JSONL files) through the `intelligent-ui` MCP server (`iui_render`, `iui_from_data`, `iui_dashboard`, `iui_open_file`, `iui_validate`, `iui_export`, `iui_catalog`, `iui_state_read`, `iui_preferences`) instead of improvising raw HTML/CSS by hand.
 
-- Call `iui_catalog` when checking all 44 canonical primitives and 65+ accepted shorthand aliases (including `compose`, `probability_sim`, `sync_timer`, and `flashcards`).
+- Call `iui_catalog` when checking all 47 canonical primitives and 77+ accepted shorthand aliases (including `compose`, `probability_sim`, `sync_timer`, `flashcards`, `function_plot`, `plot_3d`, and `state_machine`).
 - Pass `inline: true` for flush headerless inline conversation rendering (auto-compacts single-block embeds; supports `repair_stream: true` and persistent widget state via `iui_state_save`/`iui_state_load`/`iui_state_read`).
 - Use `iui_preferences` (`action: "get"|"set"`) to persist user `density` (`simple|balanced|compact`), `style`, and `theme`.
 - Use `iui_open_file` to view saved `.iui.json` specs in the Side Panel.

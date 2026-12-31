@@ -21,23 +21,26 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Smoke-test Wasm CLI and MCP server
+      - name: Smoke-test Wasm CLI and 11-tool SEP-1865 MCP server
         run: |
           node npm/bin/iui-wasm.mjs version
           node npm/bin/iui-wasm.mjs catalog > /tmp/iui-catalog.json
-          node npm/bin/iui-wasm.mjs validate examples/blood-v028-performance.json
-          node npm/bin/iui-wasm.mjs render examples/blood-v028-performance.json -o /tmp/iui-smoke.html
-          test -s /tmp/iui-smoke.html
+          node npm/bin/iui-wasm.mjs validate --strict examples/blood-v028-performance.json
+          node npm/bin/iui-wasm.mjs render examples/chatgpt6-stem-ingest-showcase.json -o /tmp/iui-stem.html
+          node npm/bin/iui-wasm.mjs ingest examples/fleet-telemetry.csv -o /tmp/iui-ingest.html
+          test -s /tmp/iui-stem.html && test -s /tmp/iui-ingest.html
           node --input-type=module -e '
             import { spawn } from "node:child_process";
             import fs from "node:fs";
             const spec = JSON.parse(fs.readFileSync("examples/blood-v028-performance.json", "utf8"));
-            const proc = spawn("node", ["npm/bin/iui-wasm.mjs", "mcp"], { stdio: ["pipe", "pipe", "inherit"] });
+            const proc = spawn("node", ["npm/bin/iui-wasm.mjs", "mcp", "--data-dir=/tmp/iui-ci-state"], { stdio: ["pipe", "pipe", "inherit"] });
             const msgs = [
               { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } },
               { jsonrpc: "2.0", method: "notifications/initialized" },
               { jsonrpc: "2.0", id: 2, method: "tools/list" },
-              { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "iui_render", arguments: { spec } } }
+              { jsonrpc: "2.0", id: 3, method: "resources/read", params: { uri: "ui://intelligent-ui/viewer.html" } },
+              { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "iui_render", arguments: { spec, inline: true } } },
+              { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "iui_from_data", arguments: { path: "examples/fleet-telemetry.csv", inline: true } } }
             ];
             let out = "";
             proc.stdout.on("data", (d) => { out += d.toString(); });
@@ -46,18 +49,20 @@ jobs:
             const code = await new Promise((res) => proc.on("close", res));
             if (code !== 0) process.exit(code);
             const lines = out.trim().split("\n").map((l) => JSON.parse(l));
-            if (lines.length !== 3) throw new Error(`expected 3 MCP replies, got ${lines.length}`);
+            if (lines.length !== 5) throw new Error(`expected 5 MCP replies, got ${lines.length}`);
             if (!lines[0].result?.serverInfo?.version) throw new Error("missing initialize serverInfo");
-            if ((lines[1].result?.tools?.length ?? 0) < 3) throw new Error("missing tools in tools/list");
-            if (lines[2].result?.isError !== false) throw new Error("iui_render failed");
-            console.log("MCP smoke test passed:", lines.length, "replies");
+            if ((lines[1].result?.tools?.length ?? 0) !== 11) throw new Error(`expected 11 tools, got ${lines[1].result?.tools?.length}`);
+            if (!lines[2].result?.contents?.[0]?.text?.includes("iuiHydrate")) throw new Error("missing viewer.html resource");
+            if (lines[3].result?.isError !== false) throw new Error("iui_render failed");
+            if (lines[4].result?.isError !== false) throw new Error("iui_from_data failed");
+            console.log("Wasm 11-tool MCP smoke test passed");
           '
 
-      - name: Package release tarball and SHA-256 checksums
+      - name: Package release tarballs and SHA-256 checksums
         run: |
           TAG="${GITHUB_REF_NAME:-dev}"
           if [ "$TAG" = "main" ] || [ -z "$TAG" ]; then
-            TAG="v0.6.0"
+            TAG="v0.7.0"
           fi
           PKG_NAME="intelligent-ui-for-everyone-${TAG}"
           STAGE_DIR="dist/${PKG_NAME}"
@@ -68,7 +73,8 @@ jobs:
           cp docs/iui.wasm "$STAGE_DIR/npm/iui.wasm"
           chmod +x "$STAGE_DIR/npm/bin/iui-wasm.mjs" "$STAGE_DIR/scripts/install.sh" "$STAGE_DIR/scripts/install-antigravity-plugin.sh"
           tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "$PKG_NAME"
-          (cd dist && sha256sum "${PKG_NAME}.tar.gz" > SHA256SUMS.txt)
+          cp "dist/${PKG_NAME}.tar.gz" "dist/intelligent-ui-for-everyone-wasm.tar.gz"
+          (cd dist && sha256sum "${PKG_NAME}.tar.gz" intelligent-ui-for-everyone-wasm.tar.gz > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Attach artifacts to GitHub Release

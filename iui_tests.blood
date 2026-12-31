@@ -144,7 +144,7 @@ test "inline mode and sep-1865 mcp app resources" {
 
     provide { std.sys.MemFs } {
         let init_rep = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}")
-        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.6.0\"")
+        assert init_rep is .Some(s) && s.contains("\"resources\":{}") && s.contains("\"version\":\"0.7.0\"")
 
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
         assert list is .Some(l) && l.contains("ui://intelligent-ui/viewer.html") && l.contains("\"ui/resourceUri\"")
@@ -230,7 +230,7 @@ test "v0.3.0 critic, export, dashboard aux_pane, and catalog 34" {
     assert md.contains("# ExportTest") && md.contains("| alpha | 42 |") && md.contains("| beta | 99 |")
 
     let cat = catalog_json()
-    assert cat.contains("\"version\":\"0.6.0\"") && cat.contains("\"canonical_count\":44") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"")
+    assert cat.contains("\"version\":\"0.7.0\"") && cat.contains("\"canonical_count\":47") && cat.contains("\"waterfall\"") && cat.contains("\"flamegraph\"") && cat.contains("\"data_table\"") && cat.contains("\"sequence\"") && cat.contains("\"distribution\"") && cat.contains("\"code_diff\"") && cat.contains("\"prose\"") && cat.contains("\"math_eq\"") && cat.contains("\"diagram_2d\"") && cat.contains("\"scenario_table\"") && cat.contains("\"code_walkthrough\"") && cat.contains("\"geo_map\"") && cat.contains("\"compose\"") && cat.contains("\"probability_sim\"") && cat.contains("\"sync_timer\"") && cat.contains("\"flashcards\"") && cat.contains("\"function_plot\"") && cat.contains("\"plot_3d\"") && cat.contains("\"state_machine\"")
 
     provide { std.sys.MemFs } {
         let list = handle_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
@@ -565,4 +565,81 @@ test "v0.6.0 DIL transpilation, compose reactivity, micro-apps, and iui_preferen
         let rep2 = handle_mcp_line_with_dir(get_line, dir)
         assert rep2 is .Some(s) && s.contains("\"density\":\"compact\"") && s.contains("\"style\":\"editorial\"") && s.contains("\"theme\":\"dark\"")
     }
+}
+
+test "v0.7.0 ingest csv/tsv/jsonl/json, iui_from_data, and STEM primitives" {
+    // CSV with quoted comma, $ prefix, and % suffix
+    let csv = "name,cost,rate\n\"Neo, Main\",$1,200,45.5%\n\"Dell, Node\",$2,400,82.0%\n\"Cloud, East\",$900,19.0%"
+    let (cok, cspec) = ingest_data_to_spec_opts(csv, "auto", "Fleet Costs", 50, false)
+    assert cok && cspec.contains("\"title\":\"Fleet Costs\"") && cspec.contains("data_table") && cspec.contains("scatter")
+    let cr = compile_json(cspec, "")
+    assert cr.ok && cr.html.contains("Neo, Main")
+
+    // TSV
+    let tsv = "day\tjobs\tlat\nMon\t10\t1.2\nTue\t20\t0.9\nWed\t30\t0.8"
+    let (tok, tspec) = ingest_data_to_spec_opts(tsv, "auto", "", 50, false)
+    assert tok && tspec.contains("line_chart") && compile_json(tspec, "").ok
+
+    // JSONL
+    let jsonl = "{\"svc\":\"a\",\"ms\":1.0}\n{\"svc\":\"b\",\"ms\":2.0}\n{\"svc\":\"c\",\"ms\":3.0}"
+    let (lok, lspec) = ingest_data_to_spec_opts(jsonl, "auto", "JSONL", 50, false)
+    assert lok && compile_json(lspec, "").ok
+
+    // JSON array
+    let jarr = "[{\"k\":\"x\",\"v\":5},{\"k\":\"y\",\"v\":15}]"
+    let (jok, jspec) = ingest_data_to_spec_opts(jarr, "auto", "Arr", 50, false)
+    assert jok && compile_json(jspec, "").ok
+
+    // 12 new aliases
+    let stem_aliases = [
+        ("math_plot", "function_plot"), ("curve_plot", "function_plot"),
+        ("calculus", "function_plot"), ("f_of_x", "function_plot"),
+        ("surface_3d", "plot_3d"), ("surface_plot", "plot_3d"),
+        ("isometric_3d", "plot_3d"), ("math_3d", "plot_3d"),
+        ("fsm", "state_machine"), ("automaton", "state_machine"),
+        ("petri", "state_machine"), ("workflow_sim", "state_machine")
+    ]
+    for i in 0..stem_aliases.len() {
+        let (got, _) = normalize_block_kind(stem_aliases[i].0)
+        assert got == stem_aliases[i].1
+    }
+
+    // function_plot: exact integral of x over [0,4] = 8.00 + discontinuity split on 1/x
+    let fp_spec = "{\"blocks\":[{\"type\":\"function_plot\",\"title\":\"Linear\",\"x_range\":[0,4],\"y_range\":[0,5],\"functions\":[{\"expr\":\"x\",\"label\":\"y=x\"},{\"expr\":\"1/(x-2)\",\"label\":\"1/(x-2)\"}],\"integral\":{\"fn_index\":0,\"from\":0,\"to\":4,\"label\":\"Area\"},\"tangent_at\":2}]}"
+    let fpr = compile_json_layout(fp_spec, "", .Inline)
+    assert fpr.ok
+    assert fpr.html.contains("Area: 8.00")
+    assert fpr.html.contains("data-fp-curve=\"1\"")
+    assert fpr.html.contains("f&#39;=1") || fpr.html.contains("f'=1")
+    assert !fpr.html.contains("eval(") && !fpr.html.contains("new Function")
+
+    // plot_3d: polygon count + depth sorting + drag controls
+    let p3d_spec = "{\"blocks\":[{\"type\":\"plot_3d\",\"title\":\"Ripple\",\"expr\":\"cos(sqrt(x*x+y*y))\",\"grid\":8,\"yaw\":35,\"pitch\":25}]}"
+    let p3dr = compile_json_layout(p3d_spec, "", .Inline)
+    assert p3dr.ok
+    assert p3dr.html.contains("data-iui-plot3d=")
+    assert p3dr.html.contains("<polygon points=")
+    assert !p3dr.html.contains("eval(") && !p3dr.html.contains("new Function")
+
+    // state_machine: self-loop, bidirectional arcs, initial active, sequence step
+    let fsm_spec = "{\"blocks\":[{\"type\":\"state_machine\",\"title\":\"Stream\",\"initial\":\"idle\",\"states\":[{\"id\":\"idle\",\"label\":\"Idle\",\"kind\":\"initial\"},{\"id\":\"run\",\"label\":\"Run\"},{\"id\":\"done\",\"label\":\"Done\",\"kind\":\"accept\"}],\"transitions\":[{\"from\":\"idle\",\"to\":\"run\",\"event\":\"start\"},{\"from\":\"run\",\"to\":\"idle\",\"event\":\"pause\"},{\"from\":\"run\",\"to\":\"run\",\"event\":\"tick\"},{\"from\":\"run\",\"to\":\"done\",\"event\":\"finish\"}],\"sequence\":[\"start\",\"tick\",\"finish\"]}]}"
+    let fsmr = compile_json_layout(fsm_spec, "", .Inline)
+    assert fsmr.ok
+    assert fsmr.html.contains("data-fsm-state=\"idle\" data-kind=\"initial\" data-active=\"true\"")
+    assert fsmr.html.contains("data-fsm-step")
+    assert fsmr.html.contains("data-fsm-event=\"tick\"")
+    assert !fsmr.html.contains("eval(") && !fsmr.html.contains("new Function")
+
+    // MCP iui_from_data + 11 tools
+    provide { std.sys.MemFs } {
+        let list = handle_mcp_line_with_dir("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "/mem/v7")
+        assert list is .Some(l) && l.contains("iui_from_data")
+        let req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"iui_from_data\",\"arguments\":{\"data\":\"k,v\\na,1\\nb,2\\nc,3\",\"title\":\"Mini\"}}}"
+        let rep = handle_mcp_line_with_dir(req, "/mem/v7")
+        assert rep is .Some(r) && r.contains("\"isError\":false") && r.contains("Mini")
+    }
+
+    // 1-block kpi_grid stays < 8,000 B (CSS tree-shaking invariant)
+    let kpi = compile_json("{\"title\":\"K\",\"blocks\":[{\"type\":\"kpi_grid\",\"items\":[{\"label\":\"A\",\"value\":\"1\"}]}]}", "")
+    assert kpi.ok && kpi.html.len() < 8000
 }

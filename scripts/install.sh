@@ -109,21 +109,42 @@ install_from_binary() {
   ARCHIVE="$TMP_DIR/$TAR_CANDIDATE"
   URL="${BASE_URL}/${TAR_CANDIDATE}"
   printf 'Downloading %s\n' "$URL"
-  if ! curl -fsSL "$URL" -o "$ARCHIVE"; then
-    printf 'install.sh: failed to download %s.\n' "$URL" >&2
-    printf 'Try building from source without --binary or check available release assets.\n' >&2
-    exit 1
+  if curl -fsSL "$URL" -o "$ARCHIVE"; then
+    tar -C "$TMP_DIR" -xzf "$ARCHIVE"
+    FOUND_BIN=$(find "$TMP_DIR" -type f -name iui | head -n 1 || true)
+    if [ -n "$FOUND_BIN" ]; then
+      chmod +x "$FOUND_BIN"
+      mv "$FOUND_BIN" "$BIN_DIR/iui"
+      printf 'Installed binary: %s\n' "$BIN_DIR/iui"
+      return 0
+    fi
   fi
 
-  tar -C "$TMP_DIR" -xzf "$ARCHIVE"
-  FOUND_BIN=$(find "$TMP_DIR" -type f -name iui | head -n 1 || true)
-  if [ -z "$FOUND_BIN" ]; then
-    printf 'install.sh: archive did not contain an iui executable.\n' >&2
-    exit 1
+  if command -v node >/dev/null 2>&1; then
+    NODE_MAJOR=$(node -p "Number(process.versions.node.split('.')[0])" 2>/dev/null || printf '0')
+    if [ "$NODE_MAJOR" -ge 20 ]; then
+      WASM_URL="${BASE_URL}/intelligent-ui-for-everyone-wasm.tar.gz"
+      WASM_ARCHIVE="$TMP_DIR/iui-wasm.tar.gz"
+      WASM_DEST="$HOME/.local/share/iui-wasm"
+      printf 'Native tarball unavailable for %s/%s; falling back to %s\n' "$OS_NAME" "$ARCH_NAME" "$WASM_URL"
+      if curl -fsSL "$WASM_URL" -o "$WASM_ARCHIVE"; then
+        rm -rf "$WASM_DEST"
+        mkdir -p "$WASM_DEST"
+        tar -C "$WASM_DEST" -xzf "$WASM_ARCHIVE" --strip-components=1
+        cat > "$BIN_DIR/iui" <<EOF
+#!/bin/sh
+exec node "$WASM_DEST/npm/bin/iui-wasm.mjs" "\$@"
+EOF
+        chmod +x "$BIN_DIR/iui"
+        printf 'Installed Wasm CLI launcher: %s\n' "$BIN_DIR/iui"
+        return 0
+      fi
+    fi
   fi
-  chmod +x "$FOUND_BIN"
-  mv "$FOUND_BIN" "$BIN_DIR/iui"
-  printf 'Installed binary: %s\n' "$BIN_DIR/iui"
+
+  printf 'install.sh: failed to download %s (and Wasm fallback unavailable).\n' "$URL" >&2
+  printf 'Try building from source without --binary or check available release assets.\n' >&2
+  exit 1
 }
 
 if [ "$MODE" = "source" ]; then

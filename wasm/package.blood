@@ -1,8 +1,19 @@
 Package {
     name: "iui_wasm"
-    version: "0.6.0"
+    version: "0.7.0"
     deps: [
         Dep { name: "iui", source: .Path { path: ".." } }
     ]
-    ffi: Ffi { symbols: ["iui_compile_buf", "iui_catalog_buf"] }
+    ffi: Ffi { symbols: [
+        "iui_compile_buf",
+        "iui_compile_ext_buf",
+        "iui_validate_buf",
+        "iui_export_buf",
+        "iui_ingest_buf",
+        "iui_catalog_buf",
+        "iui_mcp_tools_buf",
+        "iui_mcp_resources_list_buf",
+        "iui_mcp_resource_read_buf",
+        "iui_default_dashboard_buf"
+    ] }
 }

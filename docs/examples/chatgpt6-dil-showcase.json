@@ -1,0 +1,129 @@
+{
+  "eyebrow": "iui v0.6.0 · Pure Blood 0.0.28 · 44 Primitives",
+  "title": "Intelligent UI v0.6.0 — DIL Compose & GPT-6 Micro-Apps",
+  "subtitle": "Interactive Monty Hall simulator, declarative compose micro-app, finish-together Sunday roast timer, Blood 0.0.28 study flashcards, and arbitrary-key planet gravity table in one offline HTML page.",
+  "theme": "auto",
+  "density": "balanced",
+  "sections": [
+    {
+      "title": "1. Monty Hall Probability Simulator",
+      "subtitle": "Play interactively or run 1,000 seeded trials to watch Switch converge toward 66.7% and Stay toward 33.3%.",
+      "blocks": [
+        {
+          "type": "probability_sim",
+          "mode": "monty_hall",
+          "title": "Three Doors, One Car",
+          "subtitle": "Seeded xorshift32 PRNG running 100% locally in vanilla JS.",
+          "seed": 1337
+        }
+      ]
+    },
+    {
+      "title": "2. Declarative Compose Micro-App",
+      "subtitle": "Zero-eval reactive state tree powered by iuiEvalExpr — the same IR emitted by our pure-Blood DIL/JSX transpiler.",
+      "blocks": [
+        {
+          "type": "compose",
+          "state": {
+            "seats": 250,
+            "rate": 29,
+            "annual": 0
+          },
+          "children": [
+            {
+              "type": "card",
+              "title": "Live Unit Economics Estimator",
+              "children": [
+                {
+                  "type": "row",
+                  "children": [
+                    { "type": "stat", "label": "Monthly MRR", "expr": "seats * rate * if_else(annual, 0.85, 1)", "prefix": "$", "positive": true },
+                    { "type": "stat", "label": "Annual ARR", "expr": "seats * rate * 12 * if_else(annual, 0.85, 1)", "prefix": "$" },
+                    { "type": "stat", "label": "Seats", "expr": "seats", "unit": "users" }
+                  ]
+                },
+                { "type": "slider", "id": "seats", "label": "Active Seats", "min": 50, "max": 1500, "step": 25, "value": 250 },
+                { "type": "slider", "id": "rate", "label": "Monthly Rate ($)", "min": 9, "max": 99, "step": 1, "value": 29 },
+                {
+                  "type": "row",
+                  "children": [
+                    { "type": "button", "label": "Starter", "set": "seats=100;rate=19" },
+                    { "type": "button", "label": "Growth", "set": "seats=500;rate=39" },
+                    { "type": "toggle", "id": "annual", "label": "Annual 15% discount" }
+                  ]
+                },
+                { "type": "progress", "label": "Goal: $40k MRR", "expr": "seats * rate * if_else(annual, 0.85, 1)", "max": 40000, "color": "var(--iui-green)" },
+                {
+                  "type": "if",
+                  "cond": "seats * rate * if_else(annual, 0.85, 1) >= 20000",
+                  "children": [
+                    { "type": "badge", "text": "Target Velocity Met", "tone": "ok" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "3. Sunday Roast Synchronized Timer",
+      "subtitle": "Staggered finish-together countdowns with live speed multiplier and scalable ingredient checklist.",
+      "blocks": [
+        {
+          "type": "sync_timer",
+          "mode": "finish_together",
+          "title": "Sunday Roast Finish-Together",
+          "subtitle": "Illustrative timings so every dish lands on the table hot at T-00:00.",
+          "tracks": [
+            { "label": "Roast chicken", "duration_sec": 4500, "detail": "190°C, rest 15 min", "color": "var(--iui-amber)" },
+            { "label": "Crispy potatoes", "duration_sec": 2700, "detail": "Parboil + toss in oil", "color": "var(--iui-green)" },
+            { "label": "Honey carrots", "duration_sec": 1800, "detail": "Toss halfway", "color": "var(--iui-blue)" },
+            { "label": "Gravy & greens", "duration_sec": 600, "detail": "Pan drippings + butter", "color": "var(--iui-violet)" }
+          ],
+          "scales": [1, 2, 4],
+          "items": [
+            { "label": "Whole chicken", "amount": 1.6, "unit": "kg" },
+            { "label": "Potatoes", "amount": 800, "unit": "g" },
+            { "label": "Carrots", "amount": 400, "unit": "g" },
+            { "label": "Stock", "amount": 350, "unit": "mL" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "4. Blood 0.0.28 Study Flashcards",
+      "subtitle": "Click or press Space/Enter to flip; track mastery with Got it / Needs review filters.",
+      "blocks": [
+        {
+          "type": "flashcards",
+          "title": "Blood Compiler & Runtime Essentials",
+          "cards": [
+            { "tag": "Effects", "front": "What does `needs { std.sys.Fs }` declare in Blood?", "back": "An explicit effect requirement verified statically; pure functions cannot perform filesystem I/O without it.", "hint": "Think algebraic effects" },
+            { "tag": "Security", "front": "Why does iui forbid `eval()` and `new Function()`?", "back": "To honor strict default-deny CSP and eliminate code-injection risk; expressions run through a bounded recursive-descent parser.", "hint": "iuiEvalExpr" },
+            { "tag": "Memory", "front": "What binary size does pure-Blood `iui.wasm` achieve?", "back": "Zero external imports, std-only wasm32 compiled cleanly with wasm-ld and usable directly in browsers or Node.js.", "hint": "Check docs/iui.wasm" },
+            { "tag": "Streaming", "front": "What does `repair_partial_json` fix during LLM streaming?", "back": "Unclosed strings, dangling trailing commas, orphan object keys, partial booleans (`tru`/`fals`), and open `{`/`[` brackets.", "hint": "Preview before final token" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "5. Arbitrary-Key Dynamic Table",
+      "subtitle": "No predefined columns needed — row 0 keys auto-humanize and numeric columns right-align.",
+      "blocks": [
+        {
+          "type": "table",
+          "title": "Planetary Surface Gravity",
+          "data": [
+            { "planet": "Mercury", "g": 3.7, "moons": 0 },
+            { "planet": "Venus", "g": 8.87, "moons": 0 },
+            { "planet": "Earth", "g": 9.81, "moons": 1 },
+            { "planet": "Mars", "g": 3.71, "moons": 2 },
+            { "planet": "Jupiter", "g": 24.79, "moons": 95 }
+          ]
+        }
+      ]
+    }
+  ],
+  "footnote": "Compiled with pure Blood 0.0.28 (zero runtime deps, zero remote CDNs, zero eval/new Function). Planetary gravity values are standard mean surface accelerations (m/s^2); estimator and roast timings are illustrative."
+}

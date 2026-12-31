@@ -1,0 +1,648 @@
+namespace iui
+
+// Zero-token pure-Blood tabular data ingest (CSV, TSV, JSONL, JSON array).
+// Runs entirely in memory (zero std.sys.Fs) so Wasm32 targets keep 0 imports.
+
+priv const INGEST_MAX_BYTES: u64 = 4194304
+priv const INGEST_MAX_ROWS: u64 = 10000
+priv const INGEST_MAX_COLS: u64 = 24
+
+priv struct ColStat {
+    pub name: str
+    pub is_num: bool
+    pub unit: str
+    pub prefix: str
+    pub count: u64
+    pub num_count: u64
+    pub sum: f64
+    pub min: f64
+    pub max: f64
+    pub p50: f64
+    pub p95: f64
+    pub all_pos: bool
+}
+
+priv struct IngestTable {
+    pub fmt: str
+    pub headers: Vec<str>
+    pub rows: Vec<Vec<str>>
+    pub total_rows: u64
+}
+
+priv fn ing_is_digit(ch: u8) -> bool {
+    ch >= 48 && ch <= 57
+}
+
+priv fn ing_quantile(sorted: Vec<f64>, q: f64) -> f64 {
+    let n = sorted.len()
+    if n == 0 { return 0.0 }
+    if n == 1 { return sorted[0] }
+    let pos = q * (n - 1).to_f64()
+    let lo = std.f64.floor(pos).to_u64()
+    let hi = if lo + 1 < n { lo + 1 } else { lo }
+    let frac = pos - lo.to_f64()
+    sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+}
+
+priv fn ing_strip_num_affixes(raw: str) -> (str, str, str) {
+    let s = raw.trim()
+    let prefix = ""
+    let unit = ""
+    let start: u64 = 0
+    let end = s.len()
+    if end > 0 && s.byte(0) == 36 {
+        prefix = "$"
+        start = 1
+    }
+    if end > start && s.byte(end - 1) == 37 {
+        unit = "%"
+        end -= 1
+    }
+    let clean = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        let ch = s.byte(i)
+        if ch != 44 { clean.push_byte(ch) }
+    }
+    (bytes_to_str(clean), prefix, unit)
+}
+
+priv fn ing_parse_exp(s: str, pos_in: u64, base: f64) -> Option<f64> {
+    let n = s.len()
+    let p = pos_in
+    let neg_e = false
+    if p < n && (s.byte(p) == 45 || s.byte(p) == 43) {
+        neg_e = s.byte(p) == 45
+        p += 1
+    }
+    let ev: f64 = 0.0
+    let has_e = false
+    loop () {
+        if p >= n || !ing_is_digit(s.byte(p)) { break }
+        ev = ev * 10.0 + (s.byte(p) - 48).to_f64()
+        p += 1
+        has_e = true
+        continue()
+    }
+    if !has_e || p != n { return .None }
+    let val = base * std.f64.pow(10.0, if neg_e { -ev } else { ev })
+    if !std.f64.is_finite(val) { return .None }
+    .Some(val)
+}
+
+priv fn ing_parse_num(raw: str) -> Option<(f64, str, str)> {
+    let (s, prefix, unit) = ing_strip_num_affixes(raw)
+    let n = s.len()
+    if n == 0 { return .None }
+    let p: u64 = 0
+    let neg = false
+    if s.byte(p) == 45 || s.byte(p) == 43 {
+        neg = s.byte(p) == 45
+        p += 1
+    }
+    let val: f64 = 0.0
+    let seen = false
+    loop () {
+        if p >= n || !ing_is_digit(s.byte(p)) { break }
+        val = val * 10.0 + (s.byte(p) - 48).to_f64()
+        p += 1
+        seen = true
+        continue()
+    }
+    if p < n && s.byte(p) == 46 {
+        p += 1
+        let frac: f64 = 0.1
+        loop () {
+            if p >= n || !ing_is_digit(s.byte(p)) { break }
+            val += (s.byte(p) - 48).to_f64() * frac
+            frac *= 0.1
+            p += 1
+            seen = true
+            continue()
+        }
+    }
+    if !seen { return .None }
+    let signed = if neg { -val } else { val }
+    if p < n && (s.byte(p) == 101 || s.byte(p) == 69) {
+        let .Some(ev) = ing_parse_exp(s, p + 1, signed) else { return .None }
+        return .Some((ev, prefix, unit))
+    }
+    if p != n || !std.f64.is_finite(signed) { return .None }
+    .Some((signed, prefix, unit))
+}
+
+priv fn ing_detect_fmt(trimmed: str, hint: str) -> str {
+    let h = std.text.ascii_lower_str(hint.trim())
+    if h == "csv" || h == "tsv" || h == "jsonl" || h == "json" { return h }
+    if trimmed.starts_with("[") { return "json" }
+    if trimmed.starts_with("{") { return "jsonl" }
+    let n = trimmed.len()
+    for i in 0..n {
+        let ch = trimmed.byte(i)
+        if ch == 10 || ch == 13 { break }
+        if ch == 9 { return "tsv" }
+    }
+    "csv"
+}
+
+priv fn ing_read_delim_row(src: str, start: u64, delim: u8) -> (Vec<str>, u64) {
+    let fields = Vec.new<str>()
+    let buf = std.bytes.Bytes.with_capacity(64)
+    let in_quote = false
+    let i = start
+    let n = src.len()
+    loop () {
+        if i >= n { break }
+        let ch = src.byte(i)
+        if in_quote {
+            if ch == 34 {
+                if i + 1 < n && src.byte(i + 1) == 34 {
+                    buf.push_byte(34)
+                    i += 2
+                    continue()
+                }
+                in_quote = false
+                i += 1
+                continue()
+            }
+            buf.push_byte(ch)
+            i += 1
+            continue()
+        }
+        if ch == 34 && buf.is_empty() {
+            in_quote = true
+            i += 1
+            continue()
+        }
+        if ch == delim {
+            if fields.len() < INGEST_MAX_COLS {
+                fields.push(bytes_to_str(buf).trim())
+            }
+            buf.clear()
+            i += 1
+            continue()
+        }
+        if ch == 10 || ch == 13 {
+            if ch == 13 && i + 1 < n && src.byte(i + 1) == 10 {
+                i += 2
+            } else {
+                i += 1
+            }
+            break
+        }
+        buf.push_byte(ch)
+        i += 1
+        continue()
+    }
+    if fields.len() < INGEST_MAX_COLS {
+        fields.push(bytes_to_str(buf).trim())
+    }
+    (fields, i)
+}
+
+priv fn ing_row_is_blank(row: Vec<str>) -> bool {
+    for i in 0..row.len() {
+        if !row[i].is_empty() { return false }
+    }
+    true
+}
+
+priv fn ing_parse_delim(src: str, fmt: str) -> (bool, IngestTable, str) {
+    let delim: u8 = if fmt == "tsv" { 9 } else { 44 }
+    let (hdr_raw, pos) = ing_read_delim_row(src, 0, delim)
+    if hdr_raw.len() == 0 || ing_row_is_blank(hdr_raw) {
+        return (false, IngestTable { fmt: fmt.clone(), headers: Vec.new<str>(), rows: Vec.new<Vec<str>>(), total_rows: 0 }, "empty header row")
+    }
+    let headers = Vec.new<str>()
+    for i in 0..hdr_raw.len() {
+        let name = if hdr_raw[i].is_empty() { "col_${i + 1}" } else { hdr_raw[i].clone() }
+        headers.push(name)
+    }
+    let rows = Vec.new<Vec<str>>()
+    let total: u64 = 0
+    let n = src.len()
+    loop () {
+        if pos >= n || total >= INGEST_MAX_ROWS { break }
+        let (r, next_pos) = ing_read_delim_row(src, pos, delim)
+        pos = next_pos
+        if ing_row_is_blank(r) { continue() }
+        let row = Vec.new<str>()
+        for c in 0..headers.len() {
+            row.push(if c < r.len() { r[c].clone() } else { "" })
+        }
+        rows.push(row)
+        total += 1
+        continue()
+    }
+    (true, IngestTable { fmt: fmt.clone(), headers: headers, rows: rows, total_rows: total }, "")
+}
+
+priv fn ing_json_val_str(val: std.json.Cursor) -> str {
+    let as_s = try val.as_str()
+    if as_s is .Ok(s) { return s }
+    let raw = val.raw() catch { std.json.Bad { .. } => return "" }
+    let txt = std.text.from_utf8_slice(raw) catch { std.Malformed => return "" }
+    if txt == "null" { return "" }
+    txt
+}
+
+priv fn ing_header_idx(headers: Vec<str>, key: str) -> Option<u64> {
+    for i in 0..headers.len() {
+        if headers[i] == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn ing_add_json_obj(obj: std.json.Cursor, mut headers: Vec<str>, mut rows: Vec<Vec<str>>) {
+    let o = obj
+    let row = Vec.new<str>()
+    for i in 0..headers.len() { row.push("") }
+    let fi: u64 = 0
+    loop () {
+        if fi >= INGEST_MAX_COLS { break }
+        let nf = o.next_field() catch { std.json.Bad { .. } => break }
+        let .Some(f) = nf else { break }
+        let k = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed => continue() }
+        let v_str = ing_json_val_str(f.value)
+        if ing_header_idx(headers, k) is .Some(idx) {
+            row[idx] = v_str
+        } else if headers.len() < INGEST_MAX_COLS {
+            headers.push(k)
+            row.push(v_str)
+        }
+        fi += 1
+        continue()
+    }
+    rows.push(row)
+}
+
+priv fn ing_pad_rows(headers: Vec<str>, mut rows: Vec<Vec<str>>) {
+    let cols = headers.len()
+    for r in 0..rows.len() {
+        loop () {
+            if rows[r].len() >= cols { break }
+            rows[r].push("")
+            continue()
+        }
+    }
+}
+
+priv fn ing_parse_json_array(src: str) -> (bool, IngestTable, str) {
+    let raw = std.bytes.of_str(src)
+    if validate_full_json(raw) is .Some(err) {
+        return (false, IngestTable { fmt: "json", headers: Vec.new<str>(), rows: Vec.new<Vec<str>>(), total_rows: 0 }, err)
+    }
+    let headers = Vec.new<str>()
+    let rows = Vec.new<Vec<str>>()
+    let arr = std.json.Cursor.new(raw)
+    let total: u64 = 0
+    loop () {
+        if total >= INGEST_MAX_ROWS { break }
+        let nxt = arr.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let k = el.kind() catch { std.json.Bad { .. } => continue() }
+        if k == std.json.Kind.Object {
+            ing_add_json_obj(el, mut headers, mut rows)
+            total += 1
+        }
+        continue()
+    }
+    ing_pad_rows(headers, mut rows)
+    if headers.len() == 0 {
+        return (false, IngestTable { fmt: "json", headers: headers, rows: rows, total_rows: 0 }, "JSON array contains no object rows")
+    }
+    (true, IngestTable { fmt: "json", headers: headers, rows: rows, total_rows: total }, "")
+}
+
+priv fn ing_parse_jsonl(src: str) -> (bool, IngestTable, str) {
+    let headers = Vec.new<str>()
+    let rows = Vec.new<Vec<str>>()
+    let total: u64 = 0
+    let pos: u64 = 0
+    let n = src.len()
+    loop () {
+        if pos >= n || total >= INGEST_MAX_ROWS { break }
+        let end = pos
+        loop () {
+            if end >= n || src.byte(end) == 10 { break }
+            end += 1
+            continue()
+        }
+        let line = slice_str_range(src, pos, end).trim()
+        pos = end + 1
+        if line.is_empty() { continue() }
+        let lraw = std.bytes.of_str(line)
+        if validate_full_json(lraw) is .Some(_) {
+            return (false, IngestTable { fmt: "jsonl", headers: headers, rows: rows, total_rows: 0 }, "invalid JSONL object line")
+        }
+        let obj = std.json.Cursor.new(lraw)
+        let k = obj.kind() catch { std.json.Bad { .. } => continue() }
+        if k == std.json.Kind.Object {
+            ing_add_json_obj(obj, mut headers, mut rows)
+            total += 1
+        }
+        continue()
+    }
+    ing_pad_rows(headers, mut rows)
+    if headers.len() == 0 {
+        return (false, IngestTable { fmt: "jsonl", headers: headers, rows: rows, total_rows: 0 }, "JSONL contains no object rows")
+    }
+    (true, IngestTable { fmt: "jsonl", headers: headers, rows: rows, total_rows: total }, "")
+}
+
+priv fn ing_profile_col(tbl: IngestTable, ci: u64) -> ColStat {
+    let nums = Vec.new<f64>()
+    let non_empty: u64 = 0
+    let sum: f64 = 0.0
+    let all_pos = true
+    let unit = ""
+    let prefix = ""
+    for ri in 0..tbl.rows.len() {
+        let cell = tbl.rows[ri][ci].trim()
+        if cell.is_empty() { continue() }
+        non_empty += 1
+        if ing_parse_num(cell) is .Some(parsed) {
+            let v = parsed.0
+            if prefix.is_empty() && !parsed.1.is_empty() { prefix = parsed.1 }
+            if unit.is_empty() && !parsed.2.is_empty() { unit = parsed.2 }
+            nums.push(v)
+            sum += v
+            if v < 0.0 { all_pos = false }
+        }
+    }
+    let nc = nums.len()
+    let is_num = non_empty > 0 && nc * 4 >= non_empty * 3
+    if !is_num || nc == 0 {
+        return ColStat {
+            name: tbl.headers[ci].clone(), is_num: false, unit: "", prefix: "",
+            count: non_empty, num_count: nc, sum: 0.0, min: 0.0, max: 0.0, p50: 0.0, p95: 0.0, all_pos: false,
+        }
+    }
+    sort_f64_asc(mut nums)
+    ColStat {
+        name: tbl.headers[ci].clone(),
+        is_num: true,
+        unit: unit,
+        prefix: prefix,
+        count: non_empty,
+        num_count: nc,
+        sum: sum,
+        min: nums[0],
+        max: nums[nc - 1],
+        p50: ing_quantile(nums, 0.5),
+        p95: ing_quantile(nums, 0.95),
+        all_pos: all_pos && nums[nc - 1] > 0.0,
+    }
+}
+
+priv fn ing_is_temporal_name(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name.trim())
+    low == "date" || low == "time" || low == "day" || low == "month" || low == "year"
+        || low == "step" || low == "epoch" || low == "ts" || low == "week" || low == "hour" || low == "t"
+}
+
+priv fn ing_fmt_stat(v: f64, st: ColStat) -> str {
+    let num = if std.f64.abs(v) >= 1000.0 {
+        fmt_int_commas(std.f64.round(v).to_i64())
+    } else {
+        fmt_clean(v)
+    }
+    if !st.prefix.is_empty() { return "${st.prefix}${num}" }
+    if !st.unit.is_empty() { return "${num}${st.unit}" }
+    num
+}
+
+priv fn ing_emit_kpis(tbl: IngestTable, stats: Vec<ColStat>, num_cols: Vec<u64>, mut b: std.bytes.Bytes) {
+    b.push_str("{\"type\":\"kpi_grid\",\"items\":[")
+    b.push_str("{\"label\":\"Rows\",\"value\":")
+    json_escape_push(mut b, fmt_int_commas(tbl.total_rows.to_i64()))
+    b.push_str(",\"sub\":")
+    json_escape_push(mut b, "${tbl.headers.len()} cols (${tbl.fmt})")
+    b.push_byte(125)
+    let limit = if num_cols.len() < 3 { num_cols.len() } else { 3 }
+    for i in 0..limit {
+        let st = stats[num_cols[i]]
+        let mean = st.sum / st.num_count.to_f64()
+        let sub = "min ${ing_fmt_stat(st.min, st)} · p50 ${ing_fmt_stat(st.p50, st)} · max ${ing_fmt_stat(st.max, st)}"
+        b.push_str(",{\"label\":")
+        json_escape_push(mut b, "${st.name} (mean)")
+        b.push_str(",\"value\":")
+        json_escape_push(mut b, ing_fmt_stat(mean, st))
+        b.push_str(",\"sub\":")
+        json_escape_push(mut b, sub)
+        b.push_byte(125)
+    }
+    b.push_str("]}")
+}
+
+priv fn ing_emit_line(tbl: IngestTable, stats: Vec<ColStat>, num_cols: Vec<u64>, mut b: std.bytes.Bytes) {
+    let sc = stats[num_cols[0]]
+    b.push_str(",{\"type\":\"line_chart\",\"title\":")
+    json_escape_push(mut b, "${sc.name} over ${tbl.headers[0]}")
+    b.push_str(",\"labels\":[")
+    for r in 0..tbl.rows.len() {
+        if r > 0 { b.push_byte(44) }
+        json_escape_push(mut b, tbl.rows[r][0])
+    }
+    b.push_str("],\"series\":[")
+    let max_s = if num_cols.len() < 3 { num_cols.len() } else { 3 }
+    for si in 0..max_s {
+        if si > 0 { b.push_byte(44) }
+        let ci = num_cols[si]
+        b.push_str("{\"name\":")
+        json_escape_push(mut b, stats[ci].name)
+        b.push_str(",\"area\":")
+        b.push_str(if si == 0 { "true" } else { "false" })
+        b.push_str(",\"values\":[")
+        for r in 0..tbl.rows.len() {
+            if r > 0 { b.push_byte(44) }
+            let v = if ing_parse_num(tbl.rows[r][ci]) is .Some(p) { p.0 } else { 0.0 }
+            b.push_str(fmt_clean(v))
+        }
+        b.push_str("]}")
+    }
+    b.push_str("]}")
+}
+
+priv fn ing_emit_dist(tbl: IngestTable, st: ColStat, ci: u64, mut b: std.bytes.Bytes) {
+    let mean = st.sum / st.num_count.to_f64()
+    b.push_str(",{\"type\":\"distribution\",\"title\":")
+    json_escape_push(mut b, "${st.name} Distribution")
+    b.push_str(",\"unit\":")
+    json_escape_push(mut b, st.unit)
+    b.push_str(",\"values\":[")
+    let emitted: u64 = 0
+    for r in 0..tbl.rows.len() {
+        if emitted >= 250 { break }
+        if ing_parse_num(tbl.rows[r][ci]) is .Some(p) {
+            if emitted > 0 { b.push_byte(44) }
+            b.push_str(fmt_clean(p.0))
+            emitted += 1
+        }
+    }
+    b.push_str("],\"markers\":[{\"label\":\"mean\",\"value\":")
+    b.push_str(fmt_clean(mean))
+    b.push_str(",\"color\":\"#588bd9\"}]}")
+}
+
+priv fn ing_emit_scatter(tbl: IngestTable, stats: Vec<ColStat>, cx: u64, cy: u64, mut b: std.bytes.Bytes) {
+    b.push_str(",{\"type\":\"scatter\",\"title\":")
+    json_escape_push(mut b, "${stats[cy].name} vs ${stats[cx].name}")
+    b.push_str(",\"x_label\":")
+    json_escape_push(mut b, stats[cx].name)
+    b.push_str(",\"y_label\":")
+    json_escape_push(mut b, stats[cy].name)
+    b.push_str(",\"series\":[{\"name\":\"Samples\",\"points\":[")
+    let emitted: u64 = 0
+    for r in 0..tbl.rows.len() {
+        if emitted >= 120 { break }
+        if ing_parse_num(tbl.rows[r][cx]) is .Some(px) {
+            if ing_parse_num(tbl.rows[r][cy]) is .Some(py) {
+                if emitted > 0 { b.push_byte(44) }
+                b.push_str("{\"x\":")
+                b.push_str(fmt_clean(px.0))
+                b.push_str(",\"y\":")
+                b.push_str(fmt_clean(py.0))
+                b.push_byte(125)
+                emitted += 1
+            }
+        }
+    }
+    b.push_str("]}]}")
+}
+
+priv fn ing_emit_table(tbl: IngestTable, stats: Vec<ColStat>, max_rows: u64, leading_comma: bool, mut b: std.bytes.Bytes) {
+    if leading_comma { b.push_byte(44) }
+    b.push_str("{\"type\":\"data_table\",\"title\":\"Records\",\"columns\":[")
+    let bar_used = false
+    for ci in 0..tbl.headers.len() {
+        if ci > 0 { b.push_byte(44) }
+        let st = stats[ci]
+        b.push_str("{\"key\":")
+        json_escape_push(mut b, "c${ci}")
+        b.push_str(",\"label\":")
+        json_escape_push(mut b, st.name)
+        if st.is_num {
+            b.push_str(",\"align\":\"right\"")
+            if !bar_used && st.all_pos {
+                b.push_str(",\"bar\":true")
+                bar_used = true
+            }
+        }
+        b.push_byte(125)
+    }
+    b.push_str("],\"rows\":[")
+    let emit_n = if tbl.rows.len() < max_rows { tbl.rows.len() } else { max_rows }
+    for ri in 0..emit_n {
+        if ri > 0 { b.push_byte(44) }
+        b.push_byte(123)
+        for ci in 0..tbl.headers.len() {
+            if ci > 0 { b.push_byte(44) }
+            b.push_str("\"c${ci}\":")
+            let cell = tbl.rows[ri][ci]
+            if stats[ci].is_num {
+                if ing_parse_num(cell) is .Some(p) {
+                    b.push_str(fmt_clean(p.0))
+                } else {
+                    json_escape_push(mut b, cell)
+                }
+            } else {
+                json_escape_push(mut b, cell)
+            }
+        }
+        b.push_byte(125)
+    }
+    b.push_str("]}")
+}
+
+priv fn ing_emit_compact_dist(tbl: IngestTable, st0: ColStat, ci0: u64, mut b: std.bytes.Bytes) {
+    b.push_str("{\"type\":\"distribution\",\"title\":")
+    json_escape_push(mut b, "${st0.name} Distribution")
+    b.push_str(",\"unit\":")
+    json_escape_push(mut b, st0.unit)
+    b.push_str(",\"values\":[")
+    let emitted: u64 = 0
+    for r in 0..tbl.rows.len() {
+        if emitted >= 250 { break }
+        if ing_parse_num(tbl.rows[r][ci0]) is .Some(p) {
+            if emitted > 0 { b.push_byte(44) }
+            b.push_str(fmt_clean(p.0))
+            emitted += 1
+        }
+    }
+    b.push_str("],\"markers\":[{\"label\":\"mean\",\"value\":")
+    b.push_str(fmt_clean(st0.sum / st0.num_count.to_f64()))
+    b.push_str(",\"color\":\"#588bd9\"}]}")
+}
+
+priv fn ing_emit_header(tbl: IngestTable, title_override: str, flush_inline: bool, mut b: std.bytes.Bytes) {
+    if !flush_inline || !title_override.is_empty() {
+        let title = if !title_override.is_empty() { title_override.clone() } else { "Dataset Overview" }
+        let subtitle = "${tbl.total_rows} rows · ${tbl.headers.len()} columns (${tbl.fmt})"
+        b.push_str("\"title\":")
+        json_escape_push(mut b, title)
+        b.push_str(",\"subtitle\":")
+        json_escape_push(mut b, subtitle)
+        b.push_byte(44)
+    }
+}
+
+priv fn ing_emit_charts(tbl: IngestTable, stats: Vec<ColStat>, num_cols: Vec<u64>, mut b: std.bytes.Bytes) {
+    if tbl.total_rows < 2 || num_cols.len() == 0 { return }
+    if ing_is_temporal_name(tbl.headers[0]) && tbl.total_rows <= 40 {
+        ing_emit_line(tbl, stats, num_cols, mut b)
+        return
+    }
+    if tbl.rows.len() >= 8 {
+        ing_emit_dist(tbl, stats[num_cols[0]], num_cols[0], mut b)
+    }
+    if num_cols.len() >= 2 && tbl.total_rows >= 3 {
+        ing_emit_scatter(tbl, stats, num_cols[0], num_cols[1], mut b)
+    }
+}
+
+priv fn ing_build_spec(tbl: IngestTable, title_override: str, max_table_rows: u64, flush_inline: bool) -> str {
+    let stats = Vec.new<ColStat>()
+    let num_cols = Vec.new<u64>()
+    for ci in 0..tbl.headers.len() {
+        let st = ing_profile_col(tbl, ci)
+        if st.is_num { num_cols.push(ci) }
+        stats.push(st)
+    }
+    let b = std.bytes.Bytes.with_capacity(4096)
+    b.push_byte(123)
+    ing_emit_header(tbl, title_override, flush_inline, mut b)
+    b.push_str("\"blocks\":[")
+    if flush_inline && title_override.is_empty() && max_table_rows == 0 && num_cols.len() > 0 && tbl.rows.len() >= 8 {
+        ing_emit_compact_dist(tbl, stats[num_cols[0]], num_cols[0], mut b)
+        b.push_str("]}")
+        return bytes_to_str(b)
+    }
+    ing_emit_kpis(tbl, stats, num_cols, mut b)
+    ing_emit_charts(tbl, stats, num_cols, mut b)
+    let clamped_rows = if max_table_rows == 0 { 50 } else if max_table_rows > 500 { 500 } else { max_table_rows }
+    ing_emit_table(tbl, stats, clamped_rows, true, mut b)
+    b.push_str("]}")
+    bytes_to_str(b)
+}
+
+pub fn ingest_data_to_spec_opts(raw: str, fmt_hint: str, title_override: str, max_table_rows: u64, flush_inline: bool) -> (bool, str) {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return (false, "empty input data")
+    }
+    if trimmed.len() > INGEST_MAX_BYTES {
+        return (false, "input data exceeds 4 MiB cap")
+    }
+    let fmt = ing_detect_fmt(trimmed, fmt_hint)
+    let (ok, tbl, err) = if fmt == "json" {
+        ing_parse_json_array(trimmed)
+    } else if fmt == "jsonl" {
+        ing_parse_jsonl(trimmed)
+    } else {
+        ing_parse_delim(trimmed, fmt)
+    }
+    if !ok {
+        return (false, err)
+    }
+    (true, ing_build_spec(tbl, title_override, max_table_rows, flush_inline))
+}

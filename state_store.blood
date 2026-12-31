@@ -158,6 +158,12 @@ pub fn state_list(data_dir: str) -> str needs { std.sys.Fs } {
     bytes_to_str(b)
 }
 
+pub struct UiPrefs {
+    pub density: str
+    pub style: str
+    pub theme: str
+}
+
 pub fn is_valid_density(density: str) -> bool {
     density == "simple" || density == "balanced" || density == "compact"
 }
@@ -187,9 +193,9 @@ pub fn prefs_load(data_dir: str) -> (str, str, str) needs { std.sys.Fs } {
     (density, style, theme)
 }
 
-pub fn prefs_save(data_dir: str, density: str, style: str, theme: str) -> (bool, str) needs { std.sys.Fs } {
-    if !is_valid_density(density) {
-        return (false, "invalid density '${density}' (expected simple|balanced|compact)")
+pub fn prefs_save(data_dir: str, prefs: UiPrefs) -> (bool, str) needs { std.sys.Fs } {
+    if !is_valid_density(prefs.density) {
+        return (false, "invalid density '${prefs.density}' (expected simple|balanced|compact)")
     }
     let mk = try std.sys.Fs.make_dir_all(data_dir)
     if mk is .Err(std.sys.IoError { kind, .. }) {
@@ -197,11 +203,11 @@ pub fn prefs_save(data_dir: str, density: str, style: str, theme: str) -> (bool,
     }
     let b = std.bytes.Bytes.with_capacity(192)
     b.push_str("{\"ok\":true,\"density\":")
-    json_escape_push(mut b, density)
+    json_escape_push(mut b, prefs.density)
     b.push_str(",\"style\":")
-    json_escape_push(mut b, style)
+    json_escape_push(mut b, prefs.style)
     b.push_str(",\"theme\":")
-    json_escape_push(mut b, theme)
+    json_escape_push(mut b, prefs.theme)
     b.push_byte(125)
     let json = bytes_to_str(b)
     let path = prefs_file_path(data_dir)
@@ -293,10 +299,10 @@ test "prefs load save validation and mcp preferences tool" {
         let (d0, s0, t0) = prefs_load(dir)
         assert d0 == "balanced" && s0 == "" && t0 == ""
 
-        let (bad_ok, bad_msg) = prefs_save(dir, "huge", "minimal", "dark")
+        let (bad_ok, bad_msg) = prefs_save(dir, UiPrefs { density: "huge", style: "minimal", theme: "dark" })
         assert !bad_ok && bad_msg.contains("invalid density")
 
-        let (ok1, json1) = prefs_save(dir, "simple", "editorial", "light")
+        let (ok1, json1) = prefs_save(dir, UiPrefs { density: "simple", style: "editorial", theme: "light" })
         assert ok1 && json1.contains("\"density\":\"simple\"")
         let (d1, s1, t1) = prefs_load(dir)
         assert d1 == "simple" && s1 == "editorial" && t1 == "light"

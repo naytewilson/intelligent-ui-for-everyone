@@ -1,0 +1,832 @@
+namespace iui
+
+// Continuous math & interactive STEM primitives: function_plot, plot_3d, state_machine.
+// Pure Blood 0.0.28, offline-first, zero eval()/new Function(), unique id/name on
+// every form control, compact 390x844 and <agent-embed> inline geometry.
+
+pub const CSS_FUNC_PLOT: u64 = 536870912
+pub const CSS_PLOT_3D: u64 = 1073741824
+pub const CSS_STATE_MACHINE: u64 = 2147483648
+pub const FEAT_FUNC_PLOT: u64 = 8589934592
+pub const FEAT_PLOT_3D: u64 = 17179869184
+pub const FEAT_STATE_MACHINE: u64 = 34359738368
+
+priv struct StemParam {
+    pub id: str
+    pub label: str
+    pub min: f64
+    pub max: f64
+    pub step: f64
+    pub value: f64
+}
+
+priv struct FpFunc {
+    pub expr: str
+    pub label: str
+    pub color: str
+    pub dashed: bool
+}
+
+priv struct FpIntegral {
+    pub fn_index: u64
+    pub from: f64
+    pub to: f64
+    pub label: str
+}
+
+priv struct FsmState {
+    pub id: str
+    pub label: str
+    pub kind: str
+    pub x: f64
+    pub y: f64
+    pub detail: str
+}
+
+priv struct FsmTrans {
+    pub from: str
+    pub to: str
+    pub event: str
+    pub guard: str
+    pub action: str
+    pub color: str
+}
+
+priv struct Quad3d {
+    pub depth: f64
+    pub p0x: f64
+    pub p0y: f64
+    pub p1x: f64
+    pub p1y: f64
+    pub p2x: f64
+    pub p2y: f64
+    pub p3x: f64
+    pub p3y: f64
+    pub norm_z: f64
+}
+
+priv fn parse_range2(c: std.json.Cursor, key: str, def_lo: f64, def_hi: f64) -> (f64, f64) {
+    let .Some(ac) = cur_opt_field(c, key) else { return (def_lo, def_hi) }
+    let a = ac
+    let lo = match a.next_elem() catch { std.json.Bad { .. } => return (def_lo, def_hi) } {
+        .Some(el) => el.as_f64() catch { std.json.Bad { .. } => def_lo }
+        .None => return (def_lo, def_hi)
+    }
+    let hi = match a.next_elem() catch { std.json.Bad { .. } => return (lo, def_hi) } {
+        .Some(el) => el.as_f64() catch { std.json.Bad { .. } => def_hi }
+        .None => def_hi
+    }
+    if !std.f64.is_finite(lo) || !std.f64.is_finite(hi) || hi <= lo {
+        return (def_lo, def_hi)
+    }
+    (lo, hi)
+}
+
+priv fn parse_stem_params(c: std.json.Cursor) -> Vec<StemParam> {
+    let out = Vec.new<StemParam>()
+    let .Some(cur) = cur_opt_field(c, "params") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 6 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "p${i}")
+        let mn = cur_f64(el, "min", 0.0)
+        let mx = cur_f64(el, "max", 10.0)
+        let st = cur_f64(el, "step", 0.1)
+        let val = cur_f64(el, "value", (mn + mx) * 0.5)
+        out.push(StemParam {
+            id: id.clone(),
+            label: cur_str(el, "label", id),
+            min: mn,
+            max: if mx > mn { mx } else { mn + 1.0 },
+            step: if st > 0.0 { st } else { 0.1 },
+            value: val,
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_fp_funcs(c: std.json.Cursor) -> Vec<FpFunc> {
+    let out = Vec.new<FpFunc>()
+    if cur_opt_field(c, "functions") is .Some(cur) {
+        let a = cur
+        let i: u64 = 0
+        loop () {
+            if i >= 5 { break }
+            let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+            let .Some(el) = nxt else { break }
+            let expr = cur_str(el, "expr", "")
+            if expr.is_empty() { i += 1; continue() }
+            out.push(FpFunc {
+                expr: expr.clone(),
+                label: cur_str(el, "label", expr),
+                color: sanitize_color(cur_str(el, "color", ""), palette_hex(i)),
+                dashed: cur_bool(el, "dashed", false),
+            })
+            i += 1
+            continue()
+        }
+    }
+    if out.len() == 0 {
+        let ex = cur_str(c, "expr", "sin(x)")
+        out.push(FpFunc { expr: ex.clone(), label: cur_str(c, "label", ex), color: palette_hex(0), dashed: false })
+    }
+    out
+}
+
+priv fn parse_fp_integral(c: std.json.Cursor) -> Option<FpIntegral> {
+    let .Some(ic) = cur_opt_field(c, "integral") else { return .None }
+    let from = cur_f64(ic, "from", 0.0)
+    let to = cur_f64(ic, "to", 1.0)
+    if !std.f64.is_finite(from) || !std.f64.is_finite(to) { return .None }
+    .Some(FpIntegral {
+        fn_index: cur_u64(ic, "fn_index", 0),
+        from: from,
+        to: to,
+        label: cur_str(ic, "label", "Area"),
+    })
+}
+
+priv fn stem_eval_at(expr: str, params: Vec<StemParam>, x: f64, y_opt: Option<f64>) -> Option<f64> {
+    let vars = Vec.new<FormulaVar>()
+    for i in 0..params.len() {
+        vars.push(FormulaVar { name: params[i].id.clone(), val: params[i].value })
+    }
+    vars.push(FormulaVar { name: "x", val: x })
+    if y_opt is .Some(yv) {
+        vars.push(FormulaVar { name: "y", val: yv })
+    }
+    eval_formula_public(expr, vars)
+}
+
+priv fn fp_map_x(x: f64, xmin: f64, xmax: f64) -> f64 {
+    28.0 + 318.0 * ((x - xmin) / (xmax - xmin))
+}
+
+priv fn fp_map_y(y: f64, ymin: f64, ymax: f64) -> f64 {
+    172.0 - 152.0 * ((y - ymin) / (ymax - ymin))
+}
+
+priv fn fp_trapezoid(expr: str, params: Vec<StemParam>, a: f64, b: f64) -> f64 {
+    let n: u64 = 64
+    let h = (b - a) / n.to_f64()
+    let sum: f64 = 0.0
+    for i in 0..=n {
+        let x = a + h * i.to_f64()
+        let y = stem_eval_at(expr, params, x, .None).unwrap_or(0.0)
+        let w: f64 = if i == 0 || i == n { 0.5 } else { 1.0 }
+        sum += w * y
+    }
+    sum * h
+}
+
+priv fn fp_auto_y(funcs: Vec<FpFunc>, params: Vec<StemParam>, xmin: f64, xmax: f64, samples: u64) -> (f64, f64) {
+    let lo: f64 = 1000000000.0
+    let hi: f64 = -1000000000.0
+    for fi in 0..funcs.len() {
+        for i in 0..samples {
+            let x = xmin + (xmax - xmin) * (i.to_f64() / (samples - 1).to_f64())
+            if stem_eval_at(funcs[fi].expr, params, x, .None) is .Some(y) {
+                if std.f64.abs(y) < 1000.0 {
+                    if y < lo { lo = y }
+                    if y > hi { hi = y }
+                }
+            }
+        }
+    }
+    if hi <= lo { return (-2.0, 2.0) }
+    let pad = (hi - lo) * 0.12
+    (lo - pad, hi + pad)
+}
+
+priv fn fp_build_curve_d(expr: str, params: Vec<StemParam>, xmin: f64, xmax: f64, ymin: f64, ymax: f64, samples: u64) -> str {
+    let d = std.bytes.Bytes.with_capacity(samples * 16)
+    let y_span = ymax - ymin
+    let pen_down = false
+    let prev_y: f64 = 0.0
+    for i in 0..samples {
+        let x = xmin + (xmax - xmin) * (i.to_f64() / (samples - 1).to_f64())
+        let opt_y = stem_eval_at(expr, params, x, .None)
+        if opt_y is .Some(y) && std.f64.is_finite(y) && std.f64.abs(y - ymin) < y_span * 6.0 {
+            let jump = pen_down && std.f64.abs(y - prev_y) > y_span * 4.0
+            let cy = std.f64.min(std.f64.max(y, ymin - y_span * 0.5), ymax + y_span * 0.5)
+            let sx = fmt_f1(fp_map_x(x, xmin, xmax))
+            let sy = fmt_f1(fp_map_y(cy, ymin, ymax))
+            if !pen_down || jump {
+                d.push_str("M${sx},${sy} ")
+            } else {
+                d.push_str("L${sx},${sy} ")
+            }
+            pen_down = true
+            prev_y = y
+        } else {
+            pen_down = false
+        }
+    }
+    bytes_to_str(d)
+}
+
+priv fn fp_build_area_d(expr: str, params: Vec<StemParam>, a: f64, b: f64, xmin: f64, xmax: f64, ymin: f64, ymax: f64) -> str {
+    let n: u64 = 40
+    let y0 = std.f64.min(std.f64.max(0.0, ymin), ymax)
+    let sy0 = fmt_f1(fp_map_y(y0, ymin, ymax))
+    let d = std.bytes.Bytes.with_capacity(1024)
+    d.push_str("M${fmt_f1(fp_map_x(a, xmin, xmax))},${sy0} ")
+    for i in 0..=n {
+        let x = a + (b - a) * (i.to_f64() / n.to_f64())
+        let y = stem_eval_at(expr, params, x, .None).unwrap_or(y0)
+        let cy = std.f64.min(std.f64.max(y, ymin), ymax)
+        d.push_str("L${fmt_f1(fp_map_x(x, xmin, xmax))},${fmt_f1(fp_map_y(cy, ymin, ymax))} ")
+    }
+    d.push_str("L${fmt_f1(fp_map_x(b, xmin, xmax))},${sy0} Z")
+    bytes_to_str(d)
+}
+
+priv fn push_fp_cfg_json(funcs: Vec<FpFunc>, params: Vec<StemParam>, xmin: f64, xmax: f64, ymin: f64, ymax: f64, auto_y: bool, samples: u64, integ: Option<FpIntegral>, tan_x: f64) -> str {
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_str("{\"xr\":[${fmt_clean(xmin)},${fmt_clean(xmax)}],\"yr\":[${fmt_clean(ymin)},${fmt_clean(ymax)}],\"auto_y\":")
+    jb.push_str(if auto_y { "true" } else { "false" })
+    jb.push_str(",\"samples\":${samples},\"tan_x\":${fmt_clean(tan_x)},\"fns\":[")
+    for i in 0..funcs.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"expr\":")
+        json_escape_push(mut jb, funcs[i].expr)
+        jb.push_str(",\"label\":")
+        json_escape_push(mut jb, funcs[i].label)
+        jb.push_str(",\"color\":")
+        json_escape_push(mut jb, funcs[i].color)
+        jb.push_str("}")
+    }
+    jb.push_str("],\"params\":[")
+    for i in 0..params.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, params[i].id)
+        jb.push_str(",\"value\":${fmt_clean(params[i].value)}}")
+    }
+    jb.push_str("]")
+    if integ is .Some(ig) {
+        jb.push_str(",\"integral\":{\"fn_index\":${ig.fn_index},\"from\":${fmt_clean(ig.from)},\"to\":${fmt_clean(ig.to)},\"label\":")
+        json_escape_push(mut jb, ig.label)
+        jb.push_str("}")
+    }
+    jb.push_str("}")
+    bytes_to_str(jb)
+}
+
+priv fn render_stem_sliders(params: Vec<StemParam>, base: str, attr: str, mut out: std.bytes.Bytes) {
+    if params.len() == 0 { return }
+    out.push_str("<div class=\"iui-stem-params\">")
+    for i in 0..params.len() {
+        let p = params[i]
+        let sid = "${base}-p-${i}"
+        out.push_str("<label class=\"iui-stem-sl\" for=\"${sid}\"><span class=\"iui-between iui-xs\"><span>${html_escape(p.label)}</span><b data-stem-pval=\"${html_escape(p.id)}\">${fmt_clean(p.value)}</b></span>")
+        out.push_str("<input id=\"${sid}\" name=\"${sid}\" type=\"range\" class=\"iui-range\" ${attr}=\"${html_escape(p.id)}\" min=\"${fmt_clean(p.min)}\" max=\"${fmt_clean(p.max)}\" step=\"${fmt_clean(p.step)}\" value=\"${fmt_clean(p.value)}\"></label>")
+    }
+    out.push_str("</div>")
+}
+
+pub fn render_function_plot(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_FUNC_PLOT | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_FUNC_PLOT)
+    let title = cur_str(c, "title", "Function Plot")
+    let (xmin, xmax) = parse_range2(c, "x_range", -6.28, 6.28)
+    let raw_samples = cur_u64(c, "samples", 121)
+    let samples = if raw_samples < 32 { 32 } else if raw_samples > 241 { 241 } else { raw_samples }
+    let params = parse_stem_params(c)
+    let funcs = parse_fp_funcs(c)
+    let has_y = cur_opt_field(c, "y_range") is .Some(_)
+    let (ymin, ymax) = if has_y {
+        parse_range2(c, "y_range", -2.0, 2.0)
+    } else {
+        fp_auto_y(funcs, params, xmin, xmax, samples)
+    }
+    let integ = parse_fp_integral(c)
+    let tan_x = cur_f64(c, "tangent_at", (xmin + xmax) * 0.5)
+    let h = std.f64.max(0.001, (xmax - xmin) * 0.002)
+    let y_t = stem_eval_at(funcs[0].expr, params, tan_x, .None).unwrap_or(0.0)
+    let y_p = stem_eval_at(funcs[0].expr, params, tan_x + h, .None).unwrap_or(y_t)
+    let y_m = stem_eval_at(funcs[0].expr, params, tan_x - h, .None).unwrap_or(y_t)
+    let slope = (y_p - y_m) / (2.0 * h)
+    let base = ctx_next_id(mut ctx, "fp")
+    let cfg = push_fp_cfg_json(funcs, params, xmin, xmax, ymin, ymax, !has_y, samples, integ, tan_x)
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-stem-card\" data-iui-funcplot=\"${html_escape(cfg)}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<div class=\"iui-stem-pills\" data-fp-readout><span class=\"iui-stem-pill\">x=${fmt_clean(tan_x)}</span><span class=\"iui-stem-pill\">f=${fmt_clean(y_t)}</span><span class=\"iui-stem-pill\">f'=${fmt_clean(slope)}</span></div></div>")
+    out.push_str("<svg class=\"iui-stem-svg iui-fp-svg\" viewBox=\"0 0 360 196\" role=\"img\" aria-label=\"${html_escape(title)}\" data-fp-svg>")
+    let gx0 = fp_map_x(0.0, xmin, xmax)
+    let gy0 = fp_map_y(0.0, ymin, ymax)
+    out.push_str("<rect x=\"28\" y=\"20\" width=\"318\" height=\"152\" fill=\"none\" stroke=\"var(--iui-line)\" stroke-width=\"1\"/>")
+    if gx0 >= 28.0 && gx0 <= 346.0 {
+        out.push_str("<line x1=\"${fmt_f1(gx0)}\" y1=\"20\" x2=\"${fmt_f1(gx0)}\" y2=\"172\" stroke=\"var(--iui-line)\" stroke-dasharray=\"3,3\"/>")
+    }
+    if gy0 >= 20.0 && gy0 <= 172.0 {
+        out.push_str("<line x1=\"28\" y1=\"${fmt_f1(gy0)}\" x2=\"346\" y2=\"${fmt_f1(gy0)}\" stroke=\"var(--iui-line)\" stroke-dasharray=\"3,3\"/>")
+    }
+    if integ is .Some(ig) {
+        let fi = if ig.fn_index < funcs.len() { ig.fn_index } else { 0 }
+        let area_d = fp_build_area_d(funcs[fi].expr, params, ig.from, ig.to, xmin, xmax, ymin, ymax)
+        out.push_str("<path data-fp-area d=\"${area_d}\" fill=\"${funcs[fi].color}\" opacity=\"0.22\"/>")
+    }
+    for fi in 0..funcs.len() {
+        let d = fp_build_curve_d(funcs[fi].expr, params, xmin, xmax, ymin, ymax, samples)
+        let dash = if funcs[fi].dashed { " stroke-dasharray=\"5,4\"" } else { "" }
+        out.push_str("<path data-fp-curve=\"${fi}\" d=\"${d}\" fill=\"none\" stroke=\"${funcs[fi].color}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"${dash}/>")
+    }
+    let dx = (xmax - xmin) * 0.14
+    let tx1 = fmt_f1(fp_map_x(tan_x - dx, xmin, xmax))
+    let ty1 = fmt_f1(fp_map_y(y_t - slope * dx, ymin, ymax))
+    let tx2 = fmt_f1(fp_map_x(tan_x + dx, xmin, xmax))
+    let ty2 = fmt_f1(fp_map_y(y_t + slope * dx, ymin, ymax))
+    let px = fmt_f1(fp_map_x(tan_x, xmin, xmax))
+    let py = fmt_f1(fp_map_y(y_t, ymin, ymax))
+    out.push_str("<line data-fp-tan x1=\"${tx1}\" y1=\"${ty1}\" x2=\"${tx2}\" y2=\"${ty2}\" stroke=\"var(--iui-amber)\" stroke-width=\"1.6\" stroke-dasharray=\"4,3\"/>")
+    out.push_str("<circle data-fp-pt cx=\"${px}\" cy=\"${py}\" r=\"4\" fill=\"var(--iui-amber)\" stroke=\"var(--iui-card)\" stroke-width=\"1.5\"/>")
+    out.push_str("<text x=\"28\" y=\"188\" font-size=\"9\" fill=\"var(--iui-dim)\">${fmt_clean(xmin)}</text>")
+    out.push_str("<text x=\"346\" y=\"188\" text-anchor=\"end\" font-size=\"9\" fill=\"var(--iui-dim)\">${fmt_clean(xmax)}</text>")
+    out.push_str("<text x=\"24\" y=\"27\" text-anchor=\"end\" font-size=\"9\" fill=\"var(--iui-dim)\">${fmt_clean(ymax)}</text>")
+    out.push_str("<text x=\"24\" y=\"171\" text-anchor=\"end\" font-size=\"9\" fill=\"var(--iui-dim)\">${fmt_clean(ymin)}</text>")
+    out.push_str("</svg>")
+    out.push_str("<div class=\"iui-between iui-xs iui-stem-foot\"><span class=\"iui-stem-leg\">")
+    for fi in 0..funcs.len() {
+        out.push_str("<span><i class=\"iui-stem-dot\" style=\"background:${funcs[fi].color}\"></i>${html_escape(funcs[fi].label)}</span>")
+    }
+    out.push_str("</span>")
+    if integ is .Some(ig) {
+        let fi = if ig.fn_index < funcs.len() { ig.fn_index } else { 0 }
+        let area = fp_trapezoid(funcs[fi].expr, params, ig.from, ig.to)
+        out.push_str("<span class=\"iui-stem-pill\" data-fp-integral>${html_escape(ig.label)}: ${fmt_f2(area)}</span>")
+    }
+    out.push_str("</div>")
+    render_stem_sliders(params, base, "data-fp-param", mut out)
+    out.push_str("</article>")
+}
+
+priv fn sort_quads_desc(mut quads: Vec<Quad3d>) {
+    let n = quads.len()
+    if n < 2 { return }
+    for i in 1..n {
+        let key = quads[i]
+        let j = i
+        loop () {
+            if j == 0 || quads[j - 1].depth >= key.depth { break }
+            quads[j] = quads[j - 1]
+            j -= 1
+            continue()
+        }
+        quads[j] = key
+    }
+}
+
+priv fn p3d_color(t_in: f64) -> str {
+    let t = std.f64.min(std.f64.max(t_in, 0.0), 1.0)
+    if t < 0.33 {
+        return "#3b82f6"
+    }
+    if t < 0.66 {
+        return "#29ab80"
+    }
+    if t < 0.85 {
+        return "#e2a93b"
+    }
+    "#eb7f35"
+}
+
+priv fn p3d_project(nx: f64, ny: f64, nz: f64, yaw_rad: f64, pitch_rad: f64) -> (f64, f64, f64) {
+    let cy = std.f64.cos(yaw_rad)
+    let sy = std.f64.sin(yaw_rad)
+    let cp = std.f64.cos(pitch_rad)
+    let sp = std.f64.sin(pitch_rad)
+    let x1 = nx * cy - ny * sy
+    let y1 = nx * sy + ny * cy
+    let z1 = nz
+    let y2 = y1 * cp - z1 * sp
+    let z2 = y1 * sp + z1 * cp
+    let sx = 180.0 + x1 * 96.0
+    let sy_out = 108.0 - z2 * 76.0
+    (sx, sy_out, y2)
+}
+
+priv fn push_p3d_cfg_json(expr: str, xr: (f64, f64), yr: (f64, f64), grid: u64, yaw: f64, pitch: f64, params: Vec<StemParam>) -> str {
+    let jb = std.bytes.Bytes.with_capacity(384)
+    jb.push_str("{\"expr\":")
+    json_escape_push(mut jb, expr)
+    jb.push_str(",\"xr\":[${fmt_clean(xr.0)},${fmt_clean(xr.1)}],\"yr\":[${fmt_clean(yr.0)},${fmt_clean(yr.1)}],\"grid\":${grid},\"yaw\":${fmt_clean(yaw)},\"pitch\":${fmt_clean(pitch)},\"params\":[")
+    for i in 0..params.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, params[i].id)
+        jb.push_str(",\"value\":${fmt_clean(params[i].value)}}")
+    }
+    jb.push_str("]}")
+    bytes_to_str(jb)
+}
+
+pub fn render_plot_3d(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_PLOT_3D | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_PLOT_3D)
+    let title = cur_str(c, "title", "3D Surface")
+    let expr = cur_str(c, "expr", "cos(sqrt(x*x + y*y))")
+    let xr = parse_range2(c, "x_range", -3.14, 3.14)
+    let yr = parse_range2(c, "y_range", -3.14, 3.14)
+    let raw_g = cur_u64(c, "grid", 14)
+    let grid = if raw_g < 6 { 6 } else if raw_g > 22 { 22 } else { raw_g }
+    let yaw = cur_f64(c, "yaw", 38.0)
+    let pitch = cur_f64(c, "pitch", 28.0)
+    let params = parse_stem_params(c)
+
+    let cols = grid + 1
+    let zs = Vec.new<f64>()
+    let zmin: f64 = 1000000000.0
+    let zmax: f64 = -1000000000.0
+    for iy in 0..cols {
+        let yv = yr.0 + (yr.1 - yr.0) * (iy.to_f64() / grid.to_f64())
+        for ix in 0..cols {
+            let xv = xr.0 + (xr.1 - xr.0) * (ix.to_f64() / grid.to_f64())
+            let zv = stem_eval_at(expr, params, xv, .Some(yv)).unwrap_or(0.0)
+            let cz = if std.f64.is_finite(zv) { zv } else { 0.0 }
+            if cz < zmin { zmin = cz }
+            if cz > zmax { zmax = cz }
+            zs.push(cz)
+        }
+    }
+    let zspan = std.f64.max(0.0001, zmax - zmin)
+    let yaw_r = yaw * std.f64.PI / 180.0
+    let pitch_r = pitch * std.f64.PI / 180.0
+    let quads = Vec.new<Quad3d>()
+    for iy in 0..grid {
+        let ny0 = -1.0 + 2.0 * (iy.to_f64() / grid.to_f64())
+        let ny1 = -1.0 + 2.0 * ((iy + 1).to_f64() / grid.to_f64())
+        for ix in 0..grid {
+            let nx0 = -1.0 + 2.0 * (ix.to_f64() / grid.to_f64())
+            let nx1 = -1.0 + 2.0 * ((ix + 1).to_f64() / grid.to_f64())
+            let z00 = (zs[iy * cols + ix] - zmin) / zspan
+            let z10 = (zs[iy * cols + ix + 1] - zmin) / zspan
+            let z11 = (zs[(iy + 1) * cols + ix + 1] - zmin) / zspan
+            let z01 = (zs[(iy + 1) * cols + ix] - zmin) / zspan
+            let p0 = p3d_project(nx0, ny0, (z00 - 0.5) * 1.4, yaw_r, pitch_r)
+            let p1 = p3d_project(nx1, ny0, (z10 - 0.5) * 1.4, yaw_r, pitch_r)
+            let p2 = p3d_project(nx1, ny1, (z11 - 0.5) * 1.4, yaw_r, pitch_r)
+            let p3 = p3d_project(nx0, ny1, (z01 - 0.5) * 1.4, yaw_r, pitch_r)
+            quads.push(Quad3d {
+                depth: (p0.2 + p1.2 + p2.2 + p3.2) * 0.25,
+                p0x: p0.0, p0y: p0.1, p1x: p1.0, p1y: p1.1,
+                p2x: p2.0, p2y: p2.1, p3x: p3.0, p3y: p3.1,
+                norm_z: (z00 + z10 + z11 + z01) * 0.25,
+            })
+        }
+    }
+    sort_quads_desc(mut quads)
+    let base = ctx_next_id(mut ctx, "p3d")
+    let cfg = push_p3d_cfg_json(expr, xr, yr, grid, yaw, pitch, params)
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-stem-card\" data-iui-plot3d=\"${html_escape(cfg)}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<div class=\"iui-stem-pills\"><span class=\"iui-stem-pill\" data-p3d-ang>yaw ${fmt_clean(yaw)}&deg; &middot; pitch ${fmt_clean(pitch)}&deg;</span></div></div>")
+    out.push_str("<svg class=\"iui-stem-svg iui-p3d-svg\" viewBox=\"0 0 360 208\" role=\"img\" aria-label=\"${html_escape(title)}\" data-p3d-svg><g data-p3d-mesh>")
+    for qi in 0..quads.len() {
+        let q = quads[qi]
+        let fill = p3d_color(q.norm_z)
+        out.push_str("<polygon points=\"${fmt_f1(q.p0x)},${fmt_f1(q.p0y)} ${fmt_f1(q.p1x)},${fmt_f1(q.p1y)} ${fmt_f1(q.p2x)},${fmt_f1(q.p2y)} ${fmt_f1(q.p3x)},${fmt_f1(q.p3y)}\" fill=\"${fill}\" fill-opacity=\"0.88\" stroke=\"var(--iui-paper)\" stroke-width=\"0.6\"/>")
+    }
+    out.push_str("</g></svg>")
+    out.push_str("<div class=\"iui-between iui-xs iui-stem-foot\"><span class=\"iui-stem-dim\">Drag surface to orbit</span><span class=\"iui-stem-pills\"><span class=\"iui-stem-pill\" data-p3d-zrange>z: ${fmt_f2(zmin)} .. ${fmt_f2(zmax)}</span></span></div>")
+    render_stem_sliders(params, base, "data-p3d-param", mut out)
+    out.push_str("</article>")
+}
+
+priv fn parse_fsm_states(c: std.json.Cursor) -> Vec<FsmState> {
+    let out = Vec.new<FsmState>()
+    let .Some(cur) = cur_opt_field(c, "states") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 12 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let id = cur_str(el, "id", "s${i}")
+        out.push(FsmState {
+            id: id.clone(),
+            label: cur_str(el, "label", id),
+            kind: cur_str(el, "kind", "normal"),
+            x: cur_f64(el, "x", -1.0),
+            y: cur_f64(el, "y", -1.0),
+            detail: cur_str(el, "detail", ""),
+        })
+        i += 1
+        continue()
+    }
+    let n = out.len()
+    for j in 0..n {
+        if out[j].x < 0.0 || out[j].y < 0.0 {
+            if n <= 6 {
+                let ang = (j.to_f64() / std.f64.max(1.0, n.to_f64())) * 2.0 * std.f64.PI - std.f64.PI * 0.5
+                out[j].x = 180.0 + 118.0 * std.f64.cos(ang)
+                out[j].y = 88.0 + 50.0 * std.f64.sin(ang)
+            } else {
+                let row = j / 6
+                let col = j % 6
+                out[j].x = 46.0 + col.to_f64() * 54.0
+                out[j].y = if row == 0 { 52.0 } else { 126.0 }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_fsm_trans(c: std.json.Cursor) -> Vec<FsmTrans> {
+    let out = Vec.new<FsmTrans>()
+    let .Some(cur) = cur_opt_field(c, "transitions") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        out.push(FsmTrans {
+            from: cur_str(el, "from", ""),
+            to: cur_str(el, "to", ""),
+            event: cur_str(el, "event", "step"),
+            guard: cur_str(el, "guard", ""),
+            action: cur_str(el, "action", ""),
+            color: sanitize_color(cur_str(el, "color", ""), "#8e939e"),
+        })
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn parse_fsm_seq(c: std.json.Cursor) -> Vec<str> {
+    let out = Vec.new<str>()
+    let .Some(cur) = cur_opt_field(c, "sequence") else { return out }
+    let a = cur
+    let i: u64 = 0
+    loop () {
+        if i >= 24 { break }
+        let nxt = a.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(el) = nxt else { break }
+        let s = el.as_str() catch { std.json.Bad { .. } => break }
+        out.push(s)
+        i += 1
+        continue()
+    }
+    out
+}
+
+priv fn fsm_find_state(states: Vec<FsmState>, id: str) -> Option<u64> {
+    for i in 0..states.len() {
+        if states[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn fsm_has_reverse(trans: Vec<FsmTrans>, from: str, to: str) -> bool {
+    for i in 0..trans.len() {
+        if trans[i].from == to && trans[i].to == from { return true }
+    }
+    false
+}
+
+priv fn fsm_edge_svg(t: FsmTrans, ti: u64, states: Vec<FsmState>, all_t: Vec<FsmTrans>, base: str, mut out: std.bytes.Bytes) {
+    let .Some(fi) = fsm_find_state(states, t.from) else { return }
+    let .Some(toi) = fsm_find_state(states, t.to) else { return }
+    let sx = states[fi].x
+    let sy = states[fi].y
+    if fi == toi {
+        let lp = "M${fmt_f1(sx - 12.0)},${fmt_f1(sy - 14.0)} C${fmt_f1(sx - 24.0)},${fmt_f1(sy - 44.0)} ${fmt_f1(sx + 24.0)},${fmt_f1(sy - 44.0)} ${fmt_f1(sx + 12.0)},${fmt_f1(sy - 14.0)}"
+        out.push_str("<g data-fsm-edge=\"${ti}\" data-from=\"${html_escape(t.from)}\" data-to=\"${html_escape(t.to)}\" data-event=\"${html_escape(t.event)}\">")
+        out.push_str("<path d=\"${lp}\" fill=\"none\" stroke=\"${t.color}\" stroke-width=\"1.5\" marker-end=\"url(#${base}-arr)\"/>")
+        out.push_str("<text x=\"${fmt_f1(sx)}\" y=\"${fmt_f1(sy - 36.0)}\" text-anchor=\"middle\" font-size=\"8.5\" fill=\"var(--iui-dim)\">${html_escape(t.event)}</text></g>")
+        return
+    }
+    let tx = states[toi].x
+    let ty = states[toi].y
+    let dx = tx - sx
+    let dy = ty - sy
+    let dist = std.f64.max(1.0, std.f64.sqrt(dx * dx + dy * dy))
+    let ux = dx / dist
+    let uy = dy / dist
+    let x1 = sx + ux * 26.0
+    let y1 = sy + uy * 16.0
+    let x2 = tx - ux * 26.0
+    let y2 = ty - uy * 16.0
+    let bend: f64 = if fsm_has_reverse(all_t, t.from, t.to) { 18.0 } else { 0.0 }
+    let cx = (x1 + x2) * 0.5 - uy * bend
+    let cy = (y1 + y2) * 0.5 + ux * bend
+    let lx = cx - uy * (if bend > 0.0 { 7.0 } else { 8.0 })
+    let ly = cy + ux * (if bend > 0.0 { 7.0 } else { 8.0 })
+    out.push_str("<g data-fsm-edge=\"${ti}\" data-from=\"${html_escape(t.from)}\" data-to=\"${html_escape(t.to)}\" data-event=\"${html_escape(t.event)}\">")
+    out.push_str("<path d=\"M${fmt_f1(x1)},${fmt_f1(y1)} Q${fmt_f1(cx)},${fmt_f1(cy)} ${fmt_f1(x2)},${fmt_f1(y2)}\" fill=\"none\" stroke=\"${t.color}\" stroke-width=\"1.5\" marker-end=\"url(#${base}-arr)\"/>")
+    out.push_str("<text x=\"${fmt_f1(lx)}\" y=\"${fmt_f1(ly)}\" text-anchor=\"middle\" font-size=\"8.5\" fill=\"var(--iui-dim)\">${html_escape(t.event)}</text></g>")
+}
+
+priv fn push_fsm_cfg_json(initial: str, states: Vec<FsmState>, trans: Vec<FsmTrans>, seq: Vec<str>) -> str {
+    let jb = std.bytes.Bytes.with_capacity(512)
+    jb.push_str("{\"initial\":")
+    json_escape_push(mut jb, initial)
+    jb.push_str(",\"states\":[")
+    for i in 0..states.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"id\":")
+        json_escape_push(mut jb, states[i].id)
+        jb.push_str(",\"label\":")
+        json_escape_push(mut jb, states[i].label)
+        jb.push_str(",\"detail\":")
+        json_escape_push(mut jb, states[i].detail)
+        jb.push_str("}")
+    }
+    jb.push_str("],\"transitions\":[")
+    for i in 0..trans.len() {
+        if i > 0 { jb.push_byte(44) }
+        jb.push_str("{\"from\":")
+        json_escape_push(mut jb, trans[i].from)
+        jb.push_str(",\"to\":")
+        json_escape_push(mut jb, trans[i].to)
+        jb.push_str(",\"event\":")
+        json_escape_push(mut jb, trans[i].event)
+        jb.push_str("}")
+    }
+    jb.push_str("],\"sequence\":[")
+    for i in 0..seq.len() {
+        if i > 0 { jb.push_byte(44) }
+        json_escape_push(mut jb, seq[i])
+    }
+    jb.push_str("]}")
+    bytes_to_str(jb)
+}
+
+pub fn render_state_machine(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.bytes.Bytes) {
+    ctx_css(mut ctx, CSS_STATE_MACHINE | CSS_CONTROLS)
+    ctx_enable(mut ctx, FEAT_STATE_MACHINE)
+    let title = cur_str(c, "title", "State Machine")
+    let states = parse_fsm_states(c)
+    let trans = parse_fsm_trans(c)
+    let seq = parse_fsm_seq(c)
+    let initial = cur_str(c, "initial", if states.len() > 0 { states[0].id.clone() } else { "" })
+    let base = ctx_next_id(mut ctx, "fsm")
+    let cfg = push_fsm_cfg_json(initial, states, trans, seq)
+
+    out.push_str("<article id=\"${base}\" class=\"iui-surface iui-stem-card\" data-iui-fsm=\"${html_escape(cfg)}\">")
+    out.push_str("<div class=\"iui-between\"><h3 class=\"iui-h3\">${html_escape(title)}</h3>")
+    out.push_str("<span class=\"iui-stem-pill\" data-fsm-active>${html_escape(initial)}</span></div>")
+    out.push_str("<svg class=\"iui-stem-svg iui-fsm-svg\" viewBox=\"0 0 360 176\" role=\"img\" aria-label=\"${html_escape(title)}\">")
+    out.push_str("<defs><marker id=\"${base}-arr\" viewBox=\"0 0 8 8\" refX=\"7\" refY=\"4\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L7,4 L0,7 Z\" fill=\"var(--iui-dim)\"/></marker></defs>")
+    for ti in 0..trans.len() {
+        fsm_edge_svg(trans[ti], ti, states, trans, base, mut out)
+    }
+    for si in 0..states.len() {
+        let st = states[si]
+        let active = if st.id == initial { "true" } else { "false" }
+        let x = fmt_f1(st.x - 28.0)
+        let y = fmt_f1(st.y - 15.0)
+        out.push_str("<g class=\"iui-fsm-node\" data-fsm-state=\"${html_escape(st.id)}\" data-kind=\"${html_escape(st.kind)}\" data-active=\"${active}\">")
+        out.push_str("<rect x=\"${x}\" y=\"${y}\" width=\"56\" height=\"30\" rx=\"10\"/>")
+        if st.kind == "accept" {
+            out.push_str("<rect x=\"${fmt_f1(st.x - 25.0)}\" y=\"${fmt_f1(st.y - 12.0)}\" width=\"50\" height=\"24\" rx=\"8\" fill=\"none\" stroke=\"var(--iui-green)\" stroke-width=\"1\"/>")
+        }
+        out.push_str("<text x=\"${fmt_f1(st.x)}\" y=\"${fmt_f1(st.y + 3.5)}\" text-anchor=\"middle\" font-size=\"9.5\" font-weight=\"600\">${html_escape(st.label)}</text></g>")
+    }
+    out.push_str("</svg>")
+    out.push_str("<div class=\"iui-fsm-bar\">")
+    let seen_ev = Vec.new<str>()
+    for ti in 0..trans.len() {
+        let ev = trans[ti].event
+        let dup = for ei in 0..seen_ev.len() {
+            if seen_ev[ei] == ev { break true }
+        } else {
+            false
+        }
+        if !dup {
+            seen_ev.push(ev.clone())
+            out.push_str("<button type=\"button\" class=\"iui-fsm-btn\" data-fsm-event=\"${html_escape(ev)}\">${html_escape(ev)}</button>")
+        }
+    }
+    if seq.len() > 0 {
+        out.push_str("<button type=\"button\" class=\"iui-fsm-btn iui-fsm-pri\" data-fsm-step>Step</button>")
+    }
+    out.push_str("<button type=\"button\" class=\"iui-fsm-btn iui-fsm-ghost\" data-fsm-reset>Reset</button>")
+    out.push_str("</div>")
+    out.push_str("<div class=\"iui-xs iui-fsm-status\" data-fsm-status>State: ${html_escape(initial)}</div>")
+    out.push_str("</article>")
+}
+
+pub fn push_stem_css(mut b: std.bytes.Bytes, css_mask: u64) {
+    if (css_mask & (CSS_FUNC_PLOT | CSS_PLOT_3D | CSS_STATE_MACHINE)) == 0 { return }
+    b.push_str(".iui-stem-card{display:flex;flex-direction:column;gap:8px}\n")
+    b.push_str(".iui-stem-svg{width:100%;height:auto;display:block;border-radius:10px;background:var(--iui-soft);touch-action:none}\n")
+    b.push_str(".iui-stem-pills{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}\n")
+    b.push_str(".iui-stem-pill{font-size:10px;font-weight:600;padding:2px 6px;border-radius:999px;background:var(--iui-track);color:var(--iui-ink);font-variant-numeric:tabular-nums}\n")
+    b.push_str(".iui-stem-foot{gap:8px;flex-wrap:wrap}\n")
+    b.push_str(".iui-stem-leg{display:flex;gap:8px;flex-wrap:wrap}\n")
+    b.push_str(".iui-stem-dot{display:inline-block;width:7px;height:7px;border-radius:999px;margin-right:4px;vertical-align:middle}\n")
+    b.push_str(".iui-stem-params{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px 10px}\n")
+    b.push_str(".iui-stem-sl{display:flex;flex-direction:column;gap:3px}\n")
+    b.push_str(".iui-stem-dim{color:var(--iui-dim)}\n")
+    if (css_mask & CSS_FUNC_PLOT) != 0 {
+        b.push_str("body.iui-inline.iui-compact .iui-fp-svg{max-height:175px}\n")
+    }
+    if (css_mask & CSS_PLOT_3D) != 0 {
+        b.push_str(".iui-p3d-svg{cursor:grab}.iui-p3d-svg:active{cursor:grabbing}\n")
+        b.push_str("body.iui-inline.iui-compact .iui-p3d-svg{max-height:185px}\n")
+    }
+    if (css_mask & CSS_STATE_MACHINE) != 0 {
+        b.push_str(".iui-fsm-node rect{fill:var(--iui-card);stroke:var(--iui-line);stroke-width:1.4;transition:fill .18s var(--iui-ease),stroke .18s var(--iui-ease)}\n")
+        b.push_str(".iui-fsm-node text{fill:var(--iui-ink)}\n")
+        b.push_str(".iui-fsm-node[data-active=true] rect:first-child{fill:var(--iui-blue);stroke:var(--iui-blue)}\n")
+        b.push_str(".iui-fsm-node[data-active=true] text{fill:#fff}\n")
+        b.push_str(".iui-fsm-node[data-kind=error][data-active=true] rect:first-child{fill:var(--iui-red);stroke:var(--iui-red)}\n")
+        b.push_str(".iui-fsm-node[data-kind=accept][data-active=true] rect:first-child{fill:var(--iui-green);stroke:var(--iui-green)}\n")
+        b.push_str(".iui-fsm-bar{display:flex;flex-wrap:wrap;gap:5px}\n")
+        b.push_str(".iui-fsm-btn{font:inherit;font-size:11px;font-weight:600;padding:4px 9px;border-radius:8px;border:1px solid var(--iui-line);background:var(--iui-soft);color:var(--iui-ink);cursor:pointer}\n")
+        b.push_str(".iui-fsm-btn:disabled{opacity:.38;cursor:not-allowed}\n")
+        b.push_str(".iui-fsm-pri{background:var(--iui-blue);border-color:var(--iui-blue);color:#fff}\n")
+        b.push_str(".iui-fsm-ghost{background:transparent}\n")
+        b.push_str(".iui-fsm-status{color:var(--iui-dim);font-variant-numeric:tabular-nums}\n")
+        b.push_str("body.iui-inline.iui-compact .iui-fsm-svg{max-height:165px}\n")
+    }
+}
+
+priv fn push_func_plot_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-funcplot]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-funcplot')||'{}');\n")
+    b.push_str("  var svg=root.querySelector('[data-fp-svg]'),ro=root.querySelector('[data-fp-readout]'),igEl=root.querySelector('[data-fp-integral]');\n")
+    b.push_str("  var tanEl=root.querySelector('[data-fp-tan]'),ptEl=root.querySelector('[data-fp-pt]'),areaEl=root.querySelector('[data-fp-area]');\n")
+    b.push_str("  var vars={};(cfg.params||[]).forEach(function(p){vars[p.id]=+p.value||0;});\n")
+    b.push_str("  var xr=cfg.xr||[-6.28,6.28],yr=cfg.yr||[-2,2],N=cfg.samples||121,tanX=+cfg.tan_x||(xr[0]+xr[1])/2;\n")
+    b.push_str("  function ev(expr,x){var v=Object.assign({},vars);v.x=x;return window.iuiEvalExpr?window.iuiEvalExpr(expr,v):NaN;}\n")
+    b.push_str("  function fmt(v){return isFinite(v)?(Math.abs(v)>=100?v.toFixed(0):v.toFixed(2).replace(/\\.?0+$/,'')):'—';}\n")
+    b.push_str("  function paint(){\n")
+    b.push_str("    var lo=yr[0],hi=yr[1];\n")
+    b.push_str("    if(cfg.auto_y){lo=1e9;hi=-1e9;(cfg.fns||[]).forEach(function(f){for(var i=0;i<N;i++){var y=ev(f.expr,xr[0]+(xr[1]-xr[0])*i/(N-1));if(isFinite(y)&&Math.abs(y)<1000){if(y<lo)lo=y;if(y>hi)hi=y;}}});if(hi<=lo){lo=-2;hi=2;}var pad=(hi-lo)*0.12;lo-=pad;hi+=pad;}\n")
+    b.push_str("    var ys=Math.max(1e-6,hi-lo),mx=function(x){return 28+318*(x-xr[0])/(xr[1]-xr[0]);},my=function(y){return 172-152*(y-lo)/ys;};\n")
+    b.push_str("    (cfg.fns||[]).forEach(function(f,fi){var path=root.querySelector('[data-fp-curve=\"'+fi+'\"]');if(!path)return;var d='',down=false,py=0;for(var i=0;i<N;i++){var x=xr[0]+(xr[1]-xr[0])*i/(N-1),y=ev(f.expr,x);if(isFinite(y)&&Math.abs(y-lo)<ys*6){var jump=down&&Math.abs(y-py)>ys*4,cy=Math.min(Math.max(y,lo-ys*0.5),hi+ys*0.5);d+=(!down||jump?'M':'L')+mx(x).toFixed(1)+','+my(cy).toFixed(1)+' ';down=true;py=y;}else{down=false;}}path.setAttribute('d',d);});\n")
+    b.push_str("    if(cfg.integral){var ig=cfg.integral,f0=cfg.fns[ig.fn_index||0],a=+ig.from,b2=+ig.to,y0=Math.min(Math.max(0,lo),hi),sum=0,h=(b2-a)/64,ad='M'+mx(a).toFixed(1)+','+my(y0).toFixed(1)+' ';for(var k=0;k<=64;k++){var xk=a+h*k,yk=ev(f0.expr,xk)||0;sum+=(k===0||k===64?0.5:1)*yk;if(k%2===0){var ck=Math.min(Math.max(yk,lo),hi);ad+='L'+mx(xk).toFixed(1)+','+my(ck).toFixed(1)+' ';}}ad+='L'+mx(b2).toFixed(1)+','+my(y0).toFixed(1)+' Z';if(areaEl)areaEl.setAttribute('d',ad);if(igEl)igEl.textContent=(ig.label||'Area')+': '+(sum*h).toFixed(2);}\n")
+    b.push_str("    var fmain=cfg.fns[0];if(fmain){var hh=Math.max(0.001,(xr[1]-xr[0])*0.002),yt=ev(fmain.expr,tanX),sl=(ev(fmain.expr,tanX+hh)-ev(fmain.expr,tanX-hh))/(2*hh),dx=(xr[1]-xr[0])*0.14;\n")
+    b.push_str("      if(tanEl&&isFinite(yt)&&isFinite(sl)){tanEl.setAttribute('x1',mx(tanX-dx).toFixed(1));tanEl.setAttribute('y1',my(yt-sl*dx).toFixed(1));tanEl.setAttribute('x2',mx(tanX+dx).toFixed(1));tanEl.setAttribute('y2',my(yt+sl*dx).toFixed(1));}\n")
+    b.push_str("      if(ptEl&&isFinite(yt)){ptEl.setAttribute('cx',mx(tanX).toFixed(1));ptEl.setAttribute('cy',my(yt).toFixed(1));}\n")
+    b.push_str("      if(ro)ro.innerHTML='<span class=\"iui-stem-pill\">x='+fmt(tanX)+'</span><span class=\"iui-stem-pill\">f='+fmt(yt)+'</span><span class=\"iui-stem-pill\">f\\x27='+fmt(sl)+'</span>';}\n")
+    b.push_str("  }\n")
+    b.push_str("  root.querySelectorAll('[data-fp-param]').forEach(function(inp){inp.addEventListener('input',function(){var id=inp.getAttribute('data-fp-param');vars[id]=+inp.value;var lbl=root.querySelector('[data-stem-pval=\"'+id+'\"]');if(lbl)lbl.textContent=inp.value;paint();});});\n")
+    b.push_str("  if(svg){var scrub=function(ev){var r=svg.getBoundingClientRect();if(!r.width)return;var u=((ev.clientX-r.left)/r.width*360-28)/318;tanX=xr[0]+Math.min(1,Math.max(0,u))*(xr[1]-xr[0]);paint();};svg.addEventListener('pointermove',function(ev){if(ev.buttons||ev.pointerType==='touch')scrub(ev);});svg.addEventListener('click',function(ev){scrub(ev);if(typeof iuiSelect==='function')iuiSelect('function_plot','x='+fmt(tanX),'Tangent scrubbed',svg);});}\n")
+    b.push_str("});\n")
+}
+
+priv fn push_plot3d_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-plot3d]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-plot3d')||'{}');\n")
+    b.push_str("  var svg=root.querySelector('[data-p3d-svg]'),mesh=root.querySelector('[data-p3d-mesh]'),ang=root.querySelector('[data-p3d-ang]'),zr=root.querySelector('[data-p3d-zrange]');\n")
+    b.push_str("  var yaw=+cfg.yaw||38,pitch=+cfg.pitch||28,g=cfg.grid||14,xr=cfg.xr||[-3.14,3.14],yr=cfg.yr||[-3.14,3.14],vars={};\n")
+    b.push_str("  (cfg.params||[]).forEach(function(p){vars[p.id]=+p.value||0;});\n")
+    b.push_str("  function col(t){return t<0.33?'#3b82f6':(t<0.66?'#29ab80':(t<0.85?'#e2a93b':'#eb7f35'));}\n")
+    b.push_str("  function paint(){\n")
+    b.push_str("    var cols=g+1,zs=[],zmin=1e9,zmax=-1e9;\n")
+    b.push_str("    for(var iy=0;iy<cols;iy++){var yv=yr[0]+(yr[1]-yr[0])*iy/g;for(var ix=0;ix<cols;ix++){var xv=xr[0]+(xr[1]-xr[0])*ix/g,v=Object.assign({},vars);v.x=xv;v.y=yv;var z=window.iuiEvalExpr?window.iuiEvalExpr(cfg.expr,v):0;if(!isFinite(z))z=0;if(z<zmin)zmin=z;if(z>zmax)zmax=z;zs.push(z);}}\n")
+    b.push_str("    var zsp=Math.max(1e-4,zmax-zmin),yr1=yaw*Math.PI/180,pr1=pitch*Math.PI/180,cy=Math.cos(yr1),sy=Math.sin(yr1),cp=Math.cos(pr1),sp=Math.sin(pr1);\n")
+    b.push_str("    function pr(nx,ny,nz){var x1=nx*cy-ny*sy,y1=nx*sy+ny*cy,y2=y1*cp-nz*sp,z2=y1*sp+nz*cp;return [180+x1*96,108-z2*76,y2];}\n")
+    b.push_str("    var qs=[];for(var j=0;j<g;j++){var ny0=-1+2*j/g,ny1=-1+2*(j+1)/g;for(var i=0;i<g;i++){var nx0=-1+2*i/g,nx1=-1+2*(i+1)/g;var z00=(zs[j*cols+i]-zmin)/zsp,z10=(zs[j*cols+i+1]-zmin)/zsp,z11=(zs[(j+1)*cols+i+1]-zmin)/zsp,z01=(zs[(j+1)*cols+i]-zmin)/zsp;var p0=pr(nx0,ny0,(z00-0.5)*1.4),p1=pr(nx1,ny0,(z10-0.5)*1.4),p2=pr(nx1,ny1,(z11-0.5)*1.4),p3=pr(nx0,ny1,(z01-0.5)*1.4);qs.push({d:(p0[2]+p1[2]+p2[2]+p3[2])/4,nz:(z00+z10+z11+z01)/4,pts:p0[0].toFixed(1)+','+p0[1].toFixed(1)+' '+p1[0].toFixed(1)+','+p1[1].toFixed(1)+' '+p2[0].toFixed(1)+','+p2[1].toFixed(1)+' '+p3[0].toFixed(1)+','+p3[1].toFixed(1)});}}\n")
+    b.push_str("    qs.sort(function(a,b){return b.d-a.d;});\n")
+    b.push_str("    if(mesh)mesh.innerHTML=qs.map(function(q){return '<polygon points=\"'+q.pts+'\" fill=\"'+col(q.nz)+'\" fill-opacity=\"0.88\" stroke=\"var(--iui-paper)\" stroke-width=\"0.6\"/>';}).join('');\n")
+    b.push_str("    if(ang)ang.textContent='yaw '+Math.round(yaw)+'\\u00b0 \\u00b7 pitch '+Math.round(pitch)+'\\u00b0';\n")
+    b.push_str("    if(zr)zr.textContent='z: '+zmin.toFixed(2)+' .. '+zmax.toFixed(2);\n")
+    b.push_str("  }\n")
+    b.push_str("  root.querySelectorAll('[data-p3d-param]').forEach(function(inp){inp.addEventListener('input',function(){var id=inp.getAttribute('data-p3d-param');vars[id]=+inp.value;var lbl=root.querySelector('[data-stem-pval=\"'+id+'\"]');if(lbl)lbl.textContent=inp.value;paint();});});\n")
+    b.push_str("  if(svg){var drag=null;svg.addEventListener('pointerdown',function(ev){drag={x:ev.clientX,y:ev.clientY,yaw:yaw,pitch:pitch};if(svg.setPointerCapture)svg.setPointerCapture(ev.pointerId);});svg.addEventListener('pointermove',function(ev){if(!drag)return;yaw=drag.yaw+(ev.clientX-drag.x)*0.55;pitch=Math.max(-65,Math.min(75,drag.pitch+(ev.clientY-drag.y)*0.45));paint();});svg.addEventListener('pointerup',function(){if(drag&&typeof iuiSelect==='function')iuiSelect('plot_3d','yaw '+Math.round(yaw),'pitch '+Math.round(pitch),svg);drag=null;});}\n")
+    b.push_str("});\n")
+}
+
+priv fn push_state_machine_js(mut b: std.bytes.Bytes) {
+    b.push_str("scope.querySelectorAll('[data-iui-fsm]').forEach(function(root){if(root.dataset.iuiBound)return;root.dataset.iuiBound='1';\n")
+    b.push_str("  var cfg=JSON.parse(root.getAttribute('data-iui-fsm')||'{}'),cur=cfg.initial||'',trace=[cur],si=0;\n")
+    b.push_str("  var actEl=root.querySelector('[data-fsm-active]'),stEl=root.querySelector('[data-fsm-status]');\n")
+    b.push_str("  function paint(){\n")
+    b.push_str("    root.querySelectorAll('[data-fsm-state]').forEach(function(n){n.setAttribute('data-active',String(n.getAttribute('data-fsm-state')===cur));});\n")
+    b.push_str("    var valid={};(cfg.transitions||[]).forEach(function(t){if(t.from===cur)valid[t.event]=t.to;});\n")
+    b.push_str("    root.querySelectorAll('[data-fsm-event]').forEach(function(btn){btn.disabled=!valid[btn.getAttribute('data-fsm-event')];});\n")
+    b.push_str("    if(actEl)actEl.textContent=cur;\n")
+    b.push_str("    if(stEl)stEl.textContent='Trace: '+trace.slice(-5).join(' \\u2192 ');\n")
+    b.push_str("  }\n")
+    b.push_str("  function fire(ev,btn){var t=(cfg.transitions||[]).find(function(x){return x.from===cur&&x.event===ev;});if(!t)return;cur=t.to;trace.push(cur);paint();if(typeof iuiSelect==='function')iuiSelect('state_machine',ev,'-> '+cur,btn||root);}\n")
+    b.push_str("  root.querySelectorAll('[data-fsm-event]').forEach(function(btn){btn.addEventListener('click',function(){fire(btn.getAttribute('data-fsm-event'),btn);});});\n")
+    b.push_str("  var stepB=root.querySelector('[data-fsm-step]');if(stepB)stepB.addEventListener('click',function(){var sq=cfg.sequence||[];if(!sq.length)return;var ev=sq[si%sq.length];si++;fire(ev,stepB);});\n")
+    b.push_str("  var rstB=root.querySelector('[data-fsm-reset]');if(rstB)rstB.addEventListener('click',function(){cur=cfg.initial||'';trace=[cur];si=0;paint();});\n")
+    b.push_str("  paint();\n")
+    b.push_str("});\n")
+}
+
+pub fn push_stem_js(mut b: std.bytes.Bytes, features: u64) {
+    if (features & FEAT_FUNC_PLOT) != 0 {
+        push_func_plot_js(mut b)
+    }
+    if (features & FEAT_PLOT_3D) != 0 {
+        push_plot3d_js(mut b)
+    }
+    if (features & FEAT_STATE_MACHINE) != 0 {
+        push_state_machine_js(mut b)
+    }
+}

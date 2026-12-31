@@ -1,0 +1,13 @@
+daemon,host,rss_mib,p95_ms,req_per_sec,status
+anvil-hub,neo,1.42,0.84,1840,ok
+anvil-seat,neo,0.96,0.41,620,ok
+iui-mcp,neo,1.08,0.12,4120,ok
+blood-watch,neo,0.88,1.15,240,ok
+cua-driver,neo,2.31,4.60,95,ok
+anvil-knowledge,dell,4.85,2.34,1180,ok
+northstard,dell,2.14,1.92,760,ok
+iui-mcp,dell,1.19,0.19,3890,ok
+anvil-vm-broker,dell,1.76,3.10,410,ok
+blood-capture,dell,3.42,8.45,62,warn
+sieve-proxy,dell,1.05,0.58,2950,ok
+anvil-bench,dell,1.28,0.95,310,ok

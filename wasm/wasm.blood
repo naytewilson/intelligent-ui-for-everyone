@@ -23,7 +23,110 @@ pub fn iui_compile_buf(spec: [u8], theme: [u8], mut out: [u8]) -> i32 {
     copy_to_buf(res.html, mut out)
 }
 
+@export("iui_compile_ext_buf")
+pub fn iui_compile_ext_buf(spec: [u8], opts_json: [u8], mut out: [u8]) -> i32 {
+    let spec_s = std.text.from_utf8_slice(spec) catch { std.Malformed => return -1 }
+    let opts_s = std.text.from_utf8_slice(opts_json) catch { std.Malformed => return -1 }
+    let oc = std.json.Cursor.new(std.bytes.of_str(if opts_s.trim().is_empty() { "{}" } else { opts_s }))
+    let theme = iui.cur_str(oc, "theme", "")
+    let style = iui.cur_str(oc, "style", "")
+    let density = iui.cur_str(oc, "density", "")
+    let inline_flag = iui.cur_bool(oc, "inline", false)
+    let repair_flag = iui.cur_bool(oc, "repair_stream", false)
+    let layout: iui.LayoutMode = if inline_flag { .Inline } else { .Standalone }
+    let res = iui.compile_json_full(spec_s, theme, layout, style, density, repair_flag)
+    let b = std.bytes.Bytes.with_capacity(res.html.len() + res.body_html.len() + 512)
+    if !res.ok {
+        b.push_str("{\"ok\":false,\"error\":")
+        iui.json_escape_push(mut b, res.error)
+        b.push_byte(125)
+        return copy_to_buf(iui.bytes_to_str(b), mut out)
+    }
+    iui.push_render_meta_fields(mut b, res, iui.csp_tier_name(res.csp_tier), "")
+    b.push_str(",\"html\":")
+    iui.json_escape_push(mut b, res.html)
+    b.push_str(",\"body_html\":")
+    iui.json_escape_push(mut b, res.body_html)
+    b.push_byte(125)
+    copy_to_buf(iui.bytes_to_str(b), mut out)
+}
+
+@export("iui_validate_buf")
+pub fn iui_validate_buf(spec: [u8], strict_flag: i32, mut out: [u8]) -> i32 {
+    let spec_s = std.text.from_utf8_slice(spec) catch { std.Malformed => return -1 }
+    copy_to_buf(iui.validate_spec_json(spec_s, strict_flag != 0), mut out)
+}
+
+@export("iui_export_buf")
+pub fn iui_export_buf(spec: [u8], fmt: [u8], mut out: [u8]) -> i32 {
+    let spec_s = std.text.from_utf8_slice(spec) catch { std.Malformed => return -1 }
+    let fmt_s = std.text.from_utf8_slice(fmt) catch { std.Malformed => return -1 }
+    let content = ""
+    if fmt_s == "svg" {
+        let res = iui.compile_json(spec_s, "")
+        if !res.ok { return -1 }
+        let .Some(svg) = iui.export_primary_svg(res.html) else { return -1 }
+        content = svg
+    } else if fmt_s == "tsv" {
+        let .Some(tsv) = iui.export_tabular(spec_s, .Tab) else { return -1 }
+        content = tsv
+    } else if fmt_s == "csv" {
+        let .Some(csv) = iui.export_tabular(spec_s, .Comma) else { return -1 }
+        content = csv
+    } else if fmt_s == "md" {
+        content = iui.export_markdown(spec_s)
+    } else {
+        return -1
+    }
+    copy_to_buf(content, mut out)
+}
+
+@export("iui_ingest_buf")
+pub fn iui_ingest_buf(raw: [u8], opts_json: [u8], mut out: [u8]) -> i32 {
+    let raw_s = std.text.from_utf8_slice(raw) catch { std.Malformed => return -1 }
+    let opts_s = std.text.from_utf8_slice(opts_json) catch { std.Malformed => return -1 }
+    let oc = std.json.Cursor.new(std.bytes.of_str(if opts_s.trim().is_empty() { "{}" } else { opts_s }))
+    let fmt = iui.cur_str(oc, "format", "auto")
+    let title = iui.cur_str(oc, "title", "")
+    let max_rows = iui.cur_u64(oc, "max_rows", 50)
+    let flush_inline = iui.cur_bool(oc, "inline", false)
+    let (ok, payload) = iui.ingest_data_to_spec_opts(raw_s, fmt, title, max_rows, flush_inline)
+    let b = std.bytes.Bytes.with_capacity(payload.len() + 64)
+    if !ok {
+        b.push_str("{\"ok\":false,\"error\":")
+        iui.json_escape_push(mut b, payload)
+        b.push_byte(125)
+    } else {
+        b.push_str("{\"ok\":true,\"spec\":")
+        b.push_str(payload)
+        b.push_byte(125)
+    }
+    copy_to_buf(iui.bytes_to_str(b), mut out)
+}
+
 @export("iui_catalog_buf")
 pub fn iui_catalog_buf(mut out: [u8]) -> i32 {
     copy_to_buf(iui.catalog_json(), mut out)
+}
+
+@export("iui_mcp_tools_buf")
+pub fn iui_mcp_tools_buf(mut out: [u8]) -> i32 {
+    copy_to_buf(iui.tools_manifest_json(), mut out)
+}
+
+@export("iui_mcp_resources_list_buf")
+pub fn iui_mcp_resources_list_buf(mut out: [u8]) -> i32 {
+    copy_to_buf(iui.resources_list_json(), mut out)
+}
+
+@export("iui_mcp_resource_read_buf")
+pub fn iui_mcp_resource_read_buf(uri: [u8], mut out: [u8]) -> i32 {
+    let uri_s = std.text.from_utf8_slice(uri) catch { std.Malformed => return -1 }
+    let .Some(body) = iui.resources_read_json(uri_s) else { return -1 }
+    copy_to_buf(body, mut out)
+}
+
+@export("iui_default_dashboard_buf")
+pub fn iui_default_dashboard_buf(mut out: [u8]) -> i32 {
+    copy_to_buf(iui.default_dashboard_spec(), mut out)
 }

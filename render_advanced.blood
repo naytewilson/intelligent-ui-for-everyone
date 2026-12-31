@@ -246,15 +246,19 @@ priv fn render_sc_share_bar(row_vals: Vec<f64>, row_enabled: Vec<bool>, row_colo
     out.push_str("</div>")
 }
 
+priv struct ScRowFmt {
+    pub expr: str
+    pub label: str
+    pub prefix: str
+    pub unit: str
+}
+
 priv fn render_sc_rows(
     c: std.json.Cursor,
     cols: Vec<ScCol>,
     base: str,
     pvars: Vec<FormulaVar>,
-    row_expr: str,
-    row_label: str,
-    row_prefix: str,
-    row_unit: str,
+    fmt: ScRowFmt,
     mut rows_buf: std.bytes.Bytes,
 ) -> (Vec<f64>, Vec<bool>, Vec<str>, Vec<str>, f64, u64) {
     let row_vals = Vec.new<f64>()
@@ -286,13 +290,13 @@ priv fn render_sc_rows(
             rvars.push(FormulaVar { name: pvars[k].name.clone(), val: pvars[k].val })
         }
         render_sc_row_cells(row, cols, base, ri, mut rvars, mut rows_buf)
-        let rval: f64 = if !row_expr.is_empty() {
-            eval_formula_public(row_expr, rvars).unwrap_or(0.0)
+        let rval: f64 = if !fmt.expr.is_empty() {
+            eval_formula_public(fmt.expr, rvars).unwrap_or(0.0)
         } else {
             cur_f64(row, "value", 0.0)
         }
-        if !row_expr.is_empty() {
-            rows_buf.push_str("<td data-label=\"${html_escape(row_label)}\" class=\"iui-num iui-sc-out\" data-sc-row-out>${html_escape(fmt_sc_val(rval, row_prefix, row_unit))}</td>")
+        if !fmt.expr.is_empty() {
+            rows_buf.push_str("<td data-label=\"${html_escape(fmt.label)}\" class=\"iui-num iui-sc-out\" data-sc-row-out>${html_escape(fmt_sc_val(rval, fmt.prefix, fmt.unit))}</td>")
         }
         rows_buf.push_str("</tr>")
         row_vals.push(rval)
@@ -373,8 +377,9 @@ pub fn render_scenario_table(c: std.json.Cursor, mut ctx: RenderCtx, mut out: st
     out.push_str("</div>")
 
     let rows_buf = std.bytes.Bytes.with_capacity(1024)
+    let row_fmt = ScRowFmt { expr: row_expr.clone(), label: row_label.clone(), prefix: row_prefix.clone(), unit: row_unit.clone() }
     let (row_vals, row_enabled, row_colors, row_labels, active_sum, active_count) =
-        render_sc_rows(c, cols, base, pvars, row_expr, row_label, row_prefix, row_unit, mut rows_buf)
+        render_sc_rows(c, cols, base, pvars, row_fmt, mut rows_buf)
 
     render_sc_totals(totals, pvars, active_sum, active_count, mut out)
     render_sc_share_bar(row_vals, row_enabled, row_colors, row_labels, active_sum, mut out)

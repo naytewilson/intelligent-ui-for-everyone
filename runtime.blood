@@ -27,7 +27,7 @@ pub const FEAT_SEQUENCE: u64 = 1048576
 pub const FEAT_TOPOLOGY: u64 = 2097152
 pub const FEAT_CHART_LEGEND: u64 = 4194304
 pub const FEAT_STATE_SYNC: u64 = 268435456
-pub const FEAT_ALL: u64 = 8589934591
+pub const FEAT_ALL: u64 = 68719476735
 
 pub struct RenderCtx {
     pub seq: u64
@@ -456,7 +456,7 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     b.push_str("var _iuiAnchor=null;document.addEventListener('pointerdown',function(e){var t=e.target;if(t&&t.closest)t=t.closest('button,a,input,tr,[data-wf-span],[data-topo-node],[data-pin],svg')||t;_iuiAnchor=t;},true);\n")
     b.push_str("function iuiSelect(kind,label,summary,el){var a=el||_iuiAnchor||document.activeElement,rect=null;if(a&&a.getBoundingClientRect){var r=a.getBoundingClientRect();rect={top:r.top,left:r.left,right:r.right,bottom:r.bottom,width:r.width,height:r.height};}window.dispatchEvent(new CustomEvent('iui:select',{detail:{kind:String(kind),label:String(label),summary:String(summary),rect:rect}}));}\n")
     push_tween_js(mut b)
-    if (features & (FEAT_FORMULA | FEAT_NARRATIVE | FEAT_DIAGRAM2D | FEAT_SCENARIO_TABLE | 536870912)) != 0 {
+    if (features & (FEAT_FORMULA | FEAT_NARRATIVE | FEAT_DIAGRAM2D | FEAT_SCENARIO_TABLE | 536870912 | FEAT_FUNC_PLOT | FEAT_PLOT_3D)) != 0 {
         push_eval_expr_js(mut b)
     }
     if features != 0 || (features & FEAT_STATE_SYNC) != 0 {
@@ -519,6 +519,9 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     }
     if (features & (FEAT_PROB_SIM | FEAT_SYNC_TIMER | FEAT_FLASHCARDS)) != 0 {
         push_microapps_js(mut b, features)
+    }
+    if (features & (FEAT_FUNC_PLOT | FEAT_PLOT_3D | FEAT_STATE_MACHINE)) != 0 {
+        push_stem_js(mut b, features)
     }
     b.push_str("}\nwindow.iuiHydrate=iuiHydrate;\n")
     bytes_to_str(b)

@@ -50,6 +50,9 @@ priv fn render_block_ext(blk: std.json.Cursor, kind: str, preset_hint: str, mut 
     if kind == "probability_sim" { render_probability_sim(blk, mut ctx, mut out); return true }
     if kind == "sync_timer" { render_sync_timer(blk, mut ctx, mut out); return true }
     if kind == "flashcards" { render_flashcards(blk, mut ctx, mut out); return true }
+    if kind == "function_plot" { render_function_plot(blk, mut ctx, mut out); return true }
+    if kind == "plot_3d" { render_plot_3d(blk, mut ctx, mut out); return true }
+    if kind == "state_machine" { render_state_machine(blk, mut ctx, mut out); return true }
     false
 }
 
@@ -320,8 +323,8 @@ pub fn compile_json_full(
 }
 
 pub fn catalog_json() -> str {
-    let b = std.bytes.Bytes.with_capacity(6144)
-    b.push_str("{\"name\":\"iui\",\"version\":\"0.6.0\",\"canonical_count\":44,\"total_entries\":45,\"alias_count\":65,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"density(simple|balanced|compact)\",\"compact(bool)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
+    let b = std.bytes.Bytes.with_capacity(7168)
+    b.push_str("{\"name\":\"iui\",\"version\":\"0.7.0\",\"canonical_count\":47,\"total_entries\":48,\"alias_count\":77,\"document_fields\":[\"title\",\"eyebrow\",\"subtitle\",\"theme(auto|dark|light)\",\"style(default|minimal|editorial|blueprint|high_contrast)\",\"density(simple|balanced|compact)\",\"compact(bool)\",\"inline(bool)\",\"footnote\",\"sections:[{title,subtitle,blocks:[]}]\",\"blocks:[]\"],\"blocks\":[")
     b.push_str("{\"type\":\"kpi_grid\",\"use\":\"2x2 or 3-up hero metrics with auto before/after math, icons, and optional sparklines\"},")
     b.push_str("{\"type\":\"bar_compare\",\"use\":\"Interactive before/after comparison explorer with tabs, Absolute/Normalized/Recovered modes, and tap notes\"},")
     b.push_str("{\"type\":\"line_chart\",\"use\":\"Multi-series trend/area chart with pointer-drag scrubbing, legend toggle, annotations, and optional log scale\"},")
@@ -366,7 +369,10 @@ pub fn catalog_json() -> str {
     b.push_str("{\"type\":\"compose\",\"use\":\"Dynamic declarative JSX/DIL micro-app renderer supporting useState, Card, Row, Stack, Grid, If, Slider, Button, Toggle, Select, Stat, Progress, Bars, and live {{expr}} bindings\"},")
     b.push_str("{\"type\":\"probability_sim\",\"use\":\"Interactive Monty Hall 3-door simulator and CLT/dice Monte Carlo histogram with seeded PRNG and convergence bars\"},")
     b.push_str("{\"type\":\"sync_timer\",\"use\":\"Synchronized multi-track finish_together/sequential countdown timer with staggered offsets, speed multiplier, and scalable checklist\"},")
-    b.push_str("{\"type\":\"flashcards\",\"use\":\"3D-flip study flashcard deck with Got it/Needs review mastery tracking, shuffle, and keyboard navigation\"}")
-    b.push_str("],\"aliases_note\":\"65+ shorthand LLM aliases normalized automatically (e.g. table->data_table, bar_chart->bar_compare, pie->donut, calc_formula/formula->slider_calc[formula], dil/custom_ui/micro_app/jsx->compose, monty_hall/monte_carlo/clt/dice->probability_sim, recipe_timer/workout_timer/timer->sync_timer, study_deck/cards/deck->flashcards).\"}")
+    b.push_str("{\"type\":\"flashcards\",\"use\":\"3D-flip study flashcard deck with Got it/Needs review mastery tracking, shuffle, and keyboard navigation\"},")
+    b.push_str("{\"type\":\"function_plot\",\"use\":\"Continuous f(x) calculus plotter with discontinuity splitting, definite integral area shading, derivative tangent scrubber, and live parameter sliders\"},")
+    b.push_str("{\"type\":\"plot_3d\",\"use\":\"Orthographic isometric 3D surface mesh z=f(x,y) with back-to-front painter depth sorting, drag-to-orbit yaw/pitch, and parameter sliders\"},")
+    b.push_str("{\"type\":\"state_machine\",\"use\":\"Interactive finite state machine SVG with curved bidirectional arcs, self-loops, clickable event pills, preset sequence stepping, and trace status\"}")
+    b.push_str("],\"aliases_note\":\"77+ shorthand LLM aliases normalized automatically (e.g. table->data_table, bar_chart->bar_compare, pie->donut, calc_formula/formula->slider_calc[formula], dil/custom_ui/micro_app/jsx->compose, monty_hall/monte_carlo/clt/dice->probability_sim, recipe_timer/workout_timer/timer->sync_timer, study_deck/cards/deck->flashcards, math_plot/curve_plot/calculus/f_of_x->function_plot, surface_3d/surface_plot/isometric_3d/math_3d->plot_3d, fsm/automaton/petri/workflow_sim->state_machine).\"}")
     bytes_to_str(b)
 }

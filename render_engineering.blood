@@ -421,7 +421,7 @@ pub fn render_sequence(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.byte
     out.push_str("</article>")
 }
 
-priv fn sort_f64_asc(mut vals: Vec<f64>) {
+pub fn sort_f64_asc(mut vals: Vec<f64>) {
     let n = vals.len()
     for i in 0..n {
         let best = i

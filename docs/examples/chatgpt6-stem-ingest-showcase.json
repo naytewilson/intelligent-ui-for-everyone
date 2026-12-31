@@ -1,0 +1,70 @@
+{
+  "eyebrow": "iui v0.7.0 · Continuous Math, 3D & Zero-Token Ingest",
+  "title": "STEM & Interactive Systems Lab",
+  "subtitle": "Pure Blood 0.0.28 analytic plots, orthographic 3D meshes, and finite state machines — zero eval(), zero CDN, sub-millisecond compilation.",
+  "theme": "auto",
+  "footnote": "Compiled deterministically from JSON with std.f64.* math and tree-shaken local JS. Drag the 3D surface to orbit, scrub the calculus plot for live tangent slope, or step the stream FSM.",
+  "sections": [
+    {
+      "title": "Calculus & 3D Surfaces",
+      "subtitle": "Analytic f(x) integration, derivatives, and isometric z = f(x, y) mesh rendering",
+      "blocks": [
+        {
+          "type": "function_plot",
+          "title": "Damped Harmonic Wave",
+          "x_range": [0, 6.28],
+          "y_range": [-1.2, 1.2],
+          "params": [
+            { "id": "k", "label": "Decay k", "min": 0.05, "max": 0.6, "step": 0.05, "value": 0.25 },
+            { "id": "w", "label": "Freq w", "min": 1.0, "max": 4.0, "step": 0.25, "value": 2.0 }
+          ],
+          "functions": [
+            { "expr": "exp(-k * x) * sin(w * x)", "label": "f(x) = e^(-kx) sin(wx)", "color": "blue" },
+            { "expr": "exp(-k * x)", "label": "Envelope", "color": "green", "dashed": true }
+          ],
+          "integral": { "fn_index": 0, "from": 0, "to": 3.14, "label": "Area [0, pi]" },
+          "tangent_at": 1.5
+        },
+        {
+          "type": "plot_3d",
+          "title": "3D Ripple Surface",
+          "expr": "cos(f * sqrt(x*x + y*y)) * exp(-0.18 * (x*x + y*y))",
+          "x_range": [-3.14, 3.14],
+          "y_range": [-3.14, 3.14],
+          "grid": 14,
+          "yaw": 38,
+          "pitch": 28,
+          "params": [
+            { "id": "f", "label": "Frequency f", "min": 0.6, "max": 2.6, "step": 0.2, "value": 1.4 }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Discrete State Machines",
+      "subtitle": "Interactive SEP-1865 MCP streaming lifecycle with clickable event pills and trace",
+      "blocks": [
+        {
+          "type": "state_machine",
+          "title": "Streaming Visual Lifecycle",
+          "initial": "idle",
+          "states": [
+            { "id": "idle", "label": "Idle", "kind": "initial", "x": 62, "y": 88 },
+            { "id": "stream", "label": "Streaming", "kind": "normal", "x": 180, "y": 52 },
+            { "id": "repair", "label": "Repairing", "kind": "normal", "x": 180, "y": 132 },
+            { "id": "ready", "label": "Rendered", "kind": "accept", "x": 300, "y": 88 }
+          ],
+          "transitions": [
+            { "from": "idle", "to": "stream", "event": "partial", "color": "blue" },
+            { "from": "stream", "to": "stream", "event": "chunk", "color": "blue" },
+            { "from": "stream", "to": "repair", "event": "truncate", "color": "amber" },
+            { "from": "repair", "to": "stream", "event": "resume", "color": "violet" },
+            { "from": "stream", "to": "ready", "event": "complete", "color": "green" },
+            { "from": "repair", "to": "ready", "event": "close", "color": "green" }
+          ],
+          "sequence": ["partial", "chunk", "truncate", "resume", "complete"]
+        }
+      ]
+    }
+  ]
+}

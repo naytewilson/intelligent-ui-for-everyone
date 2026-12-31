@@ -38,6 +38,9 @@ priv fn alias_narrative_or_special(low: str) -> (str, str) {
     if low == "monty_hall" || low == "monte_carlo" || low == "probability" || low == "clt" || low == "dice" { return ("probability_sim", "") }
     if low == "recipe_timer" || low == "workout_timer" || low == "multi_timer" || low == "timer" { return ("sync_timer", "") }
     if low == "study_deck" || low == "cards" || low == "deck" { return ("flashcards", "") }
+    if low == "math_plot" || low == "curve_plot" || low == "calculus" || low == "f_of_x" { return ("function_plot", "") }
+    if low == "surface_3d" || low == "surface_plot" || low == "isometric_3d" || low == "math_3d" { return ("plot_3d", "") }
+    if low == "fsm" || low == "automaton" || low == "petri" || low == "workflow_sim" { return ("state_machine", "") }
     ("", "")
 }
 

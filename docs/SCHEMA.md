@@ -27,7 +27,7 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 
 ---
 
-## Block Reference (44 Primitives · 45 Type Entries · 65+ Aliases)
+## Block Reference (47 Primitives · 48 Type Entries · 77+ Aliases)
 
 | `type` | Key Fields |
 |---|---|
@@ -70,6 +70,19 @@ For single-section visuals, you may pass top-level `"blocks": [...]` instead of 
 | `sequence` | `title?`, `actors: [str]`, `steps: [{ from, to, label, detail?, latency?, color?, dashed? }]` (Prev/Next + slider scrubber) |
 | `distribution` | `title?`, `unit?`, `values: [f64]`, `markers?: [{ label, value, color? }]` (histogram + `p50`/`p95`/`p99` + box/whisker) |
 | `code_diff` | `title?`, `lines: [{ op: "add"|"del"|"ctx", text }]` (strictly escaped gutter) |
+| `prose` | `title?`, `body`, `tone?`, `tokens?: [{ id, label, tone? }]` (inline `[[var_id\|Label]]` pills) |
+| `math_eq` | `tex`, `label?`, `live_expr?`, `unit?` (zero-CDN TeX-lite math) |
+| `diagram_2d` | `x_range`, `y_range`, `sliders?`, `vars?`, `outputs?`, `elements` (rays, lenses, angles, pins) |
+| `scenario_table` | `params?`, `cols`, `row_expr?`, `rows`, `totals?` (editable what-if planner) |
+| `code_walkthrough` | `lines`, `steps` (line highlights, memory cells, mutated var badges) |
+| `geo_map` | `scope` (`"world"`\|`"us_regions"`\|`"custom"`), `pins`, `routes?` (offline Bezier arcs) |
+| `compose` | DIL/JSX micro-app (`useState`, `Card`, `Row`, `Stack`, `Grid`, `If`, `Slider`, `Button`, `Toggle`, `Select`, `Stat`, `Progress`, `Bars`, `{{expr}}`) |
+| `probability_sim` | `mode` (`"monty_hall"`\|`"clt"`\|`"dice"`\|`"custom"`), `seed?`, `sample_size?`, `outcomes?` |
+| `sync_timer` | `mode` (`"finish_together"`\|`"sequential"`), `tracks`, `items?` (scalable checklist) |
+| `flashcards` | `cards: [{ front, back, tag?, hint? }]` (3D flip, mastery tracking, shuffle, keyboard nav) |
+| `function_plot` | `expr?` or `functions: [{ expr, label?, color?, dashed? }]`, `x_range?`, `y_range?`, `samples?`, `params?`, `integral?`, `tangent_at?` |
+| `plot_3d` | `expr`, `x_range?`, `y_range?`, `grid?` (`6..22`), `yaw?`, `pitch?`, `params?` |
+| `state_machine` | `initial?`, `states: [{ id, label?, kind?, x?, y?, detail? }]`, `transitions: [{ from, to, event, guard?, action?, color? }]`, `sequence?` |
 
 ## Style Presets (`"style"` or `--style`)
 `default` (standard 4-tier depth), `minimal`, `editorial`, `blueprint`, `high_contrast`. Scoped strictly to `.iui-root[data-style="..."]` (zero `:root` overrides).
