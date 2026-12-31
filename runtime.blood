@@ -27,7 +27,7 @@ pub const FEAT_SEQUENCE: u64 = 1048576
 pub const FEAT_TOPOLOGY: u64 = 2097152
 pub const FEAT_CHART_LEGEND: u64 = 4194304
 pub const FEAT_STATE_SYNC: u64 = 268435456
-pub const FEAT_ALL: u64 = 536870911
+pub const FEAT_ALL: u64 = 8589934591
 
 pub struct RenderCtx {
     pub seq: u64
@@ -330,20 +330,21 @@ priv fn push_misc_js(mut b: std.bytes.Bytes, feat: u64) {
 priv fn push_eval_expr_js(mut b: std.bytes.Bytes) {
     b.push_str("function iuiEvalExpr(src,vars){\n")
     b.push_str("  var s=String(src||''),p=0,n=s.length,v=vars||{},cs={pi:Math.PI,e:Math.E};\n")
-    b.push_str("  var fns={sin:Math.sin,cos:Math.cos,tan:Math.tan,sqrt:Math.sqrt,abs:Math.abs,ln:Math.log,exp:Math.exp,round:Math.round,floor:Math.floor,ceil:Math.ceil,min:Math.min,max:Math.max,pow:Math.pow,atan2:Math.atan2,log10:function(x){return Math.log10(Math.max(x,1e-9));},clamp:function(x,a,b){return Math.max(a,Math.min(b,x));}};\n")
+    b.push_str("  var fns={sin:Math.sin,cos:Math.cos,tan:Math.tan,sqrt:Math.sqrt,abs:Math.abs,ln:Math.log,exp:Math.exp,round:Math.round,floor:Math.floor,ceil:Math.ceil,min:Math.min,max:Math.max,pow:Math.pow,atan2:Math.atan2,log10:function(x){return Math.log10(Math.max(x,1e-9));},clamp:function(x,a,b){return Math.max(a,Math.min(b,x));},rand:function(){return Math.random();},randint:function(a,b){var lo=Math.ceil(Math.min(a,b)),hi=Math.floor(Math.max(a,b));return lo+Math.floor(Math.random()*(hi-lo+1));},if_else:function(c,a,b){return c?a:b;}};\n")
     b.push_str("  function ws(){while(p<n&&s.charCodeAt(p)<=32)p++;}\n")
     b.push_str("  function num(){ws();var st=p;while(p<n&&/[0-9.]/.test(s[p]))p++;var val=parseFloat(s.slice(st,p));return isFinite(val)?val:0;}\n")
     b.push_str("  function id(){ws();var st=p;while(p<n&&/[a-zA-Z0-9_]/.test(s[p]))p++;return s.slice(st,p);}\n")
     b.push_str("  function atom(d){if(d>24)return 0;ws();if(p>=n)return 0;var c=s[p];\n")
-    b.push_str("    if(c==='('){p++;var x=add(d+1);ws();if(s[p]===')')p++;return x;}\n")
+    b.push_str("    if(c==='('){p++;var x=cmp(d+1);ws();if(s[p]===')')p++;return x;}\n")
     b.push_str("    if(c==='-'){p++;return -atom(d+1);}if(c==='+'){p++;return atom(d+1);}\n")
     b.push_str("    if(/[0-9.]/.test(c))return num();\n")
-    b.push_str("    if(/[a-zA-Z_]/.test(c)){var k=id();ws();if(s[p]==='('){p++;var a=[];while(p<n&&s[p]!==')'){a.push(add(d+1));ws();if(s[p]===',')p++;}if(s[p]===')')p++;var fn=fns[k];var r=fn?fn.apply(null,a):0;return isFinite(r)?r:0;}return Object.prototype.hasOwnProperty.call(v,k)?v[k]:(Object.prototype.hasOwnProperty.call(cs,k)?cs[k]:0);}\n")
+    b.push_str("    if(/[a-zA-Z_]/.test(c)){var k=id();ws();if(s[p]==='('){p++;var a=[];while(p<n&&s[p]!==')'){a.push(cmp(d+1));ws();if(s[p]===',')p++;}if(s[p]===')')p++;var fn=fns[k];var r=fn?fn.apply(null,a):0;return isFinite(r)?r:0;}return Object.prototype.hasOwnProperty.call(v,k)?v[k]:(Object.prototype.hasOwnProperty.call(cs,k)?cs[k]:0);}\n")
     b.push_str("    return 0;}\n")
     b.push_str("  function pow(d){var x=atom(d);ws();if(s[p]==='^'){p++;var r=Math.pow(x,pow(d+1));return isFinite(r)?r:0;}return x;}\n")
     b.push_str("  function mul(d){var x=pow(d);while(p<n){ws();var c=s[p];if(c!=='*'&&c!=='/')break;p++;var r=pow(d);x=c==='*'?x*r:(Math.abs(r)<1e-12?0:x/r);}return isFinite(x)?x:0;}\n")
     b.push_str("  function add(d){var x=mul(d);while(p<n){ws();var c=s[p];if(c!=='+'&&c!=='-')break;p++;var r=mul(d);x=c==='+'?x+r:x-r;}return isFinite(x)?x:0;}\n")
-    b.push_str("  return add(0);\n}\n")
+    b.push_str("  function cmp(d){var x=add(d);while(p<n){ws();var op=s.slice(p,p+2),c=s[p];if(op==='>='||op==='<='||op==='=='||op==='!='){p+=2;}else if(c==='>'||c==='<'){op=c;p++;}else break;var r=add(d);x=(op==='>='?x>=r:(op==='<='?x<=r:(op==='=='?x===r:(op==='!='?x!==r:(op==='>'?x>r:x<r)))))?1:0;}return x;}\n")
+    b.push_str("  return cmp(0);\n}\n")
     b.push_str("window.iuiEvalExpr=iuiEvalExpr;\n")
 }
 
@@ -455,7 +456,7 @@ pub fn emit_hydrate_fn(features: u64) -> str {
     b.push_str("var _iuiAnchor=null;document.addEventListener('pointerdown',function(e){var t=e.target;if(t&&t.closest)t=t.closest('button,a,input,tr,[data-wf-span],[data-topo-node],[data-pin],svg')||t;_iuiAnchor=t;},true);\n")
     b.push_str("function iuiSelect(kind,label,summary,el){var a=el||_iuiAnchor||document.activeElement,rect=null;if(a&&a.getBoundingClientRect){var r=a.getBoundingClientRect();rect={top:r.top,left:r.left,right:r.right,bottom:r.bottom,width:r.width,height:r.height};}window.dispatchEvent(new CustomEvent('iui:select',{detail:{kind:String(kind),label:String(label),summary:String(summary),rect:rect}}));}\n")
     push_tween_js(mut b)
-    if (features & (FEAT_FORMULA | FEAT_NARRATIVE | FEAT_DIAGRAM2D | FEAT_SCENARIO_TABLE)) != 0 {
+    if (features & (FEAT_FORMULA | FEAT_NARRATIVE | FEAT_DIAGRAM2D | FEAT_SCENARIO_TABLE | 536870912)) != 0 {
         push_eval_expr_js(mut b)
     }
     if features != 0 || (features & FEAT_STATE_SYNC) != 0 {

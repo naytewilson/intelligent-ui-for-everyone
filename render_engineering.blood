@@ -52,25 +52,49 @@ priv fn cur_table_rows(c: std.json.Cursor) -> Option<std.json.Cursor> {
     cur_opt_field(c, "items")
 }
 
+priv fn humanize_col_label(k: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(k.len())
+    let need_cap = true
+    for i in 0..k.len() {
+        let ch = k.byte(i)
+        if ch == 95 || ch == 45 {
+            b.push_byte(32)
+        } else if need_cap && ch >= 97 && ch <= 122 {
+            b.push_byte(ch - 32)
+            need_cap = false
+        } else {
+            b.push_byte(ch)
+            if ch != 32 { need_cap = false }
+        }
+    }
+    bytes_to_str(b)
+}
+
 priv fn infer_table_cols(c: std.json.Cursor) -> Vec<TableCol> {
     let cols = Vec.new<TableCol>()
     let .Some(rc) = cur_table_rows(c) else { return cols }
     let ra = rc
     let first_opt = ra.next_elem() catch { std.json.Bad { .. } => return cols }
     let .Some(first) = first_opt else { return cols }
-    let probes = ["name", "label", "title", "key", "id", "host", "type", "metric", "value", "val", "score", "count", "before", "after", "delta", "unit", "status", "state", "note"]
-    for i in 0..probes.len() {
-        let k = probes[i].clone()
-        if cur_opt_field(first, k) is .Some(_) {
-            cols.push(TableCol {
-                key: k.clone(),
-                label: k,
-                align: "left",
-                bar: false,
-                unit: "",
-                max_val: 0.0,
-            })
-        }
+    let obj = first
+    let count: u64 = 0
+    loop () {
+        if count >= 16 { break }
+        let nxt = obj.next_field() catch { std.json.Bad { .. } => break }
+        let .Some(f) = nxt else { break }
+        let k = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed => continue() }
+        let kind = f.value.kind() catch { std.json.Bad { .. } => std.json.Kind.Null }
+        let align = if kind == std.json.Kind.Number { "right" } else { "left" }
+        cols.push(TableCol {
+            key: k.clone(),
+            label: humanize_col_label(k),
+            align: align,
+            bar: false,
+            unit: "",
+            max_val: 0.0,
+        })
+        count += 1
+        continue()
     }
     cols
 }
@@ -162,7 +186,8 @@ priv fn compute_table_col_maxes(c: std.json.Cursor, cols: Vec<TableCol>) -> Vec<
 priv fn render_table_cell(col: TableCol, col_max: f64, row: std.json.Cursor, mut out: std.bytes.Bytes) {
     let raw_s = cur_str(row, col.key, "")
     let opt_n = cur_opt_f64(row, col.key)
-    out.push_str("<td data-label=\"${html_escape(col.label)}\">")
+    let align_attr = if col.align == "right" { " style=\"text-align:right\"" } else { "" }
+    out.push_str("<td data-label=\"${html_escape(col.label)}\"${align_attr}>")
     if col.bar {
         if opt_n is .Some(v) {
             let denom = if col_max > 0.0 { col_max } else { 100.0 }
@@ -204,7 +229,8 @@ pub fn render_data_table(c: std.json.Cursor, mut ctx: RenderCtx, mut out: std.by
 
     out.push_str("<div class=\"iui-tbl-wrap\"><table class=\"iui-tbl\"><thead><tr>")
     for i in 0..cols.len() {
-        out.push_str("<th><button type=\"button\" class=\"iui-tbl-sort\" data-table-sort=\"${i}\">${html_escape(cols[i].label)}</button></th>")
+        let th_attr = if cols[i].align == "right" { " style=\"text-align:right\"" } else { "" }
+        out.push_str("<th${th_attr}><button type=\"button\" class=\"iui-tbl-sort\" data-table-sort=\"${i}\">${html_escape(cols[i].label)}</button></th>")
     }
     out.push_str("</tr></thead><tbody>")
 
